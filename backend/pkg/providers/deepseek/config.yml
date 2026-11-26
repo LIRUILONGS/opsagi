@@ -11,7 +11,7 @@
 #   these models, so no explicit enable toggle is sent.
 
 simple:
-  model: deepseek-flash
+  model: deepseek-v4-flash
   temperature: 0.3
   top_p: 0.9
   n: 1
@@ -19,12 +19,12 @@ simple:
   reasoning:
     mode: "off"
   price:
-    input: 0.30
-    output: 1.20
-    cache_read: 0.006
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 simple_json:
-  model: deepseek-flash
+  model: deepseek-v4-flash
   temperature: 0.3
   top_p: 0.9
   n: 1
@@ -33,56 +33,56 @@ simple_json:
   reasoning:
     mode: "off"
   price:
-    input: 0.30
-    output: 1.20
-    cache_read: 0.006
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 commander:
-  model: deepseek-v4-pro
+  model: deepseek-v4-flash
   n: 1
   max_tokens: 16384
   reasoning:
     effort: high
   price:
-    input: 1.32
-    output: 3.96
-    cache_read: 0.044
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 assistant:
-  model: deepseek-v4-pro
+  model: deepseek-v4-flash
   n: 1
   max_tokens: 16384
   reasoning:
     effort: high
   price:
-    input: 1.32
-    output: 3.96
-    cache_read: 0.044
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 generator:
-  model: deepseek-v4-pro
+  model: deepseek-v4-flash
   n: 1
   max_tokens: 32768
   reasoning:
     effort: high
   price:
-    input: 1.32
-    output: 3.96
-    cache_read: 0.044
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 refiner:
-  model: deepseek-v4-pro
+  model: deepseek-v4-flash
   n: 1
   max_tokens: 32768
   reasoning:
     effort: high
   price:
-    input: 1.32
-    output: 3.96
-    cache_read: 0.044
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 reflector:
-  model: deepseek-flash
+  model: deepseek-v4-flash
   temperature: 0.5
   top_p: 0.9
   n: 1
@@ -90,12 +90,12 @@ reflector:
   reasoning:
     mode: "off"
   price:
-    input: 0.30
-    output: 1.20
-    cache_read: 0.006
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
 
 analyst:
-  model: deepseek-flash
+  model: deepseek-v4-flash
   temperature: 0.5
   top_p: 0.9
   n: 1
@@ -103,6 +103,6 @@ analyst:
   reasoning:
     mode: "off"
   price:
-    input: 0.30
-    output: 1.20
-    cache_read: 0.006
+    input: 0.44
+    output: 1.32
+    cache_read: 0.014
