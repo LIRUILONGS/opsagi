@@ -247,6 +247,11 @@ func main() {
 		logrus.WithError(err).Fatal("Active flows restoration failed")
 	}
 
+	// The watchdog replays a flow whose task stopped on a gateway error instead of
+	// leaving it parked as waiting, indistinguishable from a flow waiting for a
+	// human. It runs beside the server for as long as the process does.
+	go controller.StartWatchdog(ctx)
+
 	r := router.NewRouter(queries, orm, cfg, providers, controller, subscriptions, client, updates)
 
 	// Launch HTTP/HTTPS server in background goroutine

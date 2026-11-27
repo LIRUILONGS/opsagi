@@ -1,0 +1,266 @@
+package controller
+
+import (
+	"context"
+	"database/sql"
+	"sync"
+	"testing"
+	"time"
+
+	"opsagi/pkg/database"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func mu() *sync.Mutex { return &sync.Mutex{} }
+
+func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
+
+// watchdogFakeQuerier answers only what the watchdog asks for.
+type watchdogFakeQuerier struct {
+	database.Querier
+
+	tasks   []database.Task
+	resumed bool
+}
+
+func (f *watchdogFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return f.tasks, nil
+}
+
+// loadFakeQuerier answers what LoadFlows reads before it decides to give a
+// failed flow a worker.
+type loadFakeQuerier struct {
+	database.Querier
+
+	tasks []database.Task
+}
+
+func (f *loadFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return f.tasks, nil
+}
+
+// A failed flow is loaded so the watchdog has a worker to feed. Without this the
+// flow a gateway killed is unreachable for the life of the process, whatever the
+// gateway does afterwards.
+//
+// The context carries no database, so a flow that passes the gate panics on the
+// way to its first read and one that is refused returns ErrNothingToLoad first.
+// The two outcomes are what distinguish the gate from the flow.
+func TestLoadFlowWorker_LoadsAFailedFlow(t *testing.T) {
+	t.Parallel()
+
+	err := loadingPanics(t, database.FlowStatusFailed)
+
+	assert.True(t, err, "the status gate refused a failed flow before it reached the load")
+}
+
+func TestLoadFlowWorker_StillRefusesAFinishedFlow(t *testing.T) {
+	t.Parallel()
+
+	err := loadingPanics(t, database.FlowStatusFinished)
+
+	assert.False(t, err, "a finished flow was allowed past the status gate")
+}
+
+// loadingPanics reports whether LoadFlowWorker got far enough to dereference a
+// worker context a refused flow never reaches.
+func loadingPanics(t *testing.T, status database.FlowStatus) (panicked bool) {
+	t.Helper()
+
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = true
+		}
+	}()
+
+	_, _ = LoadFlowWorker(t.Context(), database.Flow{ID: 9, Status: status}, flowWorkerCtx{})
+
+	return false
+}
+
+func TestLoadFlows_DoesNotLoadARefusedFlow(t *testing.T) {
+	t.Parallel()
+
+	q := &loadFakeQuerier{tasks: []database.Task{{
+		ID:     30,
+		Status: database.TaskStatusFailed,
+		Result: "invalid subtask patch: operation 3: 缺少 title",
+	}}}
+	fc := &flowController{db: q, mx: mu(), flows: map[int64]*flowEntry{}}
+
+	assert.False(t, fc.failedFlowIsWorthLoading(t.Context(), database.Flow{ID: 5, Status: database.FlowStatusFailed}),
+		"a flow that stopped on a refusal was loaded, so a worker and a sandbox are held for a flow nothing replays")
+}
+
+func TestLoadFlows_LoadsAFlowThatStoppedTransiently(t *testing.T) {
+	t.Parallel()
+
+	q := &loadFakeQuerier{tasks: []database.Task{{
+		ID:     31,
+		Status: database.TaskStatusFailed,
+		Result: "API returned unexpected status code: 502: <html><head><title>502 Bad Gateway</title>",
+	}}}
+	fc := &flowController{db: q, mx: mu(), flows: map[int64]*flowEntry{}}
+
+	assert.True(t, fc.failedFlowIsWorthLoading(t.Context(), database.Flow{ID: 6, Status: database.FlowStatusFailed}))
+}
+
+func TestClassifyStop(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		result string
+		want   resumeVerdict
+	}{
+		{
+			name:   "a gateway 502 is retryable",
+			result: "failed to generate subtasks: agent model call failed: API returned unexpected status code: 502: <html><head><title>502 Bad Gateway</title>",
+			want:   resumeRetry,
+		},
+		{
+			name:   "a liteLLM 500 with no fallback is retryable",
+			result: "litellm.InternalServerError: OpenAIException - Connection error. LiteLLM: model group 'deepseek-v4-flash' failed with the error above and no fallback model group was found",
+			want:   resumeRetry,
+		},
+		{
+			name:   "an exhausted retry budget is retryable",
+			result: "failed to call agent chain: max retries reached, 3; prior attempts: API returned unexpected status code: 500",
+			want:   resumeRetry,
+		},
+		{
+			name:   "a role allow-list refusal is not retryable",
+			result: `invalid subtask patch: operation 3: assigned_to="metrics_analyst" 的工具白名单没有 ops_logs`,
+			want:   resumeAbandon,
+		},
+		{
+			name:   "an unknown stop is not retried",
+			result: "something nobody classified happened",
+			want:   resumeAbandon,
+		},
+		{
+			name:   "an empty result is not a candidate",
+			result: "   ",
+			want:   resumeNever,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, classifyStop(tc.result))
+		})
+	}
+}
+
+// A refusal that reaches the task result through the same retry wrapper a
+// transient failure uses must still read as a refusal: replaying it reproduces
+// it, and the wrapper is what made that invisible.
+func TestClassifyStop_ReadsARefusalThroughTheRetryWrapper(t *testing.T) {
+	t.Parallel()
+
+	result := "failed to exec function 'subtask_patch' and could not correct its arguments: " +
+		"max retries reached, 3; invalid subtask patch: operation 3: 缺少 title"
+
+	assert.Equal(t, resumeAbandon, classifyStop(result))
+}
+
+// The budget is the only thing between a broken flow and a model bill: four
+// attempts at two minute gaps is a loop nobody intended.
+func TestWatchdog_admit_SpendsTheBudgetAndStops(t *testing.T) {
+	t.Parallel()
+
+	w := newFlowWatchdog(&flowController{})
+	clock := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	w.now = func() time.Time { return clock }
+
+	attempt, ok := w.admit(7)
+	require.True(t, ok, "the first attempt is always admitted")
+	assert.Equal(t, 1, attempt)
+
+	// Still inside the first backoff: nothing is admitted and nothing is spent.
+	clock = clock.Add(30 * time.Second)
+	_, ok = w.admit(7)
+	assert.False(t, ok, "an attempt inside its backoff is not admitted")
+
+	for i := 2; i <= watchdogMaxAttempts; i++ {
+		clock = clock.Add(backoffFor(i))
+		attempt, ok := w.admit(7)
+		require.Truef(t, ok, "attempt %d should be admitted once its backoff elapsed", i)
+		assert.Equal(t, i, attempt)
+	}
+
+	clock = clock.Add(24 * time.Hour)
+	_, ok = w.admit(7)
+	assert.False(t, ok, "the budget is spent; the flow stays parked for a human")
+}
+
+func TestWatchdog_admit_EachFlowHasItsOwnBudget(t *testing.T) {
+	t.Parallel()
+
+	w := newFlowWatchdog(&flowController{})
+	clock := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	w.now = func() time.Time { return clock }
+
+	_, ok := w.admit(1)
+	require.True(t, ok)
+
+	attempt, ok := w.admit(2)
+	require.True(t, ok, "one flow's spent attempt must not spend another flow's")
+	assert.Equal(t, 1, attempt)
+}
+
+func TestWatchdog_backoffFor_GrowsAndCaps(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, resumeBackoff[0], backoffFor(1))
+	assert.Equal(t, resumeBackoff[1], backoffFor(2))
+	assert.Equal(t, resumeBackoff[2], backoffFor(3))
+	assert.Equal(t, resumeBackoff[len(resumeBackoff)-1], backoffFor(99),
+		"past the last step the delay repeats rather than indexing out of range")
+}
+
+// A waiting flow whose task is still running is waiting for a human. Replaying it
+// would answer a question nobody asked and overwrite the task the human is
+// answering.
+func TestWatchdog_consider_LeavesAFlowWaitingOnARunningTask(t *testing.T) {
+	t.Parallel()
+
+	flow := database.Flow{ID: 5, Status: database.FlowStatusWaiting}
+	q := &watchdogFakeQuerier{
+		tasks: []database.Task{{ID: 50, FlowID: 5, Status: database.TaskStatusRunning}},
+	}
+	fc := &flowController{db: q, mx: mu(), flows: map[int64]*flowEntry{}}
+	w := newFlowWatchdog(fc)
+
+	w.consider(context.Background(), flow)
+
+	assert.False(t, q.resumed, "a flow with no failed task was replayed")
+}
+
+func TestWatchdog_newestFailedTask_PicksTheLaterStop(t *testing.T) {
+	t.Parallel()
+
+	early := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
+	late := early.Add(time.Hour)
+	tasks := []database.Task{
+		{ID: 1, Status: database.TaskStatusFailed, UpdatedAt: nullTime(early)},
+		{ID: 2, Status: database.TaskStatusFinished, UpdatedAt: nullTime(late)},
+		{ID: 3, Status: database.TaskStatusFailed, UpdatedAt: nullTime(late)},
+	}
+
+	got := newestFailedTask(tasks)
+	require.NotNil(t, got)
+	assert.Equal(t, int64(3), got.ID, "a flow judged on an older stop would replay for a cause already fixed")
+}

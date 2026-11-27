@@ -52,6 +52,7 @@ type FlowController interface {
 	FinishFlow(ctx context.Context, flowID int64) error
 	RenameFlow(ctx context.Context, flowID int64, title string) error
 	ReportFlow(ctx context.Context, flowID int64, budget time.Duration) error
+	StartWatchdog(ctx context.Context)
 	RenameFlowsProvider(ctx context.Context, userID int64, oldName, newName provider.ProviderName) error
 	ResetFlowsProviderToDefault(
 		ctx context.Context,
@@ -140,6 +141,8 @@ type flowController struct {
 	sc     ScreenshotController
 
 	build func(ctx context.Context, flow database.Flow, fwc newFlowWorkerCtx, commit func() error) (FlowWorker, error)
+
+	watchdog *flowWatchdog
 }
 
 func NewFlowController(
@@ -149,7 +152,7 @@ func NewFlowController(
 	provs providers.ProviderController,
 	subs subscriptions.SubscriptionsController,
 ) FlowController {
-	return &flowController{
+	fc := &flowController{
 		db:     db,
 		mx:     &sync.Mutex{},
 		cfg:    cfg,
@@ -167,6 +170,16 @@ func NewFlowController(
 		sc:     NewScreenshotController(db),
 		build:  buildFlowWorker,
 	}
+	fc.watchdog = newFlowWatchdog(fc)
+
+	return fc
+}
+
+// StartWatchdog replays flows that stopped on an upstream failure. It returns
+// once the loop has stopped, so a caller may run it in its own goroutine and
+// close it by cancelling ctx.
+func (fc *flowController) StartWatchdog(ctx context.Context) {
+	fc.watchdog.Run(ctx)
 }
 
 func (fc *flowController) register(flowID int64, worker FlowWorker) *flowEntry {
@@ -255,6 +268,10 @@ func (fc *flowController) LoadFlows(ctx context.Context) error {
 	}
 
 	for _, flow := range flows {
+		if flow.Status == database.FlowStatusFailed && !fc.failedFlowIsWorthLoading(ctx, flow) {
+			continue
+		}
+
 		fw, err := LoadFlowWorker(ctx, flow, fc.flowWorkerCtx())
 		if err != nil {
 			if errors.Is(err, ErrNothingToLoad) {
@@ -269,6 +286,25 @@ func (fc *flowController) LoadFlows(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// failedFlowIsWorthLoading applies the watchdog's own verdict before a failed
+// flow is given a worker. A flow that stopped on a refusal is not replayed, so
+// loading it only holds a sandbox and a worker goroutine for a flow nothing will
+// ever push.
+func (fc *flowController) failedFlowIsWorthLoading(ctx context.Context, flow database.Flow) bool {
+	tasks, err := fc.db.GetFlowTasks(ctx, flow.ID)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).Errorf("failed to read the tasks of failed flow %d", flow.ID)
+		return false
+	}
+
+	stopped := newestFailedTask(tasks)
+	if stopped == nil {
+		return false
+	}
+
+	return classifyStop(stopped.Result) == resumeRetry
 }
 
 func (fc *flowController) CreateFlow(

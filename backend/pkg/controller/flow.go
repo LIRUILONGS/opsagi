@@ -79,9 +79,9 @@ type flowWorker struct {
 }
 
 type newFlowWorkerCtx struct {
-	userID    int64
-	input     string
-	flowType  string
+	userID   int64
+	input    string
+	flowType string
 	// capabilityMode is the per-flow switch: off keeps the runtime exactly as it
 	// was, shadow records what a lease would refuse, enforce refuses.
 	capabilityMode string
@@ -354,6 +354,12 @@ func LoadFlowWorker(ctx context.Context, flow database.Flow, fwc flowWorkerCtx) 
 
 	switch flow.Status {
 	case database.FlowStatusRunning, database.FlowStatusWaiting:
+	case database.FlowStatusFailed:
+		// A failed flow is loaded so the watchdog can replay it: the worker parks
+		// on its input channel without touching a task whose IsCompleted is true,
+		// so a flow nobody resumes keeps the state it was loaded in. Refusing to
+		// load it here left every task that died on a gateway error unreachable
+		// after a restart, however many times the gateway came back.
 	default:
 		return nil, fmt.Errorf("flow %d has status %s: loading aborted: %w", flow.ID, flow.Status, ErrNothingToLoad)
 	}
