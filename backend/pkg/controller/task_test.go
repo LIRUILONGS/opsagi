@@ -523,3 +523,81 @@ func TestTask_PutInput_RefusesWhenTheTaskIsNotWaiting(t *testing.T) {
 	assert.Contains(t, err.Error(), "task is not waiting")
 	assert.Empty(t, question.got)
 }
+
+// settleFakeQuerier records the task status writes and answers the subtask read
+// a status write makes.
+type settleFakeQuerier struct {
+	database.Querier
+
+	taskStatus []database.UpdateTaskStatusParams
+}
+
+func (q *settleFakeQuerier) UpdateTaskStatus(
+	ctx context.Context, arg database.UpdateTaskStatusParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	q.taskStatus = append(q.taskStatus, arg)
+
+	return database.Task{ID: arg.ID, Status: arg.Status}, nil
+}
+
+func (*settleFakeQuerier) GetTaskSubtasks(context.Context, int64) ([]database.Subtask, error) {
+	return nil, nil
+}
+
+type settleFakeUpdater struct {
+	mx     *sync.Mutex
+	status []database.FlowStatus
+}
+
+func (u *settleFakeUpdater) SetStatus(ctx context.Context, status database.FlowStatus) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	u.mx.Lock()
+	defer u.mx.Unlock()
+	u.status = append(u.status, status)
+
+	return nil
+}
+
+// settleStatus writes status to a task worker that has already closed if closed
+// is set, and returns the flow statuses the write back-propagated.
+func settleStatus(t *testing.T, closed bool, status database.TaskStatus) []database.FlowStatus {
+	t.Helper()
+
+	q := &settleFakeQuerier{}
+	u := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
+		updater: u,
+		stc:     waitingQuestions{},
+		completed: closed,
+	}
+
+	require.NoError(t, worker.SetStatus(context.Background(), status))
+
+	return u.status
+}
+
+func TestTaskWorker_SetStatus_DoesNotReopenAFlowOverAClosedTask(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []database.TaskStatus{database.TaskStatusRunning, database.TaskStatusWaiting} {
+		got := settleStatus(t, true, status)
+
+		assert.Empty(t, got, "a subtask of a closed task moved the flow to %v, which re-runs the task that is already done", status)
+	}
+}
+
+func TestTaskWorker_SetStatus_StillBackPropagatesForAnOpenTask(t *testing.T) {
+	t.Parallel()
+
+	got := settleStatus(t, false, database.TaskStatusRunning)
+
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusRunning}, got,
+		"an open task's own status must still move the flow")
+}

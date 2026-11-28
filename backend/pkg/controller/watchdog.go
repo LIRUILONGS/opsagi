@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -185,7 +186,13 @@ func (w *flowWatchdog) retry(ctx context.Context, flow database.Flow, stopped *d
 		return
 	}
 
-	if err := w.resume(ctx, flow, stopped); err != nil {
+	err := resumeTo(w, ctx, flow, stopped)
+	if errors.Is(err, ErrInputAccepted) {
+		// The worker has the input and is working on it. The caller's deadline
+		// expiring says nothing about the replay, so this reads as a resume.
+		err = nil
+	}
+	if err != nil {
 		w.record(ctx, flow.ID, fmt.Sprintf(
 			"watchdog: attempt %d of %d could not resume flow %d: %v", attempt, watchdogMaxAttempts, flow.ID, err))
 
@@ -243,6 +250,10 @@ func (w *flowWatchdog) resume(ctx context.Context, flow database.Flow, stopped *
 
 	return nil
 }
+
+// resumeTo is what retry calls. A test replaces it to reach the decision without
+// standing up a worker; production leaves it pointing at the real resume.
+var resumeTo = (*flowWatchdog).resume
 
 // explainAbandon writes the one thing a reader needs when a flow is not replayed,
 // and only once per flow so a scan every thirty seconds does not fill the log.

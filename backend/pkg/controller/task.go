@@ -271,6 +271,59 @@ func (tw *taskWorker) SetStatus(ctx context.Context, status database.TaskStatus)
 
 	tw.taskCtx.Publisher.TaskUpdated(ctx, task, subtasks)
 
+	// The flow's status follows the task's only when the task is what the flow is
+	// doing. A subtask's status change back-propagates through here as well, and
+	// once this task has closed, a late one from its own subtasks would reopen the
+	// flow and re-run a task that is already done: flow 13 ran two subtasks to
+	// completion after its task had finished, then the flow took three more agent
+	// chains and a report to redo work that was already written up.
+	//
+	// The status is settled before the flow is written, so a concurrent report
+	// reads the task as closed rather than as one it still has to close.
+	defer tw.settleStatus(status)
+
+	if tw.reportsAClosedTask(status) {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"task_id":          tw.taskCtx.TaskID,
+			"requested_status": status,
+		}).Debug("a closed task reported a status back; the flow keeps its own")
+
+		return nil
+	}
+
+	var flowStatus database.FlowStatus
+	switch status {
+	case database.TaskStatusRunning:
+		flowStatus = database.FlowStatusRunning
+	case database.TaskStatusWaiting:
+		flowStatus = database.FlowStatusWaiting
+	case database.TaskStatusFinished, database.TaskStatusFailed:
+		// the last task was done, set flow status to Waiting new user input
+		flowStatus = database.FlowStatusWaiting
+	default:
+		// status Created is not possible to set by this call
+		return fmt.Errorf("unsupported task status: %s", status)
+	}
+
+	if err := tw.updater.SetStatus(ctx, flowStatus); err != nil {
+		return fmt.Errorf("failed to set flow status in back propagation: %w", err)
+	}
+
+	return nil
+}
+
+// reportsAClosedTask reports whether status would move a task that has already
+// finished or failed back into work.
+func (tw *taskWorker) reportsAClosedTask(status database.TaskStatus) bool {
+	tw.mx.RLock()
+	defer tw.mx.RUnlock()
+
+	return tw.completed &&
+		(status == database.TaskStatusRunning || status == database.TaskStatusWaiting)
+}
+
+// settleStatus updates the task's own flags to match status.
+func (tw *taskWorker) settleStatus(status database.TaskStatus) {
 	tw.mx.Lock()
 	defer tw.mx.Unlock()
 
@@ -278,25 +331,13 @@ func (tw *taskWorker) SetStatus(ctx context.Context, status database.TaskStatus)
 	case database.TaskStatusRunning:
 		tw.completed = false
 		tw.waiting = false
-		err = tw.updater.SetStatus(ctx, database.FlowStatusRunning)
 	case database.TaskStatusWaiting:
 		tw.completed = false
 		tw.waiting = true
-		err = tw.updater.SetStatus(ctx, database.FlowStatusWaiting)
 	case database.TaskStatusFinished, database.TaskStatusFailed:
 		tw.completed = true
 		tw.waiting = false
-		// the last task was done, set flow status to Waiting new user input
-		err = tw.updater.SetStatus(ctx, database.FlowStatusWaiting)
-	default:
-		// status Created is not possible to set by this call
-		return fmt.Errorf("unsupported task status: %s", status)
 	}
-	if err != nil {
-		return fmt.Errorf("failed to set flow status in back propagation: %w", err)
-	}
-
-	return nil
 }
 
 func (tw *taskWorker) GetResult(ctx context.Context) (string, error) {

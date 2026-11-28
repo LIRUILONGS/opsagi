@@ -3,11 +3,13 @@ package controller
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"opsagi/pkg/database"
+	"opsagi/pkg/graph/subscriptions"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -263,4 +265,84 @@ func TestWatchdog_newestFailedTask_PicksTheLaterStop(t *testing.T) {
 	got := newestFailedTask(tasks)
 	require.NotNil(t, got)
 	assert.Equal(t, int64(3), got.ID, "a flow judged on an older stop would replay for a cause already fixed")
+}
+
+// watchdogFakeMsgLog records every message the watchdog writes, refusing it
+// while the context is done.
+type watchdogFakeMsgLog struct {
+	FlowMsgLogWorker
+
+	onPut func(msg string)
+}
+
+func (l *watchdogFakeMsgLog) PutFlowMsgResult(
+	ctx context.Context, _ database.MsglogType, _, msg, _ string, _ database.MsglogResultFormat,
+) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	l.onPut(msg)
+
+	return 1, nil
+}
+
+type watchdogFakeSubs struct {
+	subscriptions.SubscriptionsController
+}
+
+func (s *watchdogFakeSubs) NewFlowPublisher(int64, int64) subscriptions.FlowPublisher { return nil }
+
+type watchdogFakeMsgLogController struct {
+	MsgLogController
+
+	log *watchdogFakeMsgLog
+}
+
+func (c *watchdogFakeMsgLogController) NewFlowMsgLog(
+	context.Context, int64, subscriptions.FlowPublisher,
+) (FlowMsgLogWorker, error) {
+	return c.log, nil
+}
+
+// resumeOutcome is what retry leaves on the flow's message log after resume
+// returns err. The log row says whether the flow was replayed, and a resume the
+// worker accepted but had not finished inside the caller's deadline is a replay.
+func resumeOutcome(t *testing.T, err error) string {
+	t.Helper()
+
+	var recorded []string
+
+	logs := &watchdogFakeMsgLog{onPut: func(msg string) { recorded = append(recorded, msg) }}
+	fc := &flowController{
+		db:   &watchdogFakeQuerier{},
+		mlc:  &watchdogFakeMsgLogController{log: logs},
+		subs: &watchdogFakeSubs{},
+		mx:   mu(),
+	}
+
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
+	original := resumeTo
+	resumeTo = func(*flowWatchdog, context.Context, database.Flow, *database.Task) error { return err }
+	t.Cleanup(func() { resumeTo = original })
+
+	flow := database.Flow{ID: 13, Status: database.FlowStatusWaiting}
+	w.retry(context.Background(), flow, &database.Task{ID: 9, Status: database.TaskStatusFailed})
+	require.Len(t, recorded, 1, "every admitted attempt explains itself exactly once")
+
+	return recorded[0]
+}
+
+func TestWatchdog_retry_ReportsAnAcceptedResumeAsOne(t *testing.T) {
+	msg := resumeOutcome(t, fmt.Errorf("flow 13 input processing timeout: %w: %w", ErrInputAccepted, context.DeadlineExceeded))
+
+	assert.Contains(t, msg, "attempt 1 of 3 resumed flow 13 after task 9",
+		"an input the worker took and is still working on was reported as a flow that could not be resumed")
+}
+
+func TestWatchdog_retry_ReportsARefusedResumeAsOne(t *testing.T) {
+	msg := resumeOutcome(t, fmt.Errorf("flow 13 input processing timeout: %w: %w", ErrInputNotAccepted, context.DeadlineExceeded))
+
+	assert.Contains(t, msg, "could not resume flow 13",
+		"an input the worker never took was reported as a resume, so nothing later explains the flow that never moved")
 }
