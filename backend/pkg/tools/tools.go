@@ -161,6 +161,21 @@ type flowToolsExecutor struct {
 
 	definitions map[string]llms.FunctionDefinition
 	handlers    map[string]ExecutorHandler
+
+	// opsSamples is the flow's baseline store, shared by every opsTools this
+	// executor builds so a sample taken in one commander chain can be diffed in
+	// the next.
+	opsSamples *baselineSamples
+}
+
+// newOpsTools builds a probe toolset sharing this flow's baseline store.
+func (fte *flowToolsExecutor) newOpsTools() *opsTools {
+	tools := NewOpsTools(fte.cfg).WithCredentialStore(credentialStore(fte.db))
+	if fte.opsSamples == nil {
+		fte.opsSamples = tools.Samples()
+	}
+
+	return tools.WithSamples(fte.opsSamples)
 }
 
 type ContextToolsExecutor interface {
@@ -852,7 +867,7 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 		handlers[WaitFlowCompletionToolName] = waitFlowCompletion.Handle
 	}
 
-	ops := NewOpsTools(fte.cfg).WithCredentialStore(credentialStore(fte.db))
+	ops := fte.newOpsTools()
 	if ops.IsAvailable() {
 		definitions = append(definitions,
 			registryDefinitions[OpsSystemToolName],
@@ -929,7 +944,7 @@ func (fte *flowToolsExecutor) GetCommanderExecutor(cfg CommanderExecutorConfig) 
 	// A host is optional. Without one the commander still has a conclusion to
 	// reach -- the evidence it was given is in the conversation -- so it builds
 	// with the tools that do not need a shell instead of refusing to start.
-	if ops := NewOpsTools(fte.cfg).WithCredentialStore(credentialStore(fte.db)); ops.IsAvailable() {
+	if ops := fte.newOpsTools(); ops.IsAvailable() {
 		definitions = append(definitions,
 			registryDefinitions[OpsContainersToolName],
 			registryDefinitions[OpsLogsToolName],
@@ -1040,7 +1055,7 @@ func (fte *flowToolsExecutor) GetAnalystExecutor(cfg AnalystExecutorConfig) (Con
 	}
 
 	opsHandlers := map[string]ExecutorHandler{}
-	if ops := NewOpsTools(fte.cfg).WithCredentialStore(credentialStore(fte.db)); ops.IsAvailable() {
+	if ops := fte.newOpsTools(); ops.IsAvailable() {
 		opsHandlers[OpsContainersToolName] = ops.HandleContainers
 		opsHandlers[OpsLogsToolName] = ops.HandleLogs
 		opsHandlers[OpsSystemToolName] = ops.HandleSystem

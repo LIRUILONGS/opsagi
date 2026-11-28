@@ -151,10 +151,35 @@ func imageRefusal(image string, present, pull bool, available []string) error {
 		image, strings.Join(available, ", "))
 }
 
+// dockerDenied reports a docker command that failed because the account may not
+// talk to the daemon, rather than because the daemon answered. The two are read
+// differently: a host with twenty-six images and an account outside the docker
+// group is not a host without images, and telling the agent it has none sends it
+// down a path that cannot succeed.
+func dockerDenied(stderr string) bool {
+	lower := strings.ToLower(stderr)
+
+	return strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "must be root") ||
+		strings.Contains(lower, "cannot connect to the docker daemon") ||
+		strings.Contains(lower, "got permission denied while trying to connect")
+}
+
+// permissionRefusal names the account as the cause, so the operator fixes the
+// group rather than the pull switch.
+func permissionRefusal(image string) error {
+	return fmt.Errorf("读不到目标机上的 docker：运行探测的账号没有 docker 权限，"+
+		"所以无法判断镜像 %s 是否可用。把该账号加入 docker 组，或改用带 docker 权限的账号；"+
+		"这不是拉取开关（OPSAGI_SANDBOX_PULL）的问题", image)
+}
+
 // EnsureSandboxImage is imageRefusal with the host asked first, so the agent
 // learns what it may use instead of guessing until one works.
 func (c *Client) EnsureSandboxImage(ctx context.Context, image string, pull bool) error {
-	probe := "docker image inspect " + image + " --format '{{.Id}}' >/dev/null 2>&1 && echo present || echo absent"
+	// The probe keeps its stderr. Discarding it is what made a daemon the account
+	// may not reach indistinguishable from an image that is simply absent.
+	probe := "docker image inspect " + image + " --format '{{.Id}}' 2>/tmp/opsagi-probe.err && echo present || " +
+		"{ echo absent; cat /tmp/opsagi-probe.err >&2; rm -f /tmp/opsagi-probe.err; }"
 	res, err := c.Run(ctx, probe)
 	if err != nil {
 		return fmt.Errorf("检查镜像 %s 失败：%w", image, err)
@@ -164,9 +189,19 @@ func (c *Client) EnsureSandboxImage(ctx context.Context, image string, pull bool
 		return nil
 	}
 
+	if dockerDenied(res.Stderr) {
+		return permissionRefusal(image)
+	}
+
 	listed, err := c.Run(ctx, "docker images --format '{{.Repository}}:{{.Tag}}' | head -8")
 	if err != nil {
 		return imageRefusal(image, false, pull, nil)
+	}
+
+	// A denied daemon answers nothing on stdout and the reason on stderr; reading
+	// that as an empty image list is the mistake this checks for.
+	if dockerDenied(listed.Stderr) {
+		return permissionRefusal(image)
 	}
 
 	available := make([]string, 0, 8)
@@ -217,4 +252,3 @@ echo "== pressure"; for f in cpu io memory; do printf "%s: " "$f"; head -1 /host
 echo "== perf_event_paranoid"; cat /host/proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo "unavailable"
 echo "== procs"; ls /host/proc | grep -c "^[0-9]"
 echo "== load"; cat /host/proc/loadavg`
-

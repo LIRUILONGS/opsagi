@@ -37,7 +37,12 @@ type opsTools struct {
 
 	credentials credentialSource
 
-	samples baselineSamples
+	// samples is shared across every opsTools the flow builds. A baseline taken
+	// by one commander chain has to be diffable by the next: the id names a
+	// fingerprint this process took, and a fresh sample set per executor call is
+	// why ops_diff kept answering "this task has collected no samples" for a flow
+	// that had just collected one.
+	samples *baselineSamples
 
 	sandboxPull    bool
 	sandboxNetwork bool
@@ -105,6 +110,7 @@ func NewOpsTools(cfg *config.Config) *opsTools {
 	tools := &opsTools{
 		targets: make(map[string]opsremote.Target),
 		timeout: 30 * time.Second,
+		samples: &baselineSamples{},
 	}
 	if cfg == nil || strings.TrimSpace(cfg.OpsTargets) == "" {
 		return tools
@@ -138,6 +144,26 @@ func NewOpsTools(cfg *config.Config) *opsTools {
 	return tools
 }
 func (o *opsTools) IsAvailable() bool { return len(o.targets) > 0 }
+
+// WithSamples points this toolset at a sample store another one already filled,
+// so a baseline taken in an earlier commander chain stays diffable in the next.
+func (o *opsTools) WithSamples(samples *baselineSamples) *opsTools {
+	if samples != nil {
+		o.samples = samples
+	}
+
+	return o
+}
+
+// Samples returns the store this toolset writes baselines into, so a flow can
+// hand the same one to every executor it builds.
+func (o *opsTools) Samples() *baselineSamples {
+	if o.samples == nil {
+		o.samples = &baselineSamples{}
+	}
+
+	return o.samples
+}
 
 // TargetIDs lists the configured targets, sorted, so a prompt can name the ids
 // a model may pass as `target` instead of leaving it to guess.
@@ -865,7 +891,7 @@ func (o *opsTools) HandleBaseline(ctx context.Context, name string, args json.Ra
 	}
 
 	var b strings.Builder
-	sampleID := o.samples.put(fp)
+	sampleID := o.Samples().put(fp)
 	fmt.Fprintf(&b, "已采集基线 %q（采样编号 %s，目标 %s，主机 %s）\n", label, sampleID, target.ID, fp.Host)
 	fmt.Fprintf(&b, "负载 %.2f，CPU %.1f%%，内存 %d/%d MB，磁盘根分区 %.0f%%\n",
 		fp.Load1, fp.CPUPercent, fp.MemUsedMB, fp.MemTotalMB, fp.Filesystems["/"])
@@ -961,14 +987,14 @@ func (o *opsTools) HandleDiff(ctx context.Context, name string, args json.RawMes
 // fingerprintOf resolves one side of a diff: the sample id ops_baseline returned, or the
 // fingerprint JSON itself for a caller that pasted the whole result.
 func (o *opsTools) fingerprintOf(side, value string) (opsremote.Fingerprint, error) {
-	if fp, ok := o.samples.get(value); ok {
+	if fp, ok := o.Samples().get(value); ok {
 		return fp, nil
 	}
 
 	var fp opsremote.Fingerprint
 	if err := json.Unmarshal([]byte(extractJSON(value)), &fp); err != nil {
 		return opsremote.Fingerprint{}, fmt.Errorf("解析 %s 失败（%q）：它既不是指纹 JSON，也不是这条任务采集过的采样编号——%s，请先用 ops_baseline 采一次再比对",
-			side, clip(value, 60), availableSamples(o.samples.ids()))
+			side, clip(value, 60), availableSamples(o.Samples().ids()))
 	}
 
 	return fp, nil

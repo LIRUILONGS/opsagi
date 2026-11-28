@@ -287,8 +287,8 @@ func TestOpsDiff_HandleDiff_TakesTheSampleIdsBaselineReturned(t *testing.T) {
 	tools := &opsTools{}
 	before := opsremote.Fingerprint{Label: "before", Host: "lab", Load1: 22.4, CPUPercent: 88}
 	after := opsremote.Fingerprint{Label: "after", Host: "lab", Load1: 0.9, CPUPercent: 12}
-	beforeID := tools.samples.put(before)
-	afterID := tools.samples.put(after)
+	beforeID := tools.Samples().put(before)
+	afterID := tools.Samples().put(after)
 
 	args, err := json.Marshal(OpsDiffArgs{Before: beforeID, After: afterID})
 	if err != nil {
@@ -311,7 +311,7 @@ func TestOpsDiff_HandleDiff_NamesTheSideWhoseSampleIsGone(t *testing.T) {
 	t.Parallel()
 
 	tools := &opsTools{}
-	afterID := tools.samples.put(opsremote.Fingerprint{Label: "after", Host: "lab", Load1: 0.9})
+	afterID := tools.Samples().put(opsremote.Fingerprint{Label: "after", Host: "lab", Load1: 0.9})
 
 	args, err := json.Marshal(OpsDiffArgs{Before: "base-99", After: afterID})
 	if err != nil {
@@ -354,7 +354,7 @@ func TestOpsDiff_HandleDiff_RefusesToCompareASampleWithItself(t *testing.T) {
 	t.Parallel()
 
 	tools := &opsTools{}
-	id := tools.samples.put(opsremote.Fingerprint{Label: "after", Host: "lab", Load1: 1.4})
+	id := tools.Samples().put(opsremote.Fingerprint{Label: "after", Host: "lab", Load1: 1.4})
 
 	args, err := json.Marshal(OpsDiffArgs{Before: id, After: id})
 	if err != nil {
@@ -390,6 +390,48 @@ func TestOpsDiff_HandleDiff_StillTakesTheFingerprintItself(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "22.4") {
 		t.Errorf("diff %q does not carry the pasted numbers", rendered)
+	}
+}
+
+// The flow builds a fresh probe toolset for every commander chain, so a sample
+// has to live outside the toolset or the second chain cannot name the first
+// chain's baseline. This is the failure a real flow hit: ops_baseline printed
+// base-3, and the next ops_diff answered that the task had collected nothing.
+func TestOpsDiff_HandleDiff_TakesASampleThePreviousToolsetCollected(t *testing.T) {
+	t.Parallel()
+
+	shared := (&opsTools{}).Samples()
+	first := (&opsTools{}).WithSamples(shared)
+	second := (&opsTools{}).WithSamples(shared)
+
+	beforeID := first.Samples().put(opsremote.Fingerprint{Label: "before", Host: "lab", Load1: 22.4})
+	afterID := second.Samples().put(opsremote.Fingerprint{Label: "after", Host: "lab", Load1: 0.9})
+
+	args, err := json.Marshal(OpsDiffArgs{Before: beforeID, After: afterID})
+	if err != nil {
+		t.Fatalf("marshal args: %v", err)
+	}
+
+	rendered, err := second.HandleDiff(t.Context(), OpsDiffToolName, args)
+	if err != nil {
+		t.Fatalf("the sample taken by another toolset was refused: %v", err)
+	}
+	for _, want := range []string{"22.4", "0.9"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("diff %q does not show %q, so the two samples were not the ones the ids named", rendered, want)
+		}
+	}
+}
+
+func TestOpsTools_WithSamples_LeavesAnUnsharedToolsetWithItsOwnStore(t *testing.T) {
+	t.Parallel()
+
+	one := &opsTools{}
+	two := &opsTools{}
+	id := one.Samples().put(opsremote.Fingerprint{Label: "only", Host: "lab", Load1: 1})
+
+	if _, ok := two.Samples().get(id); ok {
+		t.Errorf("a toolset that was never handed a store still resolved %q, so the stores are process-wide", id)
 	}
 }
 

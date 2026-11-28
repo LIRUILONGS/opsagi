@@ -132,3 +132,45 @@ func TestImageRefusal_LetsTheAgentSeeWhatTheHostAlreadyHas(t *testing.T) {
 	}
 }
 
+// A host whose images the account may not list is not a host without images.
+// Reading the denial as an empty list sent the agent to look for a pull switch
+// on a machine that had twenty-six images.
+func TestDockerDenied_ReadsTheDaemonsRefusalAsAPermissionProblem(t *testing.T) {
+	t.Parallel()
+
+	denied := []string{
+		"permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
+		"Got permission denied while trying to connect to the Docker daemon socket",
+		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+	}
+	for _, stderr := range denied {
+		if !dockerDenied(stderr) {
+			t.Errorf("stderr %q was not read as a denial, so the agent is told the host has no images", stderr)
+		}
+	}
+
+	ordinary := []string{
+		"",
+		"Error: No such image: debian:latest",
+		"REPOSITORY TAG IMAGE ID",
+	}
+	for _, stderr := range ordinary {
+		if dockerDenied(stderr) {
+			t.Errorf("stderr %q was read as a denial, so an absent image is reported as a permission problem", stderr)
+		}
+	}
+}
+
+func TestPermissionRefusal_NamesTheAccountRatherThanThePullSwitch(t *testing.T) {
+	t.Parallel()
+
+	err := permissionRefusal("alpine:latest")
+	for _, want := range []string{"docker", "权限", "alpine:latest"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not mention %q", err.Error(), want)
+		}
+	}
+	if strings.Contains(err.Error(), "没有可用的镜像") {
+		t.Errorf("refusal %q claims the host has no images, which is the misreading this replaces", err.Error())
+	}
+}
