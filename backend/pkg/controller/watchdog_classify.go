@@ -56,15 +56,19 @@ var transientMarkers = []string{
 
 // deterministicMarkers match a refusal the flow will earn again: a validator
 // rejecting a tool's arguments, a role whose allow-list does not hold the tool
-// the plan asks for, or a target that has no image to run.
+// the plan asks for, a target that has no image to run, or a name that does not
+// resolve against the operator's configuration.
 //
 // These carry the repository's Chinese refusal text, because that is what the
-// handlers under pkg/tools and pkg/controller actually return.
+// handlers under pkg/tools and pkg/controller actually return. The generic ones
+// earn their place only because classifyStop falls back to resumeAbandon: they
+// pay nothing today and cover a result nothing more specific would match.
 var deterministicMarkers = []string{
 	"invalid subtask patch",
 	"工具白名单没有",
 	"缺少 title",
 	"未配置任何运维目标主机",
+	"未知的目标主机",
 	"没有放开拉取",
 	"目标场景里也没有可用的镜像",
 	"解析 before 失败",
@@ -75,6 +79,11 @@ var deterministicMarkers = []string{
 	"同一条采样",
 	"verdict=improved 但 observed_gain 为空",
 	"verdict=unverified 但 observed_gain 有内容",
+	"没有点名工具",
+	"诊断不完整",
+	"计划不完整",
+	"不在允许的值里",
+	"取值",
 	"渲染",
 }
 

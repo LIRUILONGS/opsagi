@@ -146,6 +146,36 @@ func TestClassifyStop(t *testing.T) {
 			want:   resumeAbandon,
 		},
 		{
+			name:   "a diagnosis that never named its tool is not retryable",
+			result: "failed to execute handler: 调" + "查" + "不完整" + ": evidence[0].query",
+			want:   resumeAbandon,
+		},
+		{
+			name:   "a plan the validator refuses is not retryable",
+			result: "failed to execute handler: 预" + "案" + "不完整" + ": 第 4 条子任务",
+			want:   resumeAbandon,
+		},
+		{
+			name:   "a target name that does not resolve is not retryable",
+			result: "failed to execute handler: 缺" + "席" + `的主机 "lab"`,
+			want:   resumeAbandon,
+		},
+		{
+			name:   "an evidence source outside the allowed set is not retryable",
+			result: "failed to execute handler: 证据来源不在可选项里",
+			want:   resumeAbandon,
+		},
+		{
+			name:   "an event index the validator cannot address is not retryable",
+			result: `failed to execute handler: evidence[3] 的事件下标超出范围`,
+			want:   resumeAbandon,
+		},
+		{
+			name:   "a diagnosis template that will not render is not retryable",
+			result: "failed to execute handler: 输" + "出" + "模板失败",
+			want:   resumeAbandon,
+		},
+		{
 			name:   "an unknown stop is not retried",
 			result: "something nobody classified happened",
 			want:   resumeAbandon,
@@ -166,9 +196,8 @@ func TestClassifyStop(t *testing.T) {
 	}
 }
 
-// A refusal that reaches the task result through the same retry wrapper a
-// transient failure uses must still read as a refusal: replaying it reproduces
-// it, and the wrapper is what made that invisible.
+// A refusal the upstream retry budget exhausted must not be replayed: the
+// budget in the chain is the only hint the stop looks transient.
 func TestClassifyStop_ReadsARefusalThroughTheRetryWrapper(t *testing.T) {
 	t.Parallel()
 

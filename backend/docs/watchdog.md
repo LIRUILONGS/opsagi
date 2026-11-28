@@ -13,6 +13,8 @@ A background loop scans every 30 seconds and, for each flow whose newest task is
 
 Nothing else is touched. A flow with no failed task is left alone: waiting for a human is not an outage.
 
+An unrecognised stop is not replayed either. A flow that ended `failed` without reading as a refusal — one that ended "here is the incident report, and the last tool call errored" — is left where it is.
+
 ## Classification
 
 The verdict is decided on the task result text, deterministic markers first.
@@ -20,10 +22,12 @@ The verdict is decided on the task result text, deterministic markers first.
 | Verdict | Markers | What happens |
 |---|---|---|
 | `resumeRetry` | 502 / 503 / 504 / 500, `429`, `connection error`, `no fallback model group`, `max retries reached`, timeouts | Replayed, up to 3 attempts |
-| `resumeAbandon` | `invalid subtask patch`, `工具白名单没有`, `缺少 title`, `没有放开拉取`, `解析 before 失败`, and anything unmatched | Parked with an explanation |
+| `resumeAbandon` | `invalid subtask patch`, `工具白名单没有`, `缺少 title`, `未知的目标主机`, `没有放开拉取`, `解析 before 失败`, `诊断不完整`, `没有点名工具`, `计划不完整`, and anything unmatched | Parked with an explanation |
 | `resumeNever` | empty result | Not a candidate |
 
 The order matters. A refusal from a handler reaches the task result wrapped in the same `max retries reached` text a transient failure carries, because both spent the chain's retry budget. Checking the transient markers first would read every validation bug as an outage and replay it forever.
+
+The generic markers (`不在允许的值里`, `取值`) pay nothing today: an unmatched result is abandoned anyway, so they only name the refusal in the report. Keep the table in mind when a refusal starts being replayed — a marker the report does not name is the one that fired.
 
 ## Backoff and budget
 
