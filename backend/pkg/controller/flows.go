@@ -53,6 +53,7 @@ type FlowController interface {
 	RenameFlow(ctx context.Context, flowID int64, title string) error
 	ReportFlow(ctx context.Context, flowID int64, budget time.Duration) error
 	StartWatchdog(ctx context.Context)
+	StopWatched(ctx context.Context)
 	RenameFlowsProvider(ctx context.Context, userID int64, oldName, newName provider.ProviderName) error
 	ResetFlowsProviderToDefault(
 		ctx context.Context,
@@ -143,6 +144,11 @@ type flowController struct {
 	build func(ctx context.Context, flow database.Flow, fwc newFlowWorkerCtx, commit func() error) (FlowWorker, error)
 
 	watchdog *flowWatchdog
+
+	// watched is the set of flows the watchdog has replayed in this process.
+	// Boot uses it to stop them before restore replays them a second time.
+	watchedMX sync.Mutex
+	watched   map[int64]struct{}
 }
 
 func NewFlowController(
@@ -153,22 +159,23 @@ func NewFlowController(
 	subs subscriptions.SubscriptionsController,
 ) FlowController {
 	fc := &flowController{
-		db:     db,
-		mx:     &sync.Mutex{},
-		cfg:    cfg,
-		flows:  make(map[int64]*flowEntry),
-		docker: docker,
-		provs:  provs,
-		subs:   subs,
-		alc:    NewAgentLogController(db),
-		mlc:    NewMsgLogController(db),
-		aslc:   NewAssistantLogController(db),
-		slc:    NewSearchLogController(db),
-		tlc:    NewTermLogController(db),
-		vslc:   NewVectorStoreLogController(db),
-		tclc:   NewToolCallLogController(db),
-		sc:     NewScreenshotController(db),
-		build:  buildFlowWorker,
+		db:      db,
+		mx:      &sync.Mutex{},
+		cfg:     cfg,
+		flows:   make(map[int64]*flowEntry),
+		docker:  docker,
+		provs:   provs,
+		subs:    subs,
+		alc:     NewAgentLogController(db),
+		mlc:     NewMsgLogController(db),
+		aslc:    NewAssistantLogController(db),
+		slc:     NewSearchLogController(db),
+		tlc:     NewTermLogController(db),
+		vslc:    NewVectorStoreLogController(db),
+		tclc:    NewToolCallLogController(db),
+		sc:      NewScreenshotController(db),
+		build:   buildFlowWorker,
+		watched: make(map[int64]struct{}),
 	}
 	fc.watchdog = newFlowWatchdog(fc)
 
@@ -180,6 +187,82 @@ func NewFlowController(
 // close it by cancelling ctx.
 func (fc *flowController) StartWatchdog(ctx context.Context) {
 	fc.watchdog.Run(ctx)
+}
+
+// watch marks a flow the watchdog has replayed, so StopWatched can bring that
+// replay down at the next boot.
+func (fc *flowController) watch(flowID int64) {
+	fc.watchedMX.Lock()
+	defer fc.watchedMX.Unlock()
+
+	fc.watched[flowID] = struct{}{}
+}
+
+func (fc *flowController) unwatch(flowID int64) {
+	fc.watchedMX.Lock()
+	defer fc.watchedMX.Unlock()
+
+	delete(fc.watched, flowID)
+}
+
+// watchedFlows returns the flows this process replayed, sorted.
+func (fc *flowController) watchedFlows() []int64 {
+	fc.watchedMX.Lock()
+	defer fc.watchedMX.Unlock()
+
+	ids := make([]int64, 0, len(fc.watched))
+	for id := range fc.watched {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+	return ids
+}
+
+// StopWatched stops the flows the watchdog replayed before this process ended.
+//
+// Restore replays an unfinished flow on every boot, and a flow the watchdog had
+// already given up on then runs again with a budget that forgets it was ever
+// tried: flow 12 was replayed twenty-one times across a weekend. Stopping it
+// here leaves it finished for the operator to inspect, which is what giving up
+// meant. It runs before restore, so there is no worker to stop.
+func (fc *flowController) StopWatched(ctx context.Context) {
+	for _, flowID := range fc.watchedFlows() {
+		if err := fc.finishFlowWithin(ctx, flowID, flowFinishTimeout); err != nil {
+			logrus.WithContext(ctx).WithField("flow_id", flowID).WithError(err).
+				Warn("a flow the watchdog replayed could not be stopped; restore may run it again")
+			continue
+		}
+
+		fc.recordStop(ctx, flowID)
+
+		logrus.WithContext(ctx).WithField("flow_id", flowID).Info("stopped a flow the watchdog had replayed")
+	}
+
+	fc.watchedMX.Lock()
+	defer fc.watchedMX.Unlock()
+
+	clear(fc.watched)
+}
+
+// recordStop explains a boot-time stop in the flow's own message log, where the
+// operator looks first.
+func (fc *flowController) recordStop(ctx context.Context, flowID int64) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), watchdogMsgLogBudget)
+	defer cancel()
+
+	msg := fmt.Sprintf(
+		"Watchdog: flow %d is stopped. An earlier run replayed it until it stopped on a refusal that replaying reproduces, so this restart left it finished instead of running it again. Open the last task to see what it stopped on.", flowID)
+	pub := fc.subs.NewFlowPublisher(0, flowID)
+	mlw, err := fc.mlc.NewFlowMsgLog(ctx, flowID, pub)
+	if err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flowID).WithError(err).Warn("a stopped flow has no note on why it did not continue")
+
+		return
+	}
+	if _, err := mlw.PutFlowMsgResult(ctx, database.MsglogTypeReport, "", msg, "", database.MsglogResultFormatPlain); err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flowID).WithError(err).Warn("a stopped flow has no note on why it did not continue")
+	}
 }
 
 func (fc *flowController) register(flowID int64, worker FlowWorker) *flowEntry {
@@ -299,12 +382,12 @@ func (fc *flowController) failedFlowIsWorthLoading(ctx context.Context, flow dat
 		return false
 	}
 
-	stopped := newestFailedTask(tasks)
+	stopped, result := stoppedKind(flow, tasks)
 	if stopped == nil {
 		return false
 	}
 
-	return classifyStop(stopped.Result) == resumeRetry
+	return classifyStop(result) == resumeRetry
 }
 
 func (fc *flowController) CreateFlow(

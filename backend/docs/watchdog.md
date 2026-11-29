@@ -4,26 +4,39 @@ A flow whose task stopped on an upstream failure used to park as `waiting`, the 
 
 ## What it does
 
-A background loop scans every 30 seconds and, for each flow whose newest task is `failed`:
+A background loop scans every 30 seconds and, for each flow that is `failed` or `waiting` and carries a stop it can read:
 
-1. Classifies the stop from the task result.
+1. Classifies the stop from the text that explains it.
 2. Replays a transient stop through the worker, after a growing delay.
 3. Writes one report row saying what it decided and when the next attempt is.
 4. Explains, once, why a deterministic stop is not replayed.
 
-Nothing else is touched. A flow with no failed task is left alone: waiting for a human is not an outage.
+Nothing else is touched. A flow waiting for a human is left alone: waiting is not an outage.
 
 An unrecognised stop is not replayed either. A flow that ended `failed` without reading as a refusal — one that ended "here is the incident report, and the last tool call errored" — is left where it is.
 
+## Which stop is judged
+
+The stop is the one the flow hit after its newest task, not simply its newest failed task, and the two differ in the ways that matter:
+
+| Flow | Newest task | Judged on | Why |
+|---|---|---|---|
+| `failed` | that task is `failed` | the task's result | the task carried the cause |
+| `failed` | that task closed, and the flow row is newer | `the flow failed to create task for the next step` | the flow between two tasks failed, and the row names no cause of its own |
+| `waiting` | that task is `failed` | nothing | a flow waiting for an answer may hold an older failure; it is not what the flow is doing now |
+| `waiting` | that task is `running` | nothing | the human has not answered yet |
+
+A flow that failed between two tasks is the case that used to be invisible: restore replays it on every boot, but a watchdog that read only failed tasks saw nothing to judge, so the flow sat there. The wording of that one synthetic stop is deliberate — it contains `failed to create task`, a transient marker. `classifyStop` treats an unrecognised stop as a refusal, so a flow-level failure needs a marker of its own or it would be abandoned.
+
 ## Classification
 
-The verdict is decided on the task result text, deterministic markers first.
+The verdict is decided on that text, deterministic markers first.
 
 | Verdict | Markers | What happens |
 |---|---|---|
-| `resumeRetry` | 502 / 503 / 504 / 500, `429`, `connection error`, `no fallback model group`, `max retries reached`, timeouts | Replayed, up to 3 attempts |
+| `resumeRetry` | `failed to create task`, 502 / 503 / 504 / 500, `429`, `connection error`, `no fallback model group`, `max retries reached`, timeouts | Replayed, up to 3 attempts |
 | `resumeAbandon` | `invalid subtask patch`, `工具白名单没有`, `缺少 title`, `未知的目标主机`, `没有放开拉取`, `解析 before 失败`, `诊断不完整`, `没有点名工具`, `计划不完整`, and anything unmatched | Parked with an explanation |
-| `resumeNever` | empty result | Not a candidate |
+| `resumeNever` | empty result, a flow that has not settled, a flow with no stop to read | Not a candidate |
 
 The order matters. A refusal from a handler reaches the task result wrapped in the same `max retries reached` text a transient failure carries, because both spent the chain's retry budget. Checking the transient markers first would read every validation bug as an outage and replay it forever.
 
@@ -39,6 +52,8 @@ The generic markers (`不在允许的值里`, `取值`) pay nothing today: an un
 | 4th | never |
 
 Each flow has its own budget. Once the budget is spent the flow stays `failed` and keeps its explanation, so a reader can see why it stopped rather than finding a flow that quietly stopped trying.
+
+That budget lives in the running process, and restore replays every unfinished flow on every boot. Without more, a flow the watchdog had given up on ran again one restart later with three fresh attempts: flow 12 was replayed twenty-one times across a weekend, and none of them could have got further than the refusal the first one hit. `StopWatched` therefore runs before `LoadFlows` and closes every flow this process replayed — the watchdog adds a flow to that set when it takes its first attempt — so the flow is `finished` for the operator to inspect instead of being replayed a fourth time. It writes one report row saying so.
 
 ## Reading a replay
 
@@ -63,14 +78,15 @@ A failed flow is only loaded when its stop classifies as retryable. A flow that 
 |---|---|
 | `watchdog_classify.go` | `resumeVerdict` and `classifyStop` |
 | `watchdog.go` | `flowWatchdog`, the scan loop, backoff, and report writes |
-| `watchdog_test.go` | Classification, budget, and loading tests |
-| `flows.go` | Wires the watchdog in; gates `LoadFlows` on the verdict |
+| `watchdog_test.go` | Classification, budget, and the verdict on each stop |
+| `flows.go` | Wires the watchdog in; gates `LoadFlows` on the verdict; stops the flows the watchdog took |
 | `flow.go` | `LoadFlowWorker` accepts `failed` |
 | `task.go` | `SetStatus` keeps a closed task from reopening its flow |
-| `cmd/opsagi/main.go` | Starts the loop after `LoadFlows` |
+| `cmd/opsagi/main.go` | Starts the loop after `LoadFlows`, and stops the watched flows before it |
 
 ## Not covered
 
 - **A flow whose whole process forgot it.** If the watchdog finds a failed flow with no registered worker, it can only write a report saying the flow needs a start. Making that automatic means loading the flow on demand, which is a larger change to the load path.
+- **`StopFlow` on a flow whose task is running.** The stop cancels the task and the worker returns it to `waiting`, and the flow follows the task, so the flow is running again within a second and a watchdog replay leaves no trace in the task table. `FinishFlow` closes the same flow, and is what the boot-time stop uses.
 - **Provider-level fallbacks.** A `500` is retried by the watchdog only if the provider's own fallback chain did not already rescue the call. Configuring a fallback model group is still the cheaper fix.
 - **The tool defects found while testing.** The role allow-list gap behind `subtask_patch` refusals and the lost `ops_baseline` sample ids are causes the watchdog surfaces rather than fixes.

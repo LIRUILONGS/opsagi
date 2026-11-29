@@ -243,6 +243,13 @@ func main() {
 		logrus.WithError(err).Warn("Failed to settle the containers of the previous run")
 	}
 
+	// And the flows the watchdog had taken over: restore replays every unfinished
+	// flow, so one it had given up on would run again with a budget that forgot
+	// the attempts. Stopping it here is what "given up" has to mean across a
+	// restart. It runs before the restore, because a flow already loaded cannot
+	// be closed the same way.
+	controller.StopWatched(ctx)
+
 	if err := controller.LoadFlows(ctx); err != nil {
 		logrus.WithError(err).Fatal("Active flows restoration failed")
 	}
