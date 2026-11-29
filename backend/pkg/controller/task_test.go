@@ -342,7 +342,7 @@ func TestTask_NewTaskWorker_ClosesATaskThatCannotStart(t *testing.T) {
 		assert.Len(t, pub.taskSubtasks[0], 2, "the client sees the subtasks the database holds")
 	})
 
-	t.Run("a generator stopped by its user closes the task without failing it", func(t *testing.T) {
+	t.Run("a generator stopped by its user parks the task as waiting", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		q := &generatorFakeQuerier{}
@@ -351,8 +351,8 @@ func TestTask_NewTaskWorker_ClosesATaskThatCannotStart(t *testing.T) {
 		_, err := NewTaskWorker(ctx, flowCtx, "input", nil)
 
 		require.ErrorIs(t, err, context.Canceled)
-		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFinished, ID: 5}}, q.taskStatus,
-			"a task left created never loads again, and stopping a flow is not a task failure")
+		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusWaiting, ID: 5}}, q.taskStatus,
+			"a stopped flow whose task closed as finished cannot be resumed: waiting is the status the next input picks up")
 		assert.Len(t, pub.taskUpdated, 1)
 	})
 }
@@ -395,6 +395,9 @@ func TestTaskWorker_subtaskConcurrency_KeepsTheLoopSerialUnlessAsked(t *testing.
 	}
 }
 
+// The batch handler leaves an interrupted run open: handleInterrupting has
+// already parked it as waiting, and the flow's Run does not write a result over
+// that (see TestTaskWorker_Run_DoesNotFinishARunCutOffByStop).
 func TestTaskStatusAfterBatchError_ClosesOnABreakAndNotOnACancellation(t *testing.T) {
 	t.Parallel()
 
@@ -571,10 +574,10 @@ func settleStatus(t *testing.T, closed bool, status database.TaskStatus) []datab
 	q := &settleFakeQuerier{}
 	u := &settleFakeUpdater{mx: &sync.Mutex{}}
 	worker := &taskWorker{
-		mx:      &sync.RWMutex{},
-		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
-		updater: u,
-		stc:     waitingQuestions{},
+		mx:        &sync.RWMutex{},
+		taskCtx:   &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
+		updater:   u,
+		stc:       waitingQuestions{},
 		completed: closed,
 	}
 
@@ -600,4 +603,31 @@ func TestTaskWorker_SetStatus_StillBackPropagatesForAnOpenTask(t *testing.T) {
 
 	assert.Equal(t, []database.FlowStatus{database.FlowStatusRunning}, got,
 		"an open task's own status must still move the flow")
+}
+
+// A run that Stop cut off has an empty queue, exactly like a run whose subtasks
+// all finished. Writing the up from it produced a task that was finished with no
+// result -- the reporter was cancelled at its first model call and returned an
+// empty success -- and finished is a status neither the operator's next input nor
+// a watchdog replay can resume.
+func TestTaskWorker_Run_DoesNotFinishARunCutOffByStop(t *testing.T) {
+	t.Parallel()
+
+	q := &settleFakeQuerier{}
+	u := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
+		updater: u,
+		stc:     waitingQuestions{},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.NoError(t, worker.Run(ctx))
+
+	require.Len(t, q.taskStatus, 1, "a stopped run closed its task instead of parking it")
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status,
+		"a stopped run was written up, so the task reads as closed and nothing resumes it")
 }

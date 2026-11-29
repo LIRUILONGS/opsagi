@@ -121,6 +121,11 @@ func NewTaskWorker(
 	}, nil
 }
 
+// failCreatedTask closes a task whose creation failed. A creation cut off by Stop
+// is parked as waiting rather than finished: the flow was stopped mid-start, not
+// completed, and finished is a status neither the operator's next input nor a
+// watchdog replay resumes. Only a creation that was refused outright closes as
+// failed, because that one reached a cause.
 func failCreatedTask(ctx context.Context, flowCtx *FlowContext, task database.Task, cause error) {
 	ctx = context.WithoutCancel(ctx)
 
@@ -128,9 +133,9 @@ func failCreatedTask(ctx context.Context, flowCtx *FlowContext, task database.Ta
 		closed database.Task
 		err    error
 	)
-	if errors.Is(cause, context.Canceled) {
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
 		closed, err = flowCtx.DB.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
-			Status: database.TaskStatusFinished,
+			Status: database.TaskStatusWaiting,
 			ID:     task.ID,
 		})
 	} else {
@@ -448,7 +453,6 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 		if tw.IsWaiting() {
 			return nil
 		} // otherwise subtask is done
-
 		if err := tw.stc.RefineSubtasks(ctx); err != nil {
 			// The refine ran on a context that may already be dead, and the status
 			// write has to land anyway: parking the task as waiting is what lets a
@@ -472,12 +476,28 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 		}
 	}
 
+	// A run cut off by Stop has an empty queue as well, and writing the write-up
+	// from it produces a task that is finished with no result: the reporter was
+	// cancelled at its first model call and returned an empty success. Parking it
+	// as waiting is what makes the stop resumable -- the operator's next input, or
+	// a watchdog replay, needs a task that is waiting rather than closed.
+	if ctx.Err() != nil {
+		tw.handleInterrupting(ctx.Err())
+
+		return nil
+	}
+
 	return tw.writeResult(ctx)
 }
 
-// taskStatusAfterBatchError reports the status a task takes when a batch broke and
-// whether the task should be closed at all. A cancellation is not closed: the run
-// was interrupted from outside and the flow may be resumed.
+// taskStatusAfterBatchError reports the status a batch leaves a task in when it
+// broke, and whether the task should be closed at all.
+//
+// A broken batch closes the task as failed: it reached a cause, and leaving a
+// failed subtask under a task that still reads running is a state no restart
+// revisits. An interrupted run is not closed that way. It is left open as
+// waiting instead -- the status the run was already moved to, and the only one
+// both a replay and the operator's next input can pick up.
 func taskStatusAfterBatchError(err error) (database.TaskStatus, bool) {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return database.TaskStatusWaiting, false
