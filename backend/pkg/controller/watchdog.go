@@ -51,18 +51,22 @@ type watchTarget struct {
 
 // flowWatchdog replays flows that stopped on a transient upstream failure.
 type flowWatchdog struct {
-	fc      *flowController
-	mu      sync.Mutex
-	targets map[int64]*watchTarget
-	now     func() time.Time
+	fc       *flowController
+	mu       sync.Mutex
+	targets  map[int64]*watchTarget
+	now      func() time.Time
+	resumeTo func(context.Context, database.Flow, *database.Task) error
 }
 
 func newFlowWatchdog(fc *flowController) *flowWatchdog {
-	return &flowWatchdog{
+	w := &flowWatchdog{
 		fc:      fc,
 		targets: make(map[int64]*watchTarget),
 		now:     time.Now,
 	}
+	w.resumeTo = w.resume
+
+	return w
 }
 
 // Run scans until ctx is cancelled. Each scan is bounded by its own timeout so a
@@ -105,9 +109,10 @@ func (w *flowWatchdog) scan(ctx context.Context) {
 	w.forgetFlowsNotIn(flows)
 }
 
-// consider decides one flow's fate and acts on it. A flow is a candidate only
-// when its newest task is failed: a waiting flow with no failed task is waiting
-// for a human, which is not the watchdog's business.
+// consider decides one flow's fate and acts on it. The stop it judges is the
+// failure the flow hit after its newest task: a flow whose task finished and then
+// failed to create the next one has a failed flow and no failed task, and a
+// waiting flow's older failure is not what it is doing now.
 func (w *flowWatchdog) consider(ctx context.Context, flow database.Flow) {
 	if flow.Status != database.FlowStatusFailed && flow.Status != database.FlowStatusWaiting {
 		w.forgetFlow(flow.ID)
@@ -124,59 +129,91 @@ func (w *flowWatchdog) consider(ctx context.Context, flow database.Flow) {
 		return
 	}
 
-	stopped := newestFailedTask(tasks)
-	if stopped == nil {
+	stopped, verdict := w.judge(flow, tasks)
+	switch verdict.result {
+	case resumeRetry:
+		w.retry(ctx, flow, stopped)
+	case resumeAbandon:
+		w.explainAbandon(ctx, flow, stopped, verdict.stop)
+	case resumeNever:
 		w.forgetFlow(flow.ID)
+	}
+}
 
-		return
+// verdict is what the watchdog concluded about one flow, with the task it
+// stopped in and the text it was judged on.
+type verdict struct {
+	result resumeVerdict
+	stop   string
+}
+
+// judge decides a flow's fate without acting on it, so a test can read the
+// decision without a worker, a message log or a budget to stand up.
+func (w *flowWatchdog) judge(flow database.Flow, tasks []database.Task) (*database.Task, verdict) {
+	stopped, stop := stoppedKind(flow, tasks)
+	if stopped == nil {
+		return nil, verdict{result: resumeNever}
 	}
 
 	// A flow that has been stopped for less than the settle period may still be
 	// unwinding: its last task row is written before the worker finishes parking
 	// the flow, so acting on it early reads a half-written history.
-	if !w.settled(flow, stopped) {
-		return
+	if !w.settled(flow) {
+		return stopped, verdict{result: resumeNever}
 	}
 
-	switch classifyStop(stopped.Result) {
-	case resumeRetry:
-		w.retry(ctx, flow, stopped)
-	case resumeAbandon:
-		w.explainAbandon(ctx, flow, stopped)
-	}
+	return stopped, verdict{result: classifyStop(stop), stop: stop}
 }
 
-// newestFailedTask returns the most recently updated failed task, so a flow that
-// was replayed and failed again is judged on the newer stop.
-func newestFailedTask(tasks []database.Task) *database.Task {
+// settled reports whether a flow has sat long enough that replaying reads the
+// stop rather than a row mid-write: the failure moves the flow's own row last.
+func (w *flowWatchdog) settled(flow database.Flow) bool {
+	at := flow.UpdatedAt.Time
+	if at.IsZero() {
+		return true
+	}
+
+	return w.now().Sub(at) >= watchdogSettlePeriod
+}
+
+// stoppedKind reports the task the flow stopped in and the result that explains
+// the stop. A flow that failed after its newest task closed stopped on the flow's
+// own error, and the task named is the last one it closed.
+func stoppedKind(flow database.Flow, tasks []database.Task) (*database.Task, string) {
+	newest := newestTask(tasks)
+	if newest == nil {
+		return nil, ""
+	}
+
+	if newest.Status == database.TaskStatusFailed {
+		return newest, newest.Result
+	}
+
+	// The flow row is written by the failure itself, after the task it lost.
+	if flow.Status == database.FlowStatusFailed && flow.UpdatedAt.Time.After(newest.UpdatedAt.Time) {
+		return newest, flowFailedToCreateTask
+	}
+
+	return nil, ""
+}
+
+// flowFailedToCreateTask is how the watchdog reads a flow that failed between two
+// tasks. The row carries no error text of its own, so the wording has to name the
+// step without reading like a deterministic refusal: classifyStop treats an
+// unrecognised stop as one, and replaying is exactly what this step deserves.
+const flowFailedToCreateTask = "the flow failed to create task for the next step"
+
+// newestTask returns the most recently updated task of a flow.
+func newestTask(tasks []database.Task) *database.Task {
 	var newest *database.Task
 	for i := range tasks {
 		task := &tasks[i]
-		if task.Status != database.TaskStatusFailed {
-			continue
-		}
 		if newest == nil || task.UpdatedAt.Time.After(newest.UpdatedAt.Time) {
 			newest = task
 		}
 	}
 
 	return newest
-}
-
-// settled reports whether both the flow and its failed task have sat long enough
-// that replaying reads the real stop rather than a row mid-write.
-func (w *flowWatchdog) settled(flow database.Flow, task *database.Task) bool {
-	now := w.now()
-	for _, at := range []time.Time{flow.UpdatedAt.Time, task.UpdatedAt.Time} {
-		if at.IsZero() {
-			continue
-		}
-		if now.Sub(at) < watchdogSettlePeriod {
-			return false
-		}
-	}
-
-	return true
 }
 
 // retry replays the flow when its backoff has elapsed and its budget is unspent.
@@ -186,7 +223,7 @@ func (w *flowWatchdog) retry(ctx context.Context, flow database.Flow, stopped *d
 		return
 	}
 
-	err := resumeTo(w, ctx, flow, stopped)
+	err := w.resumeTo(ctx, flow, stopped)
 	if errors.Is(err, ErrInputAccepted) {
 		// The worker has the input and is working on it. The caller's deadline
 		// expiring says nothing about the replay, so this reads as a resume.
@@ -200,8 +237,17 @@ func (w *flowWatchdog) retry(ctx context.Context, flow database.Flow, stopped *d
 	}
 
 	w.record(ctx, flow.ID, fmt.Sprintf(
-		"watchdog: attempt %d of %d resumed flow %d after task %d stopped on an upstream failure. Next attempt, if this one stops the same way, waits %s.",
-		attempt, watchdogMaxAttempts, flow.ID, stopped.ID, backoffFor(attempt+1)))
+		"watchdog: attempt %d of %d resumed flow %d after %s. Next attempt, if this one stops the same way, waits %s.",
+		attempt, watchdogMaxAttempts, flow.ID, stoppedAt(stopped), backoffFor(attempt+1)))
+}
+
+// stoppedAt names the step a replay continues from without requiring one.
+func stoppedAt(stopped *database.Task) string {
+	if stopped == nil {
+		return "it failed to start"
+	}
+
+	return fmt.Sprintf("task %d stopped on an upstream failure", stopped.ID)
 }
 
 // admit takes one attempt from the flow's budget. It returns false while an
@@ -209,7 +255,6 @@ func (w *flowWatchdog) retry(ctx context.Context, flow database.Flow, stopped *d
 // has been given up.
 func (w *flowWatchdog) admit(flowID int64) (int, bool) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 
 	target, ok := w.targets[flowID]
 	if !ok {
@@ -219,18 +264,24 @@ func (w *flowWatchdog) admit(flowID int64) (int, bool) {
 
 	if target.giveUp || target.attempts >= watchdogMaxAttempts {
 		target.giveUp = true
+		w.mu.Unlock()
 
 		return 0, false
 	}
 
 	now := w.now()
 	if !target.nextAttempt.IsZero() && now.Before(target.nextAttempt) {
+		w.mu.Unlock()
+
 		return 0, false
 	}
 
 	target.attempts++
 	attempt := target.attempts
 	target.nextAttempt = now.Add(backoffFor(attempt + 1))
+	w.mu.Unlock()
+
+	w.fc.watch(flowID)
 
 	return attempt, true
 }
@@ -251,13 +302,9 @@ func (w *flowWatchdog) resume(ctx context.Context, flow database.Flow, stopped *
 	return nil
 }
 
-// resumeTo is what retry calls. A test replaces it to reach the decision without
-// standing up a worker; production leaves it pointing at the real resume.
-var resumeTo = (*flowWatchdog).resume
-
 // explainAbandon writes the one thing a reader needs when a flow is not replayed,
 // and only once per flow so a scan every thirty seconds does not fill the log.
-func (w *flowWatchdog) explainAbandon(ctx context.Context, flow database.Flow, stopped *database.Task) {
+func (w *flowWatchdog) explainAbandon(ctx context.Context, flow database.Flow, stopped *database.Task, result string) {
 	w.mu.Lock()
 	target, ok := w.targets[flow.ID]
 	if !ok {
@@ -273,8 +320,17 @@ func (w *flowWatchdog) explainAbandon(ctx context.Context, flow database.Flow, s
 	w.mu.Unlock()
 
 	w.record(ctx, flow.ID, fmt.Sprintf(
-		"watchdog: flow %d is not being replayed. Task %d stopped on a refusal that replaying reproduces, so it needs a fix rather than another attempt. The stop was: %s",
-		flow.ID, stopped.ID, trimForReport(stopped.Result)))
+		"watchdog: flow %d is not being replayed. %s stopped on a refusal that replaying reproduces, so it needs a fix rather than another attempt. The stop was: %s",
+		flow.ID, stoppedIn(stopped), trimForReport(result)))
+}
+
+// stoppedIn names the step a refusal stopped without requiring one.
+func stoppedIn(stopped *database.Task) string {
+	if stopped == nil {
+		return "the flow"
+	}
+
+	return fmt.Sprintf("task %d", stopped.ID)
 }
 
 func (w *flowWatchdog) forgetFlow(flowID int64) {

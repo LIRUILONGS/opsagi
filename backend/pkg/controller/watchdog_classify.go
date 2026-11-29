@@ -31,6 +31,9 @@ const (
 // The list is matched case-insensitively against the task result, which carries
 // the whole chain the error came through.
 var transientMarkers = []string{
+	// A flow that fails before its task exists carries the flow's own error, not
+	// the chain's: the task controller could not start in time.
+	"failed to create task",
 	"502 bad gateway",
 	"503 service unavailable",
 	"504 gateway timeout",

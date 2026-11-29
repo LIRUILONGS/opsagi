@@ -23,8 +23,7 @@ func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: tr
 type watchdogFakeQuerier struct {
 	database.Querier
 
-	tasks   []database.Task
-	resumed bool
+	tasks []database.Task
 }
 
 func (f *watchdogFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]database.Task, error) {
@@ -181,6 +180,16 @@ func TestClassifyStop(t *testing.T) {
 			want:   resumeAbandon,
 		},
 		{
+			name:   "a flow that failed to create its task is retryable",
+			result: "failed to create task for flow 14: context deadline exceeded",
+			want:   resumeRetry,
+		},
+		{
+			name:   "a task stop timeout is retryable",
+			result: "failed to stop flow 13: task stop timeout",
+			want:   resumeRetry,
+		},
+		{
 			name:   "an empty result is not a candidate",
 			result: "   ",
 			want:   resumeNever,
@@ -212,7 +221,7 @@ func TestClassifyStop_ReadsARefusalThroughTheRetryWrapper(t *testing.T) {
 func TestWatchdog_admit_SpendsTheBudgetAndStops(t *testing.T) {
 	t.Parallel()
 
-	w := newFlowWatchdog(&flowController{})
+	w := newFlowWatchdog(newWatchdogController())
 	clock := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	w.now = func() time.Time { return clock }
 
@@ -240,7 +249,7 @@ func TestWatchdog_admit_SpendsTheBudgetAndStops(t *testing.T) {
 func TestWatchdog_admit_EachFlowHasItsOwnBudget(t *testing.T) {
 	t.Parallel()
 
-	w := newFlowWatchdog(&flowController{})
+	w := newFlowWatchdog(newWatchdogController())
 	clock := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	w.now = func() time.Time { return clock }
 
@@ -250,6 +259,20 @@ func TestWatchdog_admit_EachFlowHasItsOwnBudget(t *testing.T) {
 	attempt, ok := w.admit(2)
 	require.True(t, ok, "one flow's spent attempt must not spend another flow's")
 	assert.Equal(t, 1, attempt)
+}
+
+func TestWatchdog_admit_RemembersTheFlowItReplayed(t *testing.T) {
+	t.Parallel()
+
+	fc := newWatchdogController()
+	w := newFlowWatchdog(fc)
+
+	if _, ok := w.admit(13); !ok {
+		t.Fatal("the first attempt was refused")
+	}
+
+	assert.Equal(t, []int64{13}, fc.watchedFlows(),
+		"a flow the watchdog took over is not stopped at the next boot, so restore runs it again")
 }
 
 func TestWatchdog_backoffFor_GrowsAndCaps(t *testing.T) {
@@ -272,28 +295,92 @@ func TestWatchdog_consider_LeavesAFlowWaitingOnARunningTask(t *testing.T) {
 	q := &watchdogFakeQuerier{
 		tasks: []database.Task{{ID: 50, FlowID: 5, Status: database.TaskStatusRunning}},
 	}
-	fc := &flowController{db: q, mx: mu(), flows: map[int64]*flowEntry{}}
+	fc := newWatchdogController()
+	fc.db = q
 	w := newFlowWatchdog(fc)
 
-	w.consider(context.Background(), flow)
+	_, verdict := w.judge(flow, q.tasks)
 
-	assert.False(t, q.resumed, "a flow with no failed task was replayed")
+	assert.Equal(t, resumeNever, verdict.result, "a flow with no failed task was replayed")
 }
 
-func TestWatchdog_newestFailedTask_PicksTheLaterStop(t *testing.T) {
+func TestWatchdog_judge_RetriesAFlowWhoseTaskWasNeverCreated(t *testing.T) {
 	t.Parallel()
 
-	early := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
-	late := early.Add(time.Hour)
+	created := time.Date(2026, 11, 29, 14, 12, 0, 0, time.UTC)
+	flow := database.Flow{ID: 14, Status: database.FlowStatusFailed, UpdatedAt: nullTime(created)}
+	q := &watchdogFakeQuerier{tasks: []database.Task{
+		{ID: 7, FlowID: 14, Status: database.TaskStatusFinished, UpdatedAt: nullTime(created.Add(-2 * time.Hour))},
+	}}
+	fc := newWatchdogController()
+	fc.db = q
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return created.Add(time.Hour) }
+
+	stopped, verdict := w.judge(flow, q.tasks)
+
+	require.NotNil(t, stopped, "a flow that failed after its last task was read as nothing to replay")
+	assert.Equal(t, resumeRetry, verdict.result,
+		"a flow that failed after its last task finished was never replayed")
+	assert.Equal(t, flowFailedToCreateTask, verdict.stop,
+		"a flow-level failure was classified by the text of an older task's stop")
+}
+
+// A flow waiting for an answer is not an outage, even when its newest task
+// failed earlier: whatever failed is not what the flow is doing now.
+func TestWatchdog_judge_LeavesAWaitingFlowWithAnOlderFailedTask(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 29, 14, 12, 0, 0, time.UTC)
+	flow := database.Flow{ID: 15, Status: database.FlowStatusWaiting, UpdatedAt: nullTime(now)}
 	tasks := []database.Task{
-		{ID: 1, Status: database.TaskStatusFailed, UpdatedAt: nullTime(early)},
-		{ID: 2, Status: database.TaskStatusFinished, UpdatedAt: nullTime(late)},
-		{ID: 3, Status: database.TaskStatusFailed, UpdatedAt: nullTime(late)},
+		{ID: 42, FlowID: 15, Status: database.TaskStatusFailed, Result: "API returned unexpected status code: 502",
+			UpdatedAt: nullTime(now.Add(-2 * time.Hour))},
+		{ID: 43, FlowID: 15, Status: database.TaskStatusRunning, UpdatedAt: nullTime(now)},
+	}
+	fc := newWatchdogController()
+	fc.db = &watchdogFakeQuerier{tasks: tasks}
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now.Add(time.Hour) }
+
+	_, verdict := w.judge(flow, tasks)
+
+	assert.Equal(t, resumeNever, verdict.result, "a flow waiting on a running task was replayed")
+}
+
+func TestWatchdog_stoppedKind_ReadsTheFailureTheFlowHitAfterItsLastTask(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 11, 29, 14, 12, 0, 0, time.UTC)
+	tasks := []database.Task{
+		{ID: 41, Status: database.TaskStatusFinished, UpdatedAt: nullTime(at.Add(-time.Hour))},
 	}
 
-	got := newestFailedTask(tasks)
-	require.NotNil(t, got)
-	assert.Equal(t, int64(3), got.ID, "a flow judged on an older stop would replay for a cause already fixed")
+	task, result := stoppedKind(database.Flow{Status: database.FlowStatusFailed, UpdatedAt: nullTime(at)}, tasks)
+	require.NotNil(t, task, "a stop with no task row was read as a step inside the task")
+	assert.Equal(t, int64(41), task.ID)
+	assert.Equal(t, flowFailedToCreateTask, result)
+}
+
+func TestWatchdog_stoppedKind_IgnoresAFlowThatHasNotFailed(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 11, 29, 14, 12, 0, 0, time.UTC)
+	tasks := []database.Task{
+		{ID: 41, Status: database.TaskStatusFinished, UpdatedAt: nullTime(at.Add(-time.Hour))},
+	}
+
+	for _, status := range []database.FlowStatus{database.FlowStatusWaiting, database.FlowStatusRunning} {
+		task, result := stoppedKind(database.Flow{Status: status, UpdatedAt: nullTime(at)}, tasks)
+		assert.Nilf(t, task, "a %s flow was read as a failed creation the watchdog could replay", status)
+		assert.Empty(t, result)
+	}
+
+	// A waiting flow parked by a failed creation keeps a flow row older than its
+	// newest task, so only the status separates it from the flow that failed.
+	before := at.Add(-time.Hour)
+	task, _ := stoppedKind(database.Flow{Status: database.FlowStatusWaiting, UpdatedAt: nullTime(before)}, tasks)
+	assert.Nil(t, task, "a waiting flow was judged on the failure that parked it")
 }
 
 // watchdogFakeMsgLog records every message the watchdog writes, refusing it
@@ -341,19 +428,15 @@ func resumeOutcome(t *testing.T, err error) string {
 
 	var recorded []string
 
-	logs := &watchdogFakeMsgLog{onPut: func(msg string) { recorded = append(recorded, msg) }}
-	fc := &flowController{
-		db:   &watchdogFakeQuerier{},
-		mlc:  &watchdogFakeMsgLogController{log: logs},
-		subs: &watchdogFakeSubs{},
-		mx:   mu(),
-	}
+	fc := newWatchdogController()
+	fc.db = &watchdogFakeQuerier{}
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{
+		onPut: func(msg string) { recorded = append(recorded, msg) },
+	}}
 
 	w := newFlowWatchdog(fc)
 	w.now = func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
-	original := resumeTo
-	resumeTo = func(*flowWatchdog, context.Context, database.Flow, *database.Task) error { return err }
-	t.Cleanup(func() { resumeTo = original })
+	w.resumeTo = func(context.Context, database.Flow, *database.Task) error { return err }
 
 	flow := database.Flow{ID: 13, Status: database.FlowStatusWaiting}
 	w.retry(context.Background(), flow, &database.Task{ID: 9, Status: database.TaskStatusFailed})
@@ -374,4 +457,43 @@ func TestWatchdog_retry_ReportsARefusedResumeAsOne(t *testing.T) {
 
 	assert.Contains(t, msg, "could not resume flow 13",
 		"an input the worker never took was reported as a resume, so nothing later explains the flow that never moved")
+}
+
+// A flow that stopped before it had a task has no task to name, and the replay
+// still has to reach the worker.
+func TestWatchdog_retry_ReplaysAFlowThatNeverHadATask(t *testing.T) {
+	t.Parallel()
+
+	var replayed []database.Flow
+
+	fc := newWatchdogController()
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{onPut: func(string) {}}}
+	w := newFlowWatchdog(fc)
+	w.resumeTo = func(_ context.Context, flow database.Flow, _ *database.Task) error {
+		replayed = append(replayed, flow)
+
+		return nil
+	}
+
+	w.retry(context.Background(), database.Flow{ID: 14, Status: database.FlowStatusFailed}, nil)
+
+	require.Len(t, replayed, 1, "a flow stopped before its first task was never replayed")
+	assert.Equal(t, int64(14), replayed[0].ID)
+}
+
+func TestFlowController_StopWatched_ClosesTheFlowsTheWatchdogTook(t *testing.T) {
+	t.Parallel()
+
+	q := &finishFakeQuerier{flow: database.Flow{ID: 13, Status: database.FlowStatusWaiting}}
+	fc, _, _ := newFinishController(q)
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{onPut: func(string) {}}}
+	fc.watched = map[int64]struct{}{13: {}, 14: {}}
+
+	fc.StopWatched(context.Background())
+
+	require.Len(t, q.flowStatus, 2, "a flow the watchdog replayed was left for restore to run again")
+	for _, update := range q.flowStatus {
+		assert.Equal(t, database.FlowStatusFinished, update.Status)
+	}
+	assert.Empty(t, fc.watchedFlows(), "a second boot would stop the same flows for no reason")
 }

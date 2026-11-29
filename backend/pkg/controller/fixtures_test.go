@@ -326,12 +326,24 @@ func newFinishController(q database.Querier) (*flowController, *cascadeFakePubli
 	dkr := &finishFakeDocker{}
 
 	return &flowController{
-		db:     q,
-		mx:     &sync.Mutex{},
-		flows:  map[int64]*flowEntry{},
-		subs:   &cascadeFakeSubscriptions{pub: pub},
-		docker: dkr,
+		db:      q,
+		mx:      &sync.Mutex{},
+		flows:   map[int64]*flowEntry{},
+		subs:    &cascadeFakeSubscriptions{pub: pub},
+		docker:  dkr,
+		watched: map[int64]struct{}{},
 	}, pub, dkr
+}
+
+// newWatchdogController has no database and no docker client: a test of the
+// watchdog's own bookkeeping supplies the queries it reads.
+func newWatchdogController() *flowController {
+	return &flowController{
+		mx:      &sync.Mutex{},
+		flows:   map[int64]*flowEntry{},
+		subs:    &cascadeFakeSubscriptions{pub: &cascadeFakePublisher{}},
+		watched: map[int64]struct{}{},
+	}
 }
 
 type callerFakeExecutor struct {
