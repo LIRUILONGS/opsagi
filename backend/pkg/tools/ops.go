@@ -176,11 +176,19 @@ func (o *opsTools) resolve(id string) (opsremote.Target, error) {
 	if id == "" {
 		return o.targets[o.order[0]], nil
 	}
-	target, ok := o.targets[id]
-	if !ok {
-		return opsremote.Target{}, fmt.Errorf("未知的目标主机 %q，可用目标：%s", id, strings.Join(o.order, ", "))
+	if target, ok := o.targets[id]; ok {
+		return target, nil
 	}
-	return target, nil
+	// A model that has read an address out of the task names the address, not
+	// the id the operator gave the host; both name one machine.
+	for _, alias := range o.order {
+		target := o.targets[alias]
+		if target.Host == id {
+			return target, nil
+		}
+	}
+
+	return opsremote.Target{}, fmt.Errorf("未知的目标主机 %q，可用目标：%s", id, strings.Join(o.order, ", "))
 }
 
 func (o *opsTools) dial(ctx context.Context, args json.RawMessage) (*opsremote.Client, opsremote.Target, error) {

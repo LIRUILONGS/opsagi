@@ -60,6 +60,24 @@ func TestOpsTools_HandleExec_RefusesAnArgumentCarryingAShellBeforeItDials(t *tes
 	}
 }
 
+func TestOpsTools_HandleExec_TakesTheHostAddressForTheIdItWasGiven(t *testing.T) {
+	tools := &opsTools{targets: map[string]opsremote.Target{"lab": {ID: "lab", Host: "192.0.2.10"}}, order: []string{"lab"}}
+
+	for _, given := range []string{"lab", "192.0.2.10"} {
+		target, err := tools.resolve(given)
+		if err != nil {
+			t.Fatalf("resolve(%q): %v", given, err)
+		}
+		if target.ID != "lab" {
+			t.Errorf("resolve(%q) = %q, want lab", given, target.ID)
+		}
+	}
+
+	if _, err := tools.resolve("192.0.2.99"); err == nil {
+		t.Error("an address that belongs to no target was accepted")
+	}
+}
+
 func TestOpsTools_HandleSandbox_RefusesWorkshopWithoutEgressAsAnAnswer(t *testing.T) {
 	tools := &opsTools{
 		targets:        map[string]opsremote.Target{"lab": {ID: "lab", Host: "192.0.2.10"}},
