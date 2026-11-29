@@ -1,0 +1,84 @@
+# Next steps: business plan
+
+Written after the stop/resume fix landed, against the live stand on `localhost:8444` (21 flows, 106 tasks). The numbers below are from that stand, not estimates.
+
+## Where the product stands
+
+The diagnosis loop works: a flow takes an SRE question, `commander` decomposes it, the four analysts probe `10.96.1.203` through read-only `ops_*` tools, and a `reporter` writes an incident report. The watchdog now replays the flows a gateway outage kills, and a stopped flow stays stopped and can continue.
+
+### The measured problem
+
+| Fact | Count | Meaning |
+|---|---|---|
+| Flows | 21 | 4 finished, 10 waiting, 5 failed, 2 running |
+| Tasks with no result | 31 of 106 | a third of all work leaves no artefact |
+| Failed tasks with an empty result | 13 | closed without saying why |
+| Failed tasks: `failed to generate subtasks` | 14 | one cause, repeated |
+
+Three of four flows are not finished. A third of the tasks leave nothing behind. That is the business problem, and it is not the watchdog's: the watchdog replays what it can classify, but it cannot invent a diagnosis that never ran.
+
+## The plan
+
+### 1. A stop that survives a restart, and a resume the operator can find
+
+**Why.** The fix parks an interrupted task as `waiting`. `LoadTaskWorker` restores it as resumable, so a restart holds it. What is missing is the operator's side: nothing in the UI distinguishes "stopped by hand" from "waiting for my answer", and both read `waiting` in the API.
+
+**What to build.**
+
+- A `paused` flow status, or a reason column beside `waiting`. The state machine needs the distinction the status currently erases, and one status cannot carry two meanings without a reader guessing.
+- A resume endpoint or button that says what it will do: continue the interrupted task, or start a new one.
+- The watchdog must not replay a stopped flow. Its verdict reads `waiting` plus a failed task; once a pause is a distinct state, that stays correct by construction rather than by luck.
+
+**Done when.** An operator stops a flow, restarts the process, and finds the same flow paused with its task intact, resumable in one action.
+
+### 2. Make a task say why it produced nothing
+
+**Why.** 31 of 106 tasks carry no result, and 13 of those are `failed` with an empty string. My fix stops new ones: the two paths that wrote an empty success now park as `waiting`. What it does not do is explain the ones already there, and it does not stop the remaining producers of an empty result.
+
+**What to build.**
+
+- Close the last empty-result path: `writeResult` commits `SetResult` before `SetStatus`, so a write that lands with an empty reporter output still closes the task. A task closed with no result should carry the reason it was empty, not a blank.
+- A backfill query for the existing rows, so the history reads as what happened rather than as blanks.
+- A report row whenever a task closes without a result, naming the step that gave up.
+
+**Done when.** No task row can be `finished` or `failed` with an empty result, and every closed task names its outcome.
+
+### 3. Fix the one generator failure that keeps repeating
+
+**Why.** Fourteen failed tasks are `failed to generate subtasks`, and every one of them is the flow's first real step. A flow whose plan never generates is a flow that never tests anything, which makes this the cheapest large win on the stand.
+
+**What to build.**
+
+- Read the fourteen results as one class and find what the generator was refused for. The watchdog classifies refusals as deterministic, so these are refusals, not outages: the same plan will be refused again.
+- If the refusal is a prompt or schema mismatch, fix it there. If it is the model returning a shape the parser rejects, the parser is the bug.
+
+**Done when.** A fresh flow on `10.96.1.203` generates its plan on the first call, and the class stops appearing in new runs.
+
+### 4. Diagnosis evidence that names its tool
+
+**Why.** A diagnosis is only worth the evidence behind it. The validator already refuses a diagnosis whose evidence names no tool (`没有点名工具`), and the watchdog classifies that as an abandon — so a flow that skips this is parked, not replayed.
+
+**What to build.**
+
+- Every evidence item carries the tool that produced it and the target it ran against.
+- The reporter renders that chain, so a reader can follow a conclusion back to a command.
+
+**Done when.** An operator reading a finished report can trace each claim to a probe and an address without asking the agent.
+
+### 5. `ops_sandbox` against the 203 host
+
+**Why.** The sandbox probe needs the account to be in the `docker` group on `10.96.1.203`, and that is an operator decision on that machine, not a code change. It is the one open item that blocks a whole tool rather than one cause.
+
+**What to build.** Nothing here beyond the error message: the denial should name the group and the host, so the operator knows what to grant instead of guessing from a failure.
+
+**Done when.** The operator grants it and the probe answers, or the product states plainly that this host cannot run it.
+
+## Order
+
+1 and 2 come first: they are the stop/resume contract, and a third of the work artefacts depend on 2. 3 is the largest measured win per hour. 4 and 5 are the diagnosis quality the product exists for.
+
+## What is deliberately out of scope
+
+- **Automatic model-budget management.** It is a cost control, not a diagnosis feature, and the numbers here do not justify the complexity yet.
+- **A second target host.** One host is enough to prove the chain; a second multiplies the surface before the first is trusted.
+- **Anything against the operator's cluster.** The probes are read-only by policy and the plan does not change that.
