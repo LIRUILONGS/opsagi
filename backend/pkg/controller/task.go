@@ -136,8 +136,9 @@ func failCreatedTask(ctx context.Context, flowCtx *FlowContext, task database.Ta
 	)
 	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
 		closed, err = flowCtx.DB.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
-			Status: database.TaskStatusWaiting,
-			ID:     task.ID,
+			Status:        database.TaskStatusWaiting,
+			WaitingReason: TaskWaitingOperatorStop,
+			ID:            task.ID,
 		})
 	} else {
 		closed, err = flowCtx.DB.UpdateTaskFailedResult(ctx, database.UpdateTaskFailedResultParams{
@@ -244,11 +245,39 @@ func (tw *taskWorker) GetStatus(ctx context.Context) (database.TaskStatus, error
 	return task.Status, nil
 }
 
+// The reasons a task can be waiting, as the database records them. `waiting`
+// alone cannot tell a run the operator stopped from a run that broke and is
+// owed a retry, and the two want opposite things: the first is done until the
+// operator says otherwise, the second is work the watchdog puts back on.
+const (
+	// TaskWaitingOperatorStop is a run the operator stopped, or that was cut off
+	// by the process going down under it. Neither will be retried on its own.
+	TaskWaitingOperatorStop = "operator_stop"
+	// TaskWaitingRetryableStop is a run that failed in a way worth another
+	// attempt, such as the gateway refusing the generator.
+	TaskWaitingRetryableStop = "retryable_stop"
+	// TaskWaitingUserInput is a run that asked the operator something and cannot
+	// go on until they answer.
+	TaskWaitingUserInput = "user_input"
+)
+
 // this function is exclusively change task internal properties "completed" and "waiting"
 func (tw *taskWorker) SetStatus(ctx context.Context, status database.TaskStatus) error {
+	return tw.setStatus(ctx, status, "")
+}
+
+// setStatus writes status and, for a task parked as waiting, why it waits. Any
+// other status clears the reason: a task that is running again is no longer
+// waiting for anything.
+func (tw *taskWorker) setStatus(ctx context.Context, status database.TaskStatus, reason string) error {
+	if status != database.TaskStatusWaiting {
+		reason = ""
+	}
+
 	task, err := tw.taskCtx.DB.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
-		Status: status,
-		ID:     tw.taskCtx.TaskID,
+		Status:        status,
+		WaitingReason: reason,
+		ID:            tw.taskCtx.TaskID,
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -475,7 +504,7 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 				writeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			}
 
-			if setErr := tw.SetStatus(writeCtx, database.TaskStatusWaiting); setErr != nil {
+			if setErr := tw.setStatus(writeCtx, database.TaskStatusWaiting, TaskWaitingRetryableStop); setErr != nil {
 				logrus.WithError(setErr).WithField("task_id", tw.taskCtx.TaskID).
 					Error("failed to park a task whose subtasks could not be refined")
 			}
@@ -524,7 +553,7 @@ func (tw *taskWorker) parkWithoutSubtasks(ctx context.Context) error {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
-	if err := tw.SetStatus(writeCtx, database.TaskStatusWaiting); err != nil {
+	if err := tw.setStatus(writeCtx, database.TaskStatusWaiting, TaskWaitingRetryableStop); err != nil {
 		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
 			Error("failed to park a task that got no subtasks; it will keep reading as running")
 	}
@@ -752,7 +781,7 @@ func (tw *taskWorker) Report(ctx context.Context) error {
 				resetCtx = context.WithoutCancel(ctx)
 			}
 
-			if setErr := tw.SetStatus(resetCtx, database.TaskStatusWaiting); setErr != nil {
+			if setErr := tw.setStatus(resetCtx, database.TaskStatusWaiting, TaskWaitingUserInput); setErr != nil {
 				logrus.WithError(setErr).WithField("task_id", tw.taskCtx.TaskID).
 					Error("failed to reset a task whose report could not be written")
 			}
@@ -799,7 +828,7 @@ func (tw *taskWorker) handleInterrupting(err error) {
 	resetCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if errSt := tw.SetStatus(resetCtx, database.TaskStatusWaiting); errSt != nil {
+	if errSt := tw.setStatus(resetCtx, database.TaskStatusWaiting, TaskWaitingOperatorStop); errSt != nil {
 		logrus.WithError(errSt).Warn("failed to set task waiting after run interrupt")
 	}
 }

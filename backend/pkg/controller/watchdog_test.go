@@ -348,6 +348,31 @@ func TestWatchdog_judge_LeavesAWaitingFlowWithAnOlderFailedTask(t *testing.T) {
 	assert.Equal(t, resumeNever, verdict.result, "a flow waiting on a running task was replayed")
 }
 
+// A flow the operator stopped is paused, and a pause is not a stop to replay:
+// whatever failed before it, the flow stays where the operator put it until
+// their next input. Reading the newest task alone would find the failure under
+// the pause and put the flow back on.
+func TestWatchdog_stoppedKind_LeavesAPausedRunAlone(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 11, 29, 14, 12, 0, 0, time.UTC)
+	tasks := []database.Task{
+		{ID: 42, Status: database.TaskStatusWaiting, WaitingReason: TaskWaitingOperatorStop, UpdatedAt: nullTime(at)},
+		{ID: 41, Status: database.TaskStatusFailed, Result: "API returned unexpected status code: 502",
+			UpdatedAt: nullTime(at.Add(-time.Hour))},
+	}
+
+	for _, flow := range []database.Flow{
+		{ID: 15, Status: database.FlowStatusFailed, UpdatedAt: nullTime(at.Add(time.Minute))},
+		{ID: 15, Status: database.FlowStatusWaiting, UpdatedAt: nullTime(at)},
+	} {
+		task, result := stoppedKind(flow, tasks)
+
+		assert.Nil(t, task, "a paused flow was read as a stop to replay: %s", flow.Status)
+		assert.Empty(t, result, "a paused flow was classified on the failure it walked over: %s", flow.Status)
+	}
+}
+
 func TestWatchdog_stoppedKind_ReadsTheFailureTheFlowHitAfterItsLastTask(t *testing.T) {
 	t.Parallel()
 

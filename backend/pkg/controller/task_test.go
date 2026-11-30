@@ -351,7 +351,9 @@ func TestTask_NewTaskWorker_ClosesATaskThatCannotStart(t *testing.T) {
 		_, err := NewTaskWorker(ctx, flowCtx, "input", nil)
 
 		require.ErrorIs(t, err, context.Canceled)
-		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusWaiting, ID: 5}}, q.taskStatus,
+		assert.Equal(t, []database.UpdateTaskStatusParams{
+			{Status: database.TaskStatusWaiting, WaitingReason: TaskWaitingOperatorStop, ID: 5},
+		}, q.taskStatus,
 			"a stopped flow whose task closed as finished cannot be resumed: waiting is the status the next input picks up")
 		assert.Len(t, pub.taskUpdated, 1)
 	})
@@ -654,6 +656,66 @@ func TestTaskWorker_SetStatus_StillBackPropagatesForAnOpenTask(t *testing.T) {
 
 	assert.Equal(t, []database.FlowStatus{database.FlowStatusRunning}, got,
 		"an open task's own status must still move the flow")
+}
+
+// `waiting` alone cannot tell a run the operator stopped from one that asked a
+// question, and the two want opposite things: the first is done until the
+// operator says so, the second cannot go on without them. The reason travels
+// with the status, and a task that leaves waiting no longer carries one.
+func TestTaskWorker_SetStatus_RecordsWhyTheTaskWaitsAndClearsItOnTheWayOut(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		status database.TaskStatus
+		reason string
+		want   string
+	}{
+		{"a run the operator stopped", database.TaskStatusWaiting, TaskWaitingOperatorStop, TaskWaitingOperatorStop},
+		{"a run whose own step asked a question", database.TaskStatusWaiting, TaskWaitingUserInput, TaskWaitingUserInput},
+		{"a run that is going again", database.TaskStatusRunning, TaskWaitingOperatorStop, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			q := &settleFakeQuerier{}
+			worker := &taskWorker{
+				mx:      &sync.RWMutex{},
+				taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
+				updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+				stc:     waitingQuestions{},
+			}
+
+			require.NoError(t, worker.setStatus(context.Background(), tc.status, tc.reason))
+
+			require.Len(t, q.taskStatus, 1)
+			assert.Equal(t, tc.status, q.taskStatus[0].Status)
+			assert.Equal(t, tc.want, q.taskStatus[0].WaitingReason,
+				"the reason a task waits must be recorded with the status and cleared when it stops waiting")
+		})
+	}
+}
+
+// A run the operator stopped is a pause, and a pause is not a stop to replay:
+// the watchdog ran over the failure under it and put the flow back on, so the
+// operator's stop lasted one scan.
+func TestTaskWorker_handleInterrupting_MarksTheStopAsTheOperatorsNotARetry(t *testing.T) {
+	t.Parallel()
+
+	q := &settleFakeQuerier{}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	worker.handleInterrupting(context.Canceled)
+
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingOperatorStop, q.taskStatus[0].WaitingReason,
+		"an interrupted run was parked with a reason that invites the watchdog to replay it")
 }
 
 // A run that Stop cut off has an empty queue, exactly like a run whose subtasks

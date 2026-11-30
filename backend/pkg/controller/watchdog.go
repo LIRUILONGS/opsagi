@@ -189,6 +189,14 @@ func stoppedKind(flow database.Flow, tasks []database.Task) (*database.Task, str
 		return newest, newest.Result
 	}
 
+	// A run the operator stopped is not work the watchdog puts back on, whatever
+	// it walked over: the pause is the operator's decision and it holds until
+	// their next input. A waiting subtask that asked a question is the same case
+	// — the flow is owed an answer, not a retry.
+	if newest.Status == database.TaskStatusWaiting {
+		return nil, ""
+	}
+
 	// The flow row is written by the failure itself, after the task it lost.
 	if flow.Status == database.FlowStatusFailed && flow.UpdatedAt.Time.After(newest.UpdatedAt.Time) {
 		return newest, flowFailedToCreateTask

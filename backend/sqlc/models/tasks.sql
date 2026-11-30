@@ -49,8 +49,8 @@ RETURNING *;
 
 -- name: UpdateTaskStatus :one
 UPDATE tasks
-SET status = $1
-WHERE id = $2
+SET status = $1, waiting_reason = $2
+WHERE id = $3
 RETURNING *;
 
 -- name: UpdateTaskResult :one

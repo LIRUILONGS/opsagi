@@ -23,13 +23,14 @@ Three of four flows are not finished. A third of the tasks leave nothing behind.
 
 **Why.** The fix parks an interrupted task as `waiting`. `LoadTaskWorker` restores it as resumable, so a restart holds it. What is missing is the operator's side: nothing in the UI distinguishes "stopped by hand" from "waiting for my answer", and both read `waiting` in the API.
 
-**What to build.**
+**Done so far.** The task carries the reason it waits in `tasks.waiting_reason`, set from the path that parked it: `operator_stop` for a run the operator stopped or a process that went down under it, `retryable_stop` for a run worth another attempt (the generator giving it no subtasks, the subtask list failing to refine), `user_input` for a run that asked the operator something and for one whose report could not be written. Any other status clears it. The watchdog reads a paused run as no stop to replay whatever failure sits under it, which closes the hole where a stop that walked over a failed task was put back on at the next scan. `20261130200000_task_waiting_reason.sql` adds the column; it is served on the REST task payload and, like the rest of the enum, absent from GraphQL. Measured on the stand after the deploy: goose at `20261130200000`, the watchdog reads every flow's tasks without a scan error, and a waiting task answers with the field present.
 
-- A `paused` flow status, or a reason column beside `waiting`. The state machine needs the distinction the status currently erases, and one status cannot carry two meanings without a reader guessing.
-- A resume endpoint or button that says what it will do: continue the interrupted task, or start a new one.
-- The watchdog must not replay a stopped flow. Its verdict reads `waiting` plus a failed task; once a pause is a distinct state, that stays correct by construction rather than by luck.
+**What is still open.**
 
-**Done when.** An operator stops a flow, restarts the process, and finds the same flow paused with its task intact, resumable in one action.
+- The pause is not yet a flow status of its own, so a client still reads `waiting` and has to consult the task to tell a pause from a question. A `paused` flow status would need the enum rebuilt, the GraphQL `StatusType` extended and the frontend regenerated.
+- The resume action is still "send an input", which the UI does not label as a resume of the paused task.
+
+**Done when.** An operator stops a flow, restarts the process, and finds the same flow paused with its task intact, resumable in one action. The half that holds today: the flow comes back waiting with its task intact and the task says the operator stopped it. One action is not built.
 
 ### 2. Make a task say why it produced nothing
 
