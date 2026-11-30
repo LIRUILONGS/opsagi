@@ -33,15 +33,11 @@ Three of four flows are not finished. A third of the tasks leave nothing behind.
 
 ### 2. Make a task say why it produced nothing
 
-**Why.** 31 of 106 tasks carry no result, and 13 of those are `failed` with an empty string. The parked-task fix stops the largest producer: a task with no subtasks is no longer written up as an empty failure. What it does not do is explain the rows already there, and it does not stop the remaining producers of an empty result.
+**Done.** `writeResult` no longer stores a blank: a write-up the reporter calls failed and returns empty closes the task through `closeWithoutWriteUp`, which puts the reason in the result and in a report row, and a write-up it calls successful but returns blank is replaced by a sentence pointing the reader at the task's subtasks and message log. The historical rows are filled by the `20261130120000_fill_in_empty_task_results` migration: the fourteen that stopped on an error take that error from their own report row, and the rest say what is known and how many subtasks hold the evidence. No `finished` or `failed` task carries an empty result on the stand.
 
-**What to build.**
+**What is still open.**
 
-- Close the last empty-result path: `writeResult` commits `SetResult` before `SetStatus`, so a write that lands with an empty reporter output still closes the task. A task closed with no result should carry the reason it was empty, not a blank.
-- A backfill query for the existing rows, so the history reads as what happened rather than as blanks.
-- A report row whenever a task closes without a result, naming the step that gave up.
-
-**Done when.** No task row can be `finished` or `failed` with an empty result, and every closed task names its outcome.
+- A task that closes successfully with no work at all — the reporter finding nothing to say about a plan that never ran — is not distinguished from one whose work happened but was not described. Telling those apart needs the subtask summary the reporter already receives to decide, not a string check.
 
 ### 3. Fix the one generator failure that keeps repeating
 
@@ -79,6 +75,8 @@ Reading all fourteen found them to be one class with two different causes, neith
 ## Order
 
 1 and 2 come first: they are the stop/resume contract, and a third of the work artefacts depend on 2. 3 is the largest measured win per hour. 4 and 5 are the diagnosis quality the product exists for.
+
+Item 2 is done. After it, 1 carries the stop/resume contract, 3 the failure that keeps repeating, and 4 the evidence quality the product exists for.
 
 ## What is deliberately out of scope
 
