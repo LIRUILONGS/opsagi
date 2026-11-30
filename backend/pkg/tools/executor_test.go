@@ -417,6 +417,44 @@ func TestExecutor_Execute_ClosesTheToolCallLogEvenAfterTheFlowStops(t *testing.T
 	}
 }
 
+// A handler that panics never returns, and the row it opened must still be closed before the panic reaches the worker.
+func TestExecutor_Execute_ClosesTheToolCallLogWhenTheHandlerNeverReturns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args json.RawMessage
+	}{
+		{name: "a call with no message of its own", args: mustJSON(map[string]any{"input": "id"})},
+		{name: "a call that carries a message", args: mustJSON(map[string]any{"input": "id", "message": "Check the user."})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tclp := &executorToolCallLog{}
+			ce := &customExecutor{
+				mlp:      &executorMsgLog{},
+				tclp:     tclp,
+				replacer: identityReplacer{},
+				handlers: map[string]ExecutorHandler{TerminalToolName: func(context.Context, string, json.RawMessage) (string, error) {
+					panic("no free disk")
+				}},
+			}
+
+			func() {
+				defer func() {
+					if r := recover(); r != "no free disk" {
+						t.Fatalf("the handler's panic must reach the worker unchanged, got %v", r)
+					}
+				}()
+				_, _ = ce.Execute(t.Context(), 1, "call-1", TerminalToolName, TerminalToolName, "", tc.args)
+			}()
+
+			const want = "the call did not finish: the tool panicked: no free disk"
+			if !slices.Equal(tclp.failed, []string{want}) || len(tclp.success) != 0 {
+				t.Fatalf("the tool call log was closed with failed %q and success %q, want failed %q once",
+					tclp.failed, tclp.success, []string{want})
+			}
+		})
+	}
+}
+
 func TestExecutor_Execute_CleansTheHandlersOutputOfBytesPostgresRejects(t *testing.T) {
 	tclp, mlp := &executorToolCallLog{}, &executorMsgLog{}
 	ce := &customExecutor{

@@ -417,6 +417,36 @@ func (ce *customExecutor) Execute(
 		return "", fmt.Errorf("failed to create toolcall: %w", err)
 	}
 
+	// Closing the row on the branch that handles the handler's return misses the
+	// handler that never returns: the worker unwinds through the handler and the
+	// row keeps claiming the tool is working under a subtask that has finished.
+	closed := false
+	defer func() {
+		if closed {
+			return
+		}
+
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closingWriteTimeout)
+		defer cancel()
+
+		duration := time.Since(startTime).Seconds()
+		reason := "the call did not finish: the run it belonged to was stopped while the tool was still working"
+		if r := recover(); r != nil {
+			reason = fmt.Sprintf("the call did not finish: the tool panicked: %v", r)
+			if logErr := ce.tclp.UpdateLogFailed(closeCtx, tcID, reason, duration); logErr != nil {
+				logrus.WithContext(ctx).WithError(logErr).Warn("failed to record a tool call that panicked")
+			}
+
+			panic(r)
+		}
+
+		if logErr := ce.tclp.UpdateLogFailed(closeCtx, tcID, reason, duration); logErr != nil {
+			logrus.WithContext(ctx).WithError(logErr).Warn("failed to close a tool call the run abandoned")
+		}
+	}()
+
+	closeRow := func() { closed = true }
+
 	logger := logrus.WithContext(ctx).WithFields(enrichLogrusFields(ce.flowID, ce.taskID, ce.subtaskID, logrus.Fields{
 		"tool":         name,
 		"tool_call_id": id,
@@ -432,6 +462,8 @@ func (ce *customExecutor) Execute(
 			if reason, refused := refusalText(err); refused {
 				if logErr := ce.tclp.UpdateLogFailed(persistCtx, tcID, reason, durationDelta); logErr != nil {
 					obs.LogErrorOrCancel(logger, logErr, "failed to record a refused tool call")
+				} else {
+					closeRow()
 				}
 				if telemetryName(name) {
 					ce.recordToolActivity(persistCtx, name, args, "被拒绝："+reason)
@@ -443,6 +475,8 @@ func (ce *customExecutor) Execute(
 			failureResult := fmt.Sprintf("failed to execute handler: %s", err.Error())
 			if logErr := ce.tclp.UpdateLogFailed(persistCtx, tcID, failureResult, durationDelta); logErr != nil {
 				obs.LogErrorOrCancel(logger, logErr, "failed to record a failed tool call")
+			} else {
+				closeRow()
 			}
 			return "", resultFormat, fmt.Errorf("failed to execute handler: %w", err)
 		}
@@ -461,6 +495,8 @@ func (ce *customExecutor) Execute(
 				failureResult := fmt.Sprintf("failed to summarize result: %s", err.Error())
 				if logErr := ce.tclp.UpdateLogFailed(persistCtx, tcID, failureResult, durationDelta); logErr != nil {
 					obs.LogErrorOrCancel(logger, logErr, "failed to record a tool call whose result could not be summarized")
+				} else {
+					closeRow()
 				}
 				return "", resultFormat, fmt.Errorf("failed to summarize result: %w", err)
 			}
@@ -473,6 +509,8 @@ func (ce *customExecutor) Execute(
 		durationDelta := time.Since(startTime).Seconds()
 		if err := ce.tclp.UpdateLogSuccess(persistCtx, tcID, result, durationDelta); err != nil {
 			obs.LogErrorOrCancel(logger, err, "failed to update toolcall result")
+		} else {
+			closeRow()
 		}
 		if telemetryName(name) || conclusionName(name) {
 			ce.recordToolActivity(persistCtx, name, args, result)
