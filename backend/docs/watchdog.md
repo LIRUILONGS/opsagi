@@ -76,6 +76,8 @@ A stop ends the task as `waiting`, not `finished`, and the difference is the who
 
 Two paths lead there, and both were wrong before: a creation cut off mid-start (`failCreatedTask`) and a run whose subtasks were drained before the stop arrived (`taskWorker.Run`, which otherwise writes the reporter's empty success up as `finished`).
 
+A third does not depend on a stop. A task whose generator returned no subtasks — because the generator's model call failed, so the flow has a task with an empty plan — reaches `Run` with an empty queue as well, and writing it up asks the reporter to report on no work, which fails the same way and leaves a task that is `failed` with an empty result: unreadable as a cause, and closed against every replay. `Run` parks such a task as `waiting` and returns why, so the next attempt re-runs the generator instead of finding a closed task with nothing in it.
+
 ## The flow is not reopened by a closed task
 
 A subtask's status change back-propagates into its task, and from there into the flow. Once the task has finished, a late change from one of its own subtasks would move the flow back to `running` and the flow would re-run a task that is already written up. `taskWorker.SetStatus` stops the back-propagation at a task that has already closed, so the flow's status goes on following only the task that is actually doing the work.
@@ -95,7 +97,7 @@ A failed flow is only loaded when its stop classifies as retryable. A flow that 
 | `watchdog_test.go` | Classification, budget, and the verdict on each stop |
 | `flows.go` | Wires the watchdog in; gates `LoadFlows` on the verdict; stops the flows the watchdog took |
 | `flow.go` | `LoadFlowWorker` accepts `failed` |
-| `task.go` | `SetStatus` keeps a closed task from reopening its flow |
+| `task.go` | `SetStatus` keeps a closed task from reopening its flow; `Run` parks a task whose generator gave it no subtasks |
 | `cmd/opsagi/main.go` | Starts the loop after `LoadFlows`, and stops the watched flows before it |
 
 ## Not covered

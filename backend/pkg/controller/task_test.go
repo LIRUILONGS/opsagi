@@ -631,3 +631,29 @@ func TestTaskWorker_Run_DoesNotFinishARunCutOffByStop(t *testing.T) {
 	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status,
 		"a stopped run was written up, so the task reads as closed and nothing resumes it")
 }
+
+// A task whose generator never gave it a subtask reaches Run with an empty
+// queue too, and there is nothing to write up: the reporter is asked to report
+// on no work, fails the same way, and the task lands failed with an empty
+// result. Waiting is the status a restart and an operator input both resume
+// from, so the next attempt re-runs the generator.
+func TestTaskWorker_Run_ParksATaskWhoseGeneratorGaveItNoSubtasks(t *testing.T) {
+	t.Parallel()
+
+	q := &settleFakeQuerier{}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 107},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	err := worker.Run(context.Background())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "task 107 was given no subtasks to run")
+	require.Len(t, q.taskStatus, 1, "a task with nothing to run went to the reporter and came back closed")
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status,
+		"the task must stay resumable, or the generator is never run again")
+}
+

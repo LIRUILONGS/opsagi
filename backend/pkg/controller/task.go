@@ -412,6 +412,15 @@ func waitingTarget(subtasks []SubtaskWorker) SubtaskWorker {
 func (tw *taskWorker) Run(ctx context.Context) error {
 	ctx = tools.PutAgentContext(ctx, database.MsgchainTypeCommander)
 
+	// An empty queue means the task is done only once something has run. A task
+	// handed to Run with no subtasks got none from its generator, and the
+	// generator failing is not the task finishing: writing it up calls the
+	// reporter with nothing to report, which fails the same way and leaves a task
+	// that is failed with an empty result -- unreadable as a cause, and closed
+	// against every replay. Flow 3's task 107 was created at 18:42, the gateway
+	// refused the generator at 19:15, and the task came back failed with "".
+	ranAny := len(tw.stc.ListSubtasks(ctx)) > 0
+
 	for len(tw.stc.ListSubtasks(ctx)) < providers.TasksNumberLimit+3 {
 		batch, err := tw.stc.PopSubtasks(ctx, tw, tw.subtaskConcurrency())
 		if err != nil {
@@ -423,6 +432,8 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 		if len(batch) == 0 {
 			break
 		}
+
+		ranAny = true
 
 		if err := tw.runBatch(ctx, batch); err != nil {
 			tw.handleInterrupting(err)
@@ -487,7 +498,27 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 		return nil
 	}
 
+	if !ranAny {
+		return tw.parkWithoutSubtasks(ctx)
+	}
+
 	return tw.writeResult(ctx)
+}
+
+// parkWithoutSubtasks leaves a task nobody planned as waiting rather than
+// closing it over a write-up of nothing. Waiting is the status a restart and an
+// operator input both resume from, so the next attempt re-runs the generator
+// instead of finding a closed task with no reason in it.
+func (tw *taskWorker) parkWithoutSubtasks(ctx context.Context) error {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	if err := tw.SetStatus(writeCtx, database.TaskStatusWaiting); err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Error("failed to park a task that got no subtasks; it will keep reading as running")
+	}
+
+	return fmt.Errorf("task %d was given no subtasks to run", tw.taskCtx.TaskID)
 }
 
 // taskStatusAfterBatchError reports the status a batch leaves a task in when it
