@@ -33,7 +33,7 @@ Three of four flows are not finished. A third of the tasks leave nothing behind.
 
 ### 2. Make a task say why it produced nothing
 
-**Why.** 31 of 106 tasks carry no result, and 13 of those are `failed` with an empty string. My fix stops new ones: the two paths that wrote an empty success now park as `waiting`. What it does not do is explain the ones already there, and it does not stop the remaining producers of an empty result.
+**Why.** 31 of 106 tasks carry no result, and 13 of those are `failed` with an empty string. The parked-task fix stops the largest producer: a task with no subtasks is no longer written up as an empty failure. What it does not do is explain the rows already there, and it does not stop the remaining producers of an empty result.
 
 **What to build.**
 
@@ -47,12 +47,15 @@ Three of four flows are not finished. A third of the tasks leave nothing behind.
 
 **Why.** Fourteen failed tasks are `failed to generate subtasks`, and every one of them is the flow's first real step. A flow whose plan never generates is a flow that never tests anything, which makes this the cheapest large win on the stand.
 
+Reading all fourteen found them to be one class with two different causes, neither of them a refusal: the gateway answers `502 Bad Gateway` for a while (nine of them inside one thirteen-minute window, then three more in a burst the next day), and a model call is cut off at ten minutes by `HTTP_CLIENT_TIMEOUT`, which the doors apply to the whole request. The watchdog classifies an outage as retryable, so these are replays the stand failed to complete, not plans the product refuses.
+
 **What to build.**
 
-- Read the fourteen results as one class and find what the generator was refused for. The watchdog classifies refusals as deterministic, so these are refusals, not outages: the same plan will be refused again.
-- If the refusal is a prompt or schema mismatch, fix it there. If it is the model returning a shape the parser rejects, the parser is the bug.
+- The client cap on a model call is already dropped in the doors (`system.WithoutWholeRequestTimeout`); what is left is a real budget on the agent chain, so a generation that is going nowhere ends in minutes rather than in ten and is retried from a task that is still open.
+- A gateway that answers `502` for a burst should back off in the task, not spend the chain's three retries five seconds apart and then the reflector's three.
+- Re-read the class after a week of work: what remains is the actual generator bug, if there is one.
 
-**Done when.** A fresh flow on `10.96.1.203` generates its plan on the first call, and the class stops appearing in new runs.
+**Done when.** A fresh flow on `10.96.1.203` generates its plan on the first call, and a gateway that refuses the generator leaves a task that is open and names the refusal rather than a task that is failed with nothing in it.
 
 ### 4. Diagnosis evidence that names its tool
 
