@@ -110,7 +110,7 @@
 
 - root_cause：一句话，具体。说清是哪个组件、什么机制，而不是复述现象。
 
-- evidence：至少两条，最好三条。每条包含 source、query、timestamp、excerpt。excerpt 是你真实收到的原始文本（可截断），不是你的转述；query 要能让别人复现这条证据。
+- evidence：至少两条，最好三条。每条包含 source、query、timestamp、excerpt。excerpt 是你真实收到的原始文本（可截断），不是你的转述；query 要能让别人复现这条证据：以工具 id 开头，写清参数，例如 `ops_logs source=nginx lines=100` 或 `ops_exec command=file_stat path=/var/log/nginx/access.log`。只是复述你看到了什么、说"我查了日志"这类叙述不算，读的人没法据此重跑一遍。你转述分析师给的证据时，把那一条的 query 原样抄过来，不要改写成散文。
 
 - confidence：0 到 1，诚实填写。0.4 分但写清"补什么证据能提高"，比 0.9 分却是错的更有用。
 
