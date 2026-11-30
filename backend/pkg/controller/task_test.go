@@ -550,6 +550,57 @@ func (*settleFakeQuerier) GetTaskSubtasks(context.Context, int64) ([]database.Su
 	return nil, nil
 }
 
+// writeUpFakeQuerier records the result and status writes a closing task makes,
+// so a write-up can be read back as the operator would see it.
+type writeUpFakeQuerier struct {
+	settleFakeQuerier
+
+	result string
+	wrote  bool
+}
+
+func (q *writeUpFakeQuerier) UpdateTaskResult(
+	ctx context.Context, arg database.UpdateTaskResultParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	q.result = arg.Result
+	q.wrote = true
+
+	return database.Task{ID: arg.ID, Result: arg.Result}, nil
+}
+
+// writeUpFakeMsgLog records the report rows a closing task writes.
+type writeUpFakeMsgLog struct {
+	FlowMsgLogWorker
+
+	reports []string
+}
+
+func (m *writeUpFakeMsgLog) PutTaskMsg(
+	ctx context.Context, _ database.MsglogType, _ int64, _, msg string,
+) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	m.reports = append(m.reports, msg)
+
+	return int64(len(m.reports)), nil
+}
+
+func (m *writeUpFakeMsgLog) PutTaskMsgResult(
+	ctx context.Context, _ database.MsglogType, _ int64, _, msg, result string,
+	_ database.MsglogResultFormat,
+) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	m.reports = append(m.reports, msg+result)
+
+	return int64(len(m.reports)), nil
+}
+
 type settleFakeUpdater struct {
 	mx     *sync.Mutex
 	status []database.FlowStatus
@@ -656,4 +707,71 @@ func TestTaskWorker_Run_ParksATaskWhoseGeneratorGaveItNoSubtasks(t *testing.T) {
 	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status,
 		"the task must stay resumable, or the generator is never run again")
 }
+
+// A write-up that comes back empty used to be stored as-is, leaving the task
+// failed with a blank result: the row then says the work failed without saying
+// at what. The failure of the write-up is what gets recorded instead.
+func TestTaskWorker_writeResult_RecordsWhyTheWriteUpIsEmpty(t *testing.T) {
+	t.Parallel()
+
+	q := &writeUpFakeQuerier{}
+	logs := &writeUpFakeMsgLog{}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, Publisher: &cascadeFakePublisher{}, MsgLog: logs,
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: "   "}},
+			},
+			TaskID: 107, TaskTitle: "Reply OK without calling tools",
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	err := worker.writeResult(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	require.True(t, q.wrote, "the task closed with no result written at all")
+	assert.Contains(t, q.result, "closed without a write-up",
+		"a blank result is indistinguishable from a flow that did nothing")
+	require.Len(t, q.taskStatus, 1, "the task was left open after its write-up was refused")
+	assert.Equal(t, database.TaskStatusFailed, q.taskStatus[0].Status)
+	assert.Len(t, logs.reports, 1, "the operator is told why the result is empty")
+	assert.Contains(t, logs.reports[0], "no text to write up")
+}
+
+// The reporter's own verdict decides nothing here: a write-up it calls
+// successful but leaves blank is still a blank result, and pointing the reader
+// at the subtasks is the one thing that text can honestly say.
+func TestTaskWorker_writeResult_PointsAtTheSubtasksWhenASuccessfulWriteUpIsBlank(t *testing.T) {
+	t.Parallel()
+
+	success := tools.Bool(true)
+	q := &writeUpFakeQuerier{}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Success: &success, Result: ""}},
+			},
+			TaskID: 57, TaskTitle: "Resume previous attempt",
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	require.NoError(t, worker.writeResult(context.Background()))
+
+	require.True(t, q.wrote)
+	assert.Contains(t, q.result, "returned no text for task 57",
+		"a successful but blank write-up still cannot leave the column empty")
+	assert.NotContains(t, q.result, "closed without a write-up",
+		"the work finished; only its description is missing")
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[0].Status)
+}
+
 

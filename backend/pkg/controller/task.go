@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -415,9 +416,8 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 	// An empty queue means the task is done only once something has run. A task
 	// handed to Run with no subtasks got none from its generator, and the
 	// generator failing is not the task finishing: writing it up calls the
-	// reporter with nothing to report, which fails the same way and leaves a task
-	// that is failed with an empty result -- unreadable as a cause, and closed
-	// against every replay. Flow 3's task 107 was created at 18:42, the gateway
+	// reporter with nothing to report, which leaves a task that is failed over a
+	// write-up of nothing, and closed against every replay. Flow 3's task 107 was created at 18:42, the gateway
 	// refused the generator at 19:15, and the task came back failed with "".
 	ranAny := len(tw.stc.ListSubtasks(ctx)) > 0
 
@@ -502,7 +502,18 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 		return tw.parkWithoutSubtasks(ctx)
 	}
 
-	return tw.writeResult(ctx)
+	if err := tw.writeResult(ctx); err != nil {
+		// closeWithoutWriteUp has already recorded the reason and closed the task,
+		// so the flow's own "the task stopped on an error" row would say less than
+		// the row it duplicates.
+		if errors.Is(err, ErrEmptyWriteUp) && tw.IsCompleted() {
+			return nil
+		}
+
+		return err
+	}
+
+	return nil
 }
 
 // parkWithoutSubtasks leaves a task nobody planned as waiting rather than
@@ -594,6 +605,15 @@ func (tw *taskWorker) runBatch(ctx context.Context, batch []SubtaskWorker) error
 	return errors.Join(errs...)
 }
 
+// ErrEmptyWriteUp is a reporter run that answered with no text. It is returned
+// rather than written up, because a task closed on it is `failed` with an empty
+// result: the operator reads a blank instead of the reason the run produced
+// nothing, and the status says the work failed without saying at what. The two
+// things a reader needs -- that the write-up is what came back empty, and that
+// the subtasks and message log still hold what the run did -- cannot be said by
+// an empty string.
+var ErrEmptyWriteUp = errors.New("the writer returned no text to write up")
+
 // writeResult asks the reporter for the task's write-up and publishes it: the
 // result, the task status it implies, and the report message the operator
 // reads. Shared with Report, which is the same work asked for on demand
@@ -603,6 +623,26 @@ func (tw *taskWorker) writeResult(ctx context.Context) error {
 	if err != nil {
 		tw.handleInterrupting(err)
 		return fmt.Errorf("failed to get task %d result: %w", tw.taskCtx.TaskID, err)
+	}
+
+	if jobResult == nil {
+		return fmt.Errorf("failed to get task %d result: %w", tw.taskCtx.TaskID, ErrEmptyWriteUp)
+	}
+
+	if strings.TrimSpace(jobResult.Result) == "" {
+		// The reporter's own verdict on a blank write-up, which is a failure of
+		// the write-up rather than of the work it was meant to describe.
+		if !jobResult.Success.Bool() {
+			tw.closeWithoutWriteUp(ctx, ErrEmptyWriteUp)
+
+			return fmt.Errorf("task %d: %w", tw.taskCtx.TaskID, ErrEmptyWriteUp)
+		}
+
+		jobResult.Result = fmt.Sprintf(
+			"The writer returned no text for task %d, so its result is empty. "+
+				"The work itself is recorded on the task's %d subtask(s) and its message log; read those for what this run did.",
+			tw.taskCtx.TaskID, len(tw.stc.ListSubtasks(ctx)),
+		)
 	}
 
 	var taskStatus database.TaskStatus
@@ -638,6 +678,38 @@ func (tw *taskWorker) writeResult(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// closeWithoutWriteUp closes a task whose write-up came back empty, and puts the
+// reason in the result rather than leaving the column blank. The error that ends
+// the run is the reason: "the task stopped on an error" is a fact about the run,
+// and the run's own error carries the step that gave up. A result that is empty
+// is indistinguishable from a flow that did nothing, which is why the column
+// cannot be left to the reporter here.
+func (tw *taskWorker) closeWithoutWriteUp(ctx context.Context, cause error) {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	result := fmt.Sprintf(
+		"This task closed without a write-up: %s. The work it did is recorded on its subtasks and in its message log.",
+		cause,
+	)
+	if err := tw.SetResult(writeCtx, result); err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Error("failed to record why a task closed without a write-up")
+	}
+
+	if err := tw.SetStatus(writeCtx, database.TaskStatusFailed); err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Error("failed to close a task whose write-up came back empty")
+	}
+
+	if _, err := tw.taskCtx.MsgLog.PutTaskMsg(
+		writeCtx, database.MsglogTypeReport, tw.taskCtx.TaskID, "", result,
+	); err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Warn("failed to report why a task closed without a write-up")
+	}
 }
 
 // ErrTaskAlreadyCompleted is a report asked for on a task that has nothing left

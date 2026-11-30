@@ -808,3 +808,20 @@ func lifecycleAssistantCtx(q database.Querier, provs providers.ProviderControlle
 		},
 	}
 }
+
+// writeUpFakeProvider answers GetTaskResult with the write-up the test set, so a
+// task can be driven to its closing step without a model.
+type writeUpFakeProvider struct {
+	providers.FlowProvider
+
+	result *tools.TaskResult
+	err    error
+}
+
+func (p writeUpFakeProvider) GetTaskResult(ctx context.Context, _ int64) (*tools.TaskResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return p.result, p.err
+}
