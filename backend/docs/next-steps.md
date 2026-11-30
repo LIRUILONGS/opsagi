@@ -72,6 +72,17 @@ Reading all fourteen found them to be one class with two different causes, neith
 
 **Done when.** The operator grants it and the probe answers, or the product states plainly that this host cannot run it.
 
+### 6. Close the tool-call row a worker abandoned
+
+**Why.** A tool-call row is created `running` and closed only by the branch of `executor.wrapHandler` that handles the handler's return, so a call the worker abandons never closes. Eight rows are stranded on the stand, the oldest three days old, and every one of them belongs to a subtask that has since finished: the row still says the tool is running under a subtask that is closed. Because the triage and analyst barrier tools are the ones left open, the shape is a subtask whose model call gave up while its barrier tool call was still in flight.
+
+**What to build.**
+
+- Close the row on the path that unwinds a worker, not only on the one where the handler returns, so the status a reader sees always agrees with the subtask above it.
+- A startup sweep for rows whose subtask has already closed, the way the task rows were backfilled, so the history stops claiming a tool is running under a finished subtask.
+
+**Done when.** No `running` tool-call row hangs under a closed subtask, and a stopped subtask leaves every call it started in a terminal state.
+
 ## Order
 
 1 and 2 come first: they are the stop/resume contract, and a third of the work artefacts depend on 2. 3 is the largest measured win per hour. 4 and 5 are the diagnosis quality the product exists for.
