@@ -74,20 +74,15 @@ Reading all fourteen found them to be one class with two different causes, neith
 
 ### 6. Close the tool-call row a worker abandoned
 
-**Why.** A tool-call row is created `running` and closed only by the branch of `executor.wrapHandler` that handles the handler's return, so a call the worker abandons never closes. Eight rows are stranded on the stand, the oldest three days old, and every one of them belongs to a subtask that has since finished: the row still says the tool is running under a subtask that is closed. Because the triage and analyst barrier tools are the ones left open, the shape is a subtask whose model call gave up while its barrier tool call was still in flight.
+**Why.** A tool-call row was created `running` and closed only by the branch of `executor.wrapHandler` that handled the handler's return, so a call the worker abandoned never closed. Eight rows were stranded on the stand, the oldest three days old, and every one of them belonged to a subtask that had since finished: the row still said the tool was running under a subtask that was closed. Because the triage and analyst barrier tools were the ones left open, the shape is a subtask whose model call gave up while its barrier tool call was still in flight.
 
-**What to build.**
-
-- Close the row on the path that unwinds a worker, not only on the one where the handler returns, so the status a reader sees always agrees with the subtask above it.
-- A startup sweep for rows whose subtask has already closed, the way the task rows were backfilled, so the history stops claiming a tool is running under a finished subtask.
-
-**Done when.** No `running` tool-call row hangs under a closed subtask, and a stopped subtask leaves every call it started in a terminal state.
+**Done.** The row closes once on the way out of `Execute`, whatever ends the call: the return branches write the specific reason first and mark the row closed, and the deferred close records "the call did not finish: the run it belonged to was stopped while the tool was still working" for a call that unwound through the handler, or the panic's own value for a tool that panicked, then re-raises it. `20261130190000_close_stranded_toolcalls.sql` closes the rows opened before it did, taking each duration from the subtask that owned it and leaving a row whose subtask is still open alone. Measured on the stand after the deploy: 0 `running` rows, 8 closed with durations of 10 to 55 minutes, goose at `20261130190000`. No sweep runs at startup — a row whose subtask is open is the run in flight, and the migration is the history's only edit.
 
 ## Order
 
 1 and 2 come first: they are the stop/resume contract, and a third of the work artefacts depend on 2. 3 is the largest measured win per hour. 4 and 5 are the diagnosis quality the product exists for.
 
-Item 2 is done. After it, 1 carries the stop/resume contract, 3 the failure that keeps repeating, and 4 the evidence quality the product exists for.
+Item 2 is done, and so is 6. After them, 1 carries the stop/resume contract, 3 the failure that keeps repeating, and 4 the evidence quality the product exists for.
 
 ## What is deliberately out of scope
 
