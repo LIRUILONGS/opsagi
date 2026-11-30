@@ -82,7 +82,7 @@ func New(
 		openai.WithToken(cfg.OpenAIKey),
 		openai.WithModel(OpenAIAgentModel),
 		openai.WithBaseURL(baseURL),
-		openai.WithHTTPClient(httpClient),
+		openai.WithHTTPClient(system.WithoutWholeRequestTimeout(httpClient)),
 	)
 	if err != nil {
 		return nil, err

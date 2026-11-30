@@ -19,6 +19,9 @@ import (
 	"time"
 
 	"opsagi/pkg/config"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // testCerts holds generated test certificates
@@ -773,4 +776,35 @@ func TestHTTPClient_RealConnection_InsecureMode(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected status 200, got %d", resp.StatusCode)
 	}
+}
+
+// A model call outlives the client's whole-request cap -- HTTP_CLIENT_TIMEOUT is
+// 600 seconds -- and http.Client ends the request at that moment with a
+// context.DeadlineExceeded a cancelled flow cannot be told from. The cap has to
+// go; the transport, the certificates and the caller's own client stay.
+func TestSystem_WithoutWholeRequestTimeout_DropsTheWholeRequestCapAndKeepsEverythingElse(t *testing.T) {
+	t.Parallel()
+
+	original, err := GetHTTPClient(&config.Config{HTTPClientTimeout: 600})
+	require.NoError(t, err)
+
+	bounded, ok := original.Transport.(*http.Transport)
+	require.True(t, ok, "the configured client carries an *http.Transport")
+
+	shaped := WithoutWholeRequestTimeout(original)
+	require.NotNil(t, shaped)
+
+	assert.Zero(t, shaped.Timeout, "the whole-request cap must be gone, not shortened")
+	assert.Equal(t, 600*time.Second, original.Timeout,
+		"and the cap stays on the client the caller passed in, which other callers share")
+	assert.Same(t, bounded, shaped.Transport,
+		"the transport carries the TLS roots and any proxy, so it must survive")
+}
+
+// The doors hand the result straight to a vendor SDK that accepts nil, so an
+// unconfigured client must stay unconfigured rather than become a live one.
+func TestSystem_WithoutWholeRequestTimeout_KeepsANilClientNil(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, WithoutWholeRequestTimeout(nil))
 }

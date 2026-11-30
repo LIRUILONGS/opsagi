@@ -93,3 +93,29 @@ func GetHTTPClient(cfg *config.Config) (*http.Client, error) {
 
 	return httpClient, nil
 }
+
+// WithoutWholeRequestTimeout returns a client shaped exactly like client but
+// without the cap http.Client.Timeout puts on a whole request.
+//
+// That cap ends a request at a fixed wall-clock moment -- ten minutes by default
+// -- no matter what the request is doing, and it reports the end as
+// context.DeadlineExceeded, which a caller cannot tell from a cancellation of its
+// own. The doors hand their client straight to the vendor SDK, so the cap becomes
+// the limit on a single model call: a generation that legitimately runs longer is
+// killed mid-stream, and the flow is left with a task that failed for a reason
+// that was not its own. Model calls are bounded by the context the agent chain
+// hands them instead, which unwinds a stopped flow by cancellation it can name.
+//
+// CONNECT_TIMEOUT, the transport's TLS and proxy settings and the certificates
+// are untouched, so a server that never answers still fails rather than holding
+// the caller.
+func WithoutWholeRequestTimeout(client *http.Client) *http.Client {
+	if client == nil {
+		return nil
+	}
+
+	shaped := *client
+	shaped.Timeout = 0
+
+	return &shaped
+}

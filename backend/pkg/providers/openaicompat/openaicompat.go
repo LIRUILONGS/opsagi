@@ -11,6 +11,7 @@ import (
 
 	"opsagi/pkg/providers/pconfig"
 	"opsagi/pkg/providers/provider"
+	"opsagi/pkg/system"
 	"opsagi/pkg/templates"
 
 	"github.com/vxcontrol/langchaingo/llms"
@@ -49,7 +50,8 @@ type Provider struct {
 }
 
 // New builds an OpenAI-compatible provider from spec. The caller supplies the
-// shared HTTP client and the already-loaded model catalog.
+// shared HTTP client and the already-loaded model catalog. The client's
+// whole-request timeout is dropped here: see system.WithoutWholeRequestTimeout.
 func New(
 	spec Spec,
 	httpClient *http.Client,
@@ -65,7 +67,7 @@ func New(
 		openai.WithToken(spec.APIKey),
 		openai.WithModel(spec.Model),
 		openai.WithBaseURL(spec.ServerURL),
-		openai.WithHTTPClient(httpClient),
+		openai.WithHTTPClient(system.WithoutWholeRequestTimeout(httpClient)),
 	}
 	// Do NOT add openai.WithModernReasoningFormat() to these shared opts: DeepSeek's
 	// API requires the legacy top-level "reasoning_effort" string, which langchaingo

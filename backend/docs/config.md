@@ -1650,11 +1650,13 @@ These settings control HTTP proxy, SSL configuration, and network timeouts for o
 | ProxyURL            | `PROXY_URL`             | *(none)*      | URL for HTTP proxy (e.g., `http://user:pass@proxy:8080`)         |
 | ExternalSSLCAPath   | `EXTERNAL_SSL_CA_PATH`  | *(none)*      | Path to trusted CA certificate for external LLM SSL connections  |
 | ExternalSSLInsecure | `EXTERNAL_SSL_INSECURE` | `false`       | Skip SSL certificate verification for external connections       |
-| HTTPClientTimeout   | `HTTP_CLIENT_TIMEOUT`   | `600`         | Timeout in seconds for external API calls (0 = no timeout)       |
+| HTTPClientTimeout   | `HTTP_CLIENT_TIMEOUT`   | `600`         | Timeout in seconds for external API calls (0 = no timeout); not applied to model calls |
 
 ### Usage Details
 
 The proxy settings are used in various places to configure HTTP clients for external API calls:
+
+One client setting is dropped on the way into a model door: `HTTP_CLIENT_TIMEOUT` caps a whole request at a fixed wall-clock moment, and the doors hand their client straight to the vendor SDK, so that cap becomes the limit on a single generation. A model call needs longer than ten minutes when an agent is thinking or streaming a long answer, and the cap reports its expiry as `context.DeadlineExceeded`, which a flow stopped by its operator cannot be told apart from. The doors therefore wrap the configured client in `system.WithoutWholeRequestTimeout`, which keeps the transport, the TLS roots and the proxy and clears only the cap; a model call is bounded by the context the agent chain passes it, which unwinds a stop as a cancellation it can name. Every other external call — a model listing, a search engine, an embedding — keeps the configured timeout.
 
 ```go
 // Example from openai.go, anthropic.go, and other provider files
