@@ -58,12 +58,15 @@ Reading all fourteen found them to be one class with two different causes, neith
 
 **Why.** A diagnosis is only worth the evidence behind it. The validator already refuses a diagnosis whose evidence names no tool (`没有点名工具`), and the watchdog classifies that as an abandon — so a flow that skips this is parked, not replayed.
 
-**What to build.**
+**Done.** On the stand, task 110 died after 3h24m on `failed to exec function 'diagnosis': reached max retries to call function: … evidence[7].query 没有点名工具`, and the offending text was recoverable nowhere: the tool-call row of a refused call ends `failed` and is not served to any agent, and the conclusion that finally passes carries only the arguments that passed. Two things followed.
 
-- Every evidence item carries the tool that produced it and the target it ran against.
-- The reporter renders that chain, so a reader can follow a conclusion back to a command.
+The refusal now quotes the value it refused (`原文：…`, cut at 120 runes) and says to change only that item, so one bad item no longer reads as a whole-object rejection: without it the correction pass answers in its own words, prose for a field that wants a tool id reads as a different complaint, and each round spends the retries of the whole call again until the last one ends the chain. The commander's prompt states that this check is code-enforced, that one miss rejects the entire call, and that a quoted analyst query keeps its tool id when it is rewritten.
 
-**Done when.** An operator reading a finished report can trace each claim to a probe and an address without asking the agent.
+`fixToolCallArgs` now appends every refusal and the arguments it corrected them into — the agent's own chain, where the model reads it. Before, the only record of a refusal was the failed tool-call row, which no agent ever sees; the model that repeated the mistake could not see its own mistake. A chain that is already long reads the appended message as a fresh instruction rather than as a tail that summarization is about to drop.
+
+**What is still open.** Every evidence item still names only a tool and its parameters; the target address is there only when the query carries it. Renders of reports that predate the change cite whatever the model wrote.
+
+**Done when.** An operator reading a finished report can trace each claim to a probe and an address without asking the agent, and a diagnosis that cites one bad item is corrected in the same call rather than after three.
 
 ### 5. `ops_sandbox` against the 203 host
 
@@ -84,6 +87,8 @@ Reading all fourteen found them to be one class with two different causes, neith
 1 and 2 come first: they are the stop/resume contract, and a third of the work artefacts depend on 2. 3 is the largest measured win per hour. 4 and 5 are the diagnosis quality the product exists for.
 
 Item 2 is done, and so is 6. After them, 1 carries the stop/resume contract, 3 the failure that keeps repeating, and 4 the evidence quality the product exists for.
+
+Item 4 is done apart from the target address travelling with the evidence. What is left of 1 is a flow status that distinguishes a paused run from a waiting one, and a resume the operator can find.
 
 ## What is deliberately out of scope
 

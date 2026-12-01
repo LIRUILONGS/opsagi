@@ -8,15 +8,18 @@ import (
 	"fmt"
 	"strings"
 
+	"opsagi/pkg/cast"
 	"opsagi/pkg/csum"
 	"opsagi/pkg/database"
 	obs "opsagi/pkg/observability"
 	"opsagi/pkg/observability/langfuse"
+	"opsagi/pkg/providers/pconfig"
 	"opsagi/pkg/schema"
 	"opsagi/pkg/templates"
 	"opsagi/pkg/tools"
 
 	"github.com/sirupsen/logrus"
+	"github.com/vxcontrol/langchaingo/llms"
 )
 
 func wrapErrorEndAgentSpan(ctx context.Context, span langfuse.Agent, msg string, err error) error {
@@ -117,6 +120,8 @@ func (fp *flowProvider) GetSummarizeResultHandler(taskID, subtaskID *int64) tool
 
 func (fp *flowProvider) fixToolCallArgs(
 	ctx context.Context,
+	chainID int64,
+	optAgentType pconfig.ProviderOptionsType,
 	funcName string,
 	funcArgs json.RawMessage,
 	funcSchema *schema.Schema,
@@ -170,5 +175,53 @@ func (fp *flowProvider) fixToolCallArgs(
 		langfuse.WithAgentLevel(langfuse.ObservationLevelDebug),
 	)
 
+	fp.recordCallRepair(ctx, chainID, optAgentType, funcName, funcExecErr, toolCallFixerResult)
+
 	return json.RawMessage(toolCallFixerResult), nil
+}
+
+// recordCallRepair appends the refusal and the corrected arguments to the agent's
+// own chain, where the tool-call row cannot hold them: the row of a refused call
+// ends `failed`, its result is not served to any agent, and the conclusion that
+// finally passes carries only the arguments that passed. This is the one place
+// the chain learns what the validator rejected, so a model that keeps making the
+// same mistake sees its own mistake quoted instead of re-deriving the schema.
+func (fp *flowProvider) recordCallRepair(
+	ctx context.Context,
+	chainID int64,
+	optAgentType pconfig.ProviderOptionsType,
+	funcName string,
+	funcExecErr error,
+	fixedArgs string,
+) {
+	chainRow, err := fp.db.GetMsgChain(ctx, chainID)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).Debug("failed to load the chain whose call was repaired")
+		return
+	}
+
+	var stored []llms.MessageContent
+	if err := json.Unmarshal(chainRow.Chain, &stored); err != nil {
+		logrus.WithContext(ctx).WithError(err).Debug("failed to parse the chain whose call was repaired")
+		return
+	}
+	ast, err := cast.NewChainAST(stored, true)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).Debug("failed to parse the chain whose call was repaired")
+		return
+	}
+
+	text := fmt.Sprintf(
+		"你调用 %s 时参数被代码拒绝，原因如下。已按它改写成下一次调用，之后的调用照这个改写来。\n%s",
+		funcName, funcExecErr.Error(),
+	)
+	if len(fixedArgs) > repeatEchoLimit {
+		fixedArgs = fixedArgs[:repeatEchoLimit]
+	}
+	text += "\n改写后的参数：\n" + fixedArgs
+
+	updated := append(ast.Messages(), llms.TextParts(llms.ChatMessageTypeHuman, text))
+	if err := fp.updateMsgChain(ctx, optAgentType, chainID, updated, 0); err != nil {
+		logrus.WithContext(ctx).WithError(err).Debug("failed to record a repaired call on the chain")
+	}
 }

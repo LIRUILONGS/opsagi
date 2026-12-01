@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func validDiagnosis() Diagnosis {
@@ -191,6 +194,51 @@ func TestAIOps_Diagnosis_ValidateAcceptsEvidenceFromTheCommandersOwnProbes(t *te
 		if err := diagnosis.Validate(); err != nil {
 			t.Errorf("evidence citing %q was refused: %v", query, err)
 		}
+	}
+}
+
+func TestAIOps_Diagnosis_ValidateQuotesTheEvidenceItRefuses(t *testing.T) {
+	long := strings.Repeat("错", 200)
+
+	tests := []struct {
+		name    string
+		query   string
+		want    []string
+		notWant string
+	}{
+		{
+			name:  "a query that describes the work instead of naming a tool",
+			query: "查了 opslab-broken 的容器日志",
+			want:  []string{"evidence[0].query", "原文：查了 opslab-broken 的容器日志", "只改这一条"},
+		},
+		{
+			name:  "a query that starts with an English verb the tool table does not hold",
+			query: "Query OpsLab Broken/backend: memory_zones/db_connections",
+			want:  []string{"原文：Query OpsLab Broken/backend: memory_zones/db_connections"},
+		},
+		{
+			name:    "a query long enough to crowd out the instruction",
+			query:   long,
+			want:    []string{"原文：" + strings.Repeat("错", 120) + "…"},
+			notWant: strings.Repeat("错", 121),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diagnosis := validDiagnosis()
+			diagnosis.Evidence[0].Query = tt.query
+
+			err := diagnosis.Validate()
+			require.Error(t, err)
+
+			for _, want := range tt.want {
+				assert.Contains(t, err.Error(), want)
+			}
+			if tt.notWant != "" {
+				assert.NotContains(t, err.Error(), tt.notWant)
+			}
+		})
 	}
 }
 

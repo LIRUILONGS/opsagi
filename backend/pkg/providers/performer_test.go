@@ -907,6 +907,96 @@ func (q *performerScopeQuerier) GetSubtask(ctx context.Context, _ int64) (databa
 	return database.Subtask{}, ctx.Err()
 }
 
+// performerRepairQuerier serves the chain a repair reads back, and records the chain each write leaves.
+type performerRepairQuerier struct {
+	performerChainQuerier
+
+	stored database.Msgchain
+	writes [][]llms.MessageContent
+}
+
+func (q *performerRepairQuerier) GetMsgChain(ctx context.Context, _ int64) (database.Msgchain, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Msgchain{}, err
+	}
+
+	return q.stored, nil
+}
+
+func (q *performerRepairQuerier) UpdateMsgChain(
+	ctx context.Context, arg database.UpdateMsgChainParams,
+) (database.Msgchain, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Msgchain{}, err
+	}
+
+	var chain []llms.MessageContent
+	if err := json.Unmarshal(arg.Chain, &chain); err != nil {
+		return database.Msgchain{}, err
+	}
+	q.chainWrites++
+	q.writes = append(q.writes, chain)
+
+	return database.Msgchain{}, nil
+}
+
+// checksSchemaExecutor holds the schema of a tool it never runs.
+type checksSchemaExecutor struct {
+	tools.ContextToolsExecutor
+
+	schema *schema.Schema
+	err    error
+}
+
+func (e checksSchemaExecutor) GetToolSchema(string) (*schema.Schema, error) { return e.schema, nil }
+
+func (e checksSchemaExecutor) Execute(
+	context.Context, int64, string, string, string, string, json.RawMessage,
+) (string, error) {
+	return "", e.err
+}
+
+func TestPerformer_ExecToolCall_WritesTheRefusalIntoTheChainTheAgentReads(t *testing.T) {
+	const refusal = "evidence[7].query 没有点名工具（原文：查了 opslab-broken 的容器日志）"
+
+	history := windowCompactionChain(1, 40)
+	stored, err := json.Marshal(history)
+	require.NoError(t, err)
+
+	db := &performerRepairQuerier{stored: database.Msgchain{Chain: stored}}
+	fp := newFlowProvider()
+	fp.db = db
+	fp.Provider = mock.NewProvider(provider.ProviderOpenAI, "openai", "gpt-5.6-sol")
+	fp.prompter = templates.NewDefaultPrompter()
+
+	executor := checksSchemaExecutor{
+		schema: &schema.Schema{Type: schema.Type{}, ID: "diagnosis"},
+		err:    tools.Refuse("%s", refusal),
+	}
+
+	fp.execToolCall(
+		context.Background(), pconfig.OptionsTypeCommander, 7, 0, performerToolCallResult(),
+		&repeatingDetector{}, executor, nil, nil, nil,
+	)
+
+	require.NotEmpty(t, db.writes, "the repair must be written back to the chain")
+	for round, written := range db.writes {
+		require.Len(t, written, len(history)+1, "round %d appends one message to the history", round)
+		assert.Equal(t, history, written[:len(history)], "round %d must keep the history it appended to", round)
+
+		last := written[len(written)-1]
+		assert.Equal(t, llms.ChatMessageTypeHuman, last.Role, "round %d", round)
+
+		var text string
+		for _, part := range last.Parts {
+			if content, ok := part.(llms.TextContent); ok {
+				text = content.Text
+			}
+		}
+		assert.Contains(t, text, refusal, "round %d must carry what the validator rejected, quoted", round)
+		assert.Contains(t, text, "改写后的参数", "round %d must carry the arguments the model is expected to reuse", round)
+	}
+}
 // performerBarrierExecutor answers "ok" to every call, and a call of its barrier ends the chain.
 type performerBarrierExecutor struct {
 	tools.ContextToolsExecutor

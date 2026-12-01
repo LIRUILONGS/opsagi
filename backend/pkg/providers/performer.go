@@ -442,7 +442,7 @@ func (fp *flowProvider) execToolCall(
 				return "", fmt.Errorf("failed to get tool schema: %w", err)
 			}
 
-			funcArgs, err = fp.fixToolCallArgs(ctx, funcName, funcArgs, funcSchema, funcExecErr)
+			funcArgs, err = fp.fixToolCallArgs(ctx, chainID, optAgentType, funcName, funcArgs, funcSchema, funcExecErr)
 			if err != nil {
 				obs.LogErrorOrCancel(logger, err, "failed to fix tool call args")
 				return "", correctorFailure(ctx, err, funcName, funcExecErr)

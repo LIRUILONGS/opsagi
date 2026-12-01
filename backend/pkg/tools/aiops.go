@@ -24,6 +24,11 @@ import (
 // could reproduce the excerpt.
 var evidenceSources = []string{"host", "containers", "logs", "metrics", "changes", "k8s"}
 
+// quotedFieldLimit caps a submitted value quoted back in an error message. Run a
+// diagnosis only once delivers its whole evidence array in one call, and an
+// excerpt pasted into query is the case this limit exists for.
+const quotedFieldLimit = 120
+
 // evidenceToolIDs is every tool id an evidence query may name. The analysts'
 // toolsets are not enough: a diagnosis is closed by the commander, whose probes
 // (ops_trace, ops_watch, ops_sandbox) appear in no analyst toolset, so a
@@ -224,15 +229,15 @@ func validateCitedTools(role string, allowed []string, evidence []EvidenceItem) 
 		cited := citedTools(item.Query)
 		if len(cited) == 0 {
 			return fmt.Errorf(
-				"evidence[%d].query 没有点名工具：以工具 id 开头写清你实际调用了什么（%s 能用：%s），excerpt 才是工具返回的原文",
-				i, role, strings.Join(allowed, " / "),
+				"evidence[%d].query 没有点名工具（原文：%s）：以工具 id 开头写清你实际调用了什么（%s 能用：%s），excerpt 才是工具返回的原文；只改这一条，同一次调用里的其余字段原样保留",
+				i, quoteField(item.Query), role, strings.Join(allowed, " / "),
 			)
 		}
 		for _, tool := range cited {
 			if !slices.Contains(allowed, tool) {
 				return fmt.Errorf(
-					"evidence[%d].query 引用了 %s，而 %s 的工具表里没有它（只有 %s）：这条证据要么是别的角色取的，要么没有取过；换一条你自己能看到读数的证据",
-					i, tool, role, strings.Join(allowed, " / "),
+					"evidence[%d].query 引用了 %s，而 %s 的工具表里没有它（只有 %s）：这条证据要么是别的角色取的，要么没有取过；换一条你自己能看到读数的证据（原文：%s）。只改这一条，同一次调用里的其余字段原样保留",
+					i, tool, role, strings.Join(allowed, " / "), quoteField(item.Query),
 				)
 			}
 		}
@@ -249,8 +254,8 @@ func validateCitedToolNames(evidence []EvidenceItem) error {
 	for i, item := range evidence {
 		if len(citedTools(item.Query)) == 0 {
 			return fmt.Errorf(
-				"evidence[%d].query 没有点名工具：写成“工具 id 加参数”，例如 ops_logs source=<容器名>；现在只有一句叙述，没法核对它是谁取的",
-				i,
+				"evidence[%d].query 没有点名工具（原文：%s）：写成“工具 id 加参数”，例如 ops_logs source=<容器名>；现在只有一句叙述，没法核对它是谁取的。只改这一条，同一次调用里的其余字段原样保留",
+				i, quoteField(item.Query),
 			)
 		}
 	}
@@ -273,6 +278,26 @@ func citedTools(query string) []string {
 	return cited
 }
 
+// quoteField puts a submitted value back into the error that refuses it. Without
+// it the message names the index of the offending item and nothing about what the
+// item said, so the correction pass answers in its own words: prose for a field
+// that wants a tool id reads as a different complaint, and a model that cannot
+// recognise its own value cannot fix it — each round spends the retries of the
+// whole call again, and the last round ends the chain.
+func quoteField(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "空"
+	}
+
+	runes := []rune(trimmed)
+	if len(runes) > quotedFieldLimit {
+		return string(runes[:quotedFieldLimit]) + "…"
+	}
+
+	return trimmed
+}
+
 func validateEvidence(evidence []EvidenceItem, want int) error {
 	if len(evidence) < want {
 		return fmt.Errorf("evidence 只有 %d 条，至少 %d 条：每条要能在同名 source 上用 query 复现", len(evidence), want)
@@ -282,13 +307,13 @@ func validateEvidence(evidence []EvidenceItem, want int) error {
 			return err
 		}
 		if strings.TrimSpace(item.Query) == "" {
-			return fmt.Errorf("evidence[%d].query 为空：写你实际调用的工具和参数", i)
+			return fmt.Errorf("evidence[%d].query 为空：写你实际调用的工具和参数；只改这一条，同一次调用里的其余字段原样保留", i)
 		}
 		if strings.TrimSpace(item.Timestamp) == "" {
-			return fmt.Errorf("evidence[%d].timestamp 为空：写证据对应的时刻，与告警时间对齐", i)
+			return fmt.Errorf("evidence[%d].timestamp 为空：写证据对应的时刻，与告警时间对齐；只改这一条，同一次调用里的其余字段原样保留", i)
 		}
 		if strings.TrimSpace(item.Excerpt) == "" {
-			return fmt.Errorf("evidence[%d].excerpt 为空：贴工具返回的原文片段，不要转述", i)
+			return fmt.Errorf("evidence[%d].excerpt 为空：贴工具返回的原文片段，不要转述；只改这一条，同一次调用里的其余字段原样保留", i)
 		}
 	}
 
