@@ -64,7 +64,7 @@ function RoleTopology({ graph, onSelect, selected }: RoleTopologyProps) {
     );
 
     return (
-        <div className="bg-muted/30 h-72 w-full rounded-md border">
+        <div className="bg-muted/30 h-96 w-full shrink-0 rounded-md border">
             <ReactFlow
                 edges={edges}
                 elementsSelectable
