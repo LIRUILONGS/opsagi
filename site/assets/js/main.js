@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var REPO = "LIRUILONGS/aiops-kernel";
+  var REPO = "LIRUILONGS/opsagi";
 
   /* current year */
   var yearEl = document.getElementById("year");

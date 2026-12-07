@@ -1699,7 +1699,7 @@ GraphQL 面加三个类型与一个字段：`RoleMetric`（`role` / `chains` / `
 
 ### 4.63 发布到公开仓库：清掉五个文件的历史，修好三条流水线（2026-11-19）
 
-公开地址 <https://github.com/LIRUILONGS/aiops-kernel>，public，默认分支 `main`，1045 个提交。
+公开地址 <https://github.com/LIRUILONGS/opsagi>，public，默认分支 `main`，1045 个提交。
 
 **先清，再发。** 树里能直接读到真口令：靶场 root 的口令、网关的 key、管理员口令，还有靶场地址。它们分布在五个文件里——`docs/aiops/03-handover.md`、它的 docx 导出、`lab/ssh_put.py`、`lab/ssh_run.py`、`scripts/logbatch.py`。清理的写法：口令与 key 一律换成 `<REDACTED>`，靶场地址换成 `lab-host`，并在 5.2 里点明真值在运营侧；两个 lab 脚本的主机默认值改成 `127.0.0.1` 并强制读 `OPSAGI_SSH_HOST`；`scripts/logbatch.py` 的 `--password` 改成读 `OPSAGI_ADMIN_PASSWORD`，缺了直接报错；docx 由清理后的 md 重新生成。
 

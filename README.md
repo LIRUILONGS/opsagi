@@ -7,10 +7,10 @@
 <p align="center"><b>一个多 Agent 协作的 AIOps 智能体内核：面向 SRE 的真实主机故障定位与性能优化，交付物是经过代码校验的结构化结论，不是聊天记录。</b></p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/LIRUILONGS/aiops-kernel" alt="License"></a>
-  <a href="backend/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/LIRUILONGS/aiops-kernel?filename=backend/go.mod" alt="Go"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/LIRUILONGS/opsagi" alt="License"></a>
+  <a href="backend/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/LIRUILONGS/opsagi?filename=backend/go.mod" alt="Go"></a>
   <img src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E4%B8%AD%E6%96%87-f59e0b" alt="界面中文">
-  <a href="https://github.com/LIRUILONGS/aiops-kernel/commits/main"><img src="https://img.shields.io/github/last-commit/LIRUILONGS/aiops-kernel" alt="Last commit"></a>
+  <a href="https://github.com/LIRUILONGS/opsagi/commits/main"><img src="https://img.shields.io/github/last-commit/LIRUILONGS/opsagi" alt="Last commit"></a>
 </p>
 
 <p align="center"><b>导航：</b> <a href="#它是什么">它是什么</a> · <a href="#一次诊断怎么走">一次诊断怎么走</a> · <a href="#多角色如何协作">多角色如何协作</a> · <a href="#角色">角色</a> · <a href="#工具">工具</a> · <a href="#它不做什么">它不做什么</a> · <a href="#约束落在哪里">约束落在哪里</a> · <a href="#界面">界面</a> · <a href="#快速开始">快速开始</a> · <a href="#验证记录">验证记录</a> · <a href="#开发">开发</a> · <a href="#目录">目录</a> · <a href="#文档">文档</a> · <a href="#许可">许可</a></p>
