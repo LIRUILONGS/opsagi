@@ -239,7 +239,8 @@ func TestCredentials_Writes_RefuseAReadOnlyCaller(t *testing.T) {
 	}
 }
 
-func TestCredentials_EveryHandler_IgnoresTheResourcesArea(t *testing.T) {	store := &fakeCredentialStore{available: true}
+func TestCredentials_EveryHandler_IgnoresTheResourcesArea(t *testing.T) {
+	store := &fakeCredentialStore{available: true}
 	resources := []string{"resources.admin", "resources.view", "resources.subscribe"}
 
 	w := credentialRequest(t, store, (*CredentialService).GetCredentials, http.MethodGet, "/credentials/",
