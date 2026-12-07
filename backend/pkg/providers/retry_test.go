@@ -17,7 +17,7 @@ import (
 	"github.com/vxcontrol/langchaingo/llms/streaming"
 )
 
-// A local refusal or a vendor 4xx fails the same way again, except 408 and 429.
+// A local refusal or a vendor 4xx fails the same way again, except 408, 429 and the 403 a gateway in front of the model returns at random.
 func TestRetry_IsDeterministicError_TellsARepeatableFailureFromATransientOne(t *testing.T) {
 	t.Parallel()
 
@@ -41,7 +41,7 @@ func TestRetry_IsDeterministicError_TellsARepeatableFailureFromATransientOne(t *
 		{"wrapped refusal", fmt.Errorf("call chain: %w", &reasoning.ErrReasoningOffUnsupported{Model: "x"}), true},
 		{"vendor rejected the request", errors.New("API returned unexpected status code: 400: unsupported parameter"), true},
 		{"vendor rejected the credentials", errors.New("API returned unexpected status code: 401: invalid api key"), true},
-		{"vendor refused access", errors.New("API returned unexpected status code: 403: permission denied"), true},
+		{"vendor refused access", errors.New("API returned unexpected status code: 403: permission denied"), false},
 		{"vendor has no such model", errors.New("API returned unexpected status code: 404: the model does not exist"), true},
 		{"vendor rejected the payload", errors.New("API returned unexpected status code: 413: payload too large"), true},
 		{"no error", nil, false},
@@ -226,6 +226,27 @@ func TestRetry_RetryTransient_SimpleChainNeverAsksAgainBeforeTheBackoff(t *testi
 			assert.Less(t, elapsed, delayBetweenRetries, "returning must not serve the whole backoff")
 		})
 	}
+}
+
+func TestRetry_RetryTransient_AsksAgainAfterAGatewayRefusalAndKeepsTheAnswer(t *testing.T) {
+	t.Parallel()
+
+	refused := errors.New("API returned unexpected status code: 403: " +
+		"<html>\r\n<head><title>403 Forbidden</title></head>\r\n</html>")
+
+	var calls int
+	got, err := retryTransient(context.Background(), time.Millisecond, func() (string, error) {
+		calls++
+		if calls < 3 {
+			return "", refused
+		}
+
+		return "Debian GNU/Linux 12", nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, "Debian GNU/Linux 12", got)
+	assert.Equal(t, 3, calls, "the refusal must be asked again until the gateway answers")
 }
 
 func TestRetry_RetryTransient_SetupCallIsNotAskedAgainAfterALocalRefusal(t *testing.T) {

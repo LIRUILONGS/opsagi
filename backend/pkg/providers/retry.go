@@ -66,6 +66,13 @@ func isRejectedRequestStatus(err error) bool {
 	switch status {
 	case http.StatusRequestTimeout, http.StatusTooManyRequests:
 		return false
+	case http.StatusForbidden:
+		// A gateway in front of the model refuses a share of the calls it does not
+		// like, and the next attempt of the very same request is answered: a setup
+		// call that treats that refusal as final ends the flow over one unlucky
+		// request, and nothing about the request made it fail. The body is the
+		// gateway's, not the vendor's, so there is no reason to keep the answer.
+		return false
 	default:
 		return status >= 400 && status < 500
 	}
