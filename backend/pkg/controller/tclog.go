@@ -80,7 +80,7 @@ func (w *flowToolCallLogWorker) UpdateLogSuccess(
 	durationSeconds float64,
 ) error {
 	tc, err := w.db.UpdateToolcallFinishedResult(ctx, database.UpdateToolcallFinishedResultParams{
-		Result:          result,
+		Result:          database.SanitizeUTF8(result),
 		DurationSeconds: durationSeconds,
 		ID:              id,
 	})
@@ -93,6 +93,9 @@ func (w *flowToolCallLogWorker) UpdateLogSuccess(
 	return nil
 }
 
+// UpdateLogFailed sanitises the text because a failing handler quotes whatever
+// the remote command wrote: on a Chinese Windows host that is GBK, which Postgres
+// rejects as invalid UTF-8 and the failure record is lost instead of logged.
 func (w *flowToolCallLogWorker) UpdateLogFailed(
 	ctx context.Context,
 	id int64,
@@ -100,7 +103,7 @@ func (w *flowToolCallLogWorker) UpdateLogFailed(
 	durationSeconds float64,
 ) error {
 	tc, err := w.db.UpdateToolcallFailedResult(ctx, database.UpdateToolcallFailedResultParams{
-		Result:          result,
+		Result:          database.SanitizeUTF8(result),
 		DurationSeconds: durationSeconds,
 		ID:              id,
 	})
