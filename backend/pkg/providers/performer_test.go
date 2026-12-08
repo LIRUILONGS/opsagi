@@ -974,10 +974,13 @@ func TestPerformer_ExecToolCall_WritesTheRefusalIntoTheChainTheAgentReads(t *tes
 		err:    tools.Refuse("%s", refusal),
 	}
 
-	fp.execToolCall(
+	answer, err := fp.execToolCall(
 		context.Background(), pconfig.OptionsTypeCommander, 7, 0, performerToolCallResult(),
 		&repeatingDetector{}, executor, nil, nil, nil,
 	)
+	require.Error(t, err, "a refused call cannot report success")
+	assert.Empty(t, answer, "the refusal travels in the repair, not in the answer")
+	assert.Contains(t, err.Error(), refusal, "the error must quote what the validator rejected")
 
 	require.NotEmpty(t, db.writes, "the repair must be written back to the chain")
 	for round, written := range db.writes {
@@ -997,6 +1000,7 @@ func TestPerformer_ExecToolCall_WritesTheRefusalIntoTheChainTheAgentReads(t *tes
 		assert.Contains(t, text, "改写后的参数", "round %d must carry the arguments the model is expected to reuse", round)
 	}
 }
+
 // performerBarrierExecutor answers "ok" to every call, and a call of its barrier ends the chain.
 type performerBarrierExecutor struct {
 	tools.ContextToolsExecutor
