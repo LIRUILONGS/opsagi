@@ -1,8 +1,10 @@
 import { format, isValid } from 'date-fns';
 import { Lock, Mail, User } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AppHeader, AppHeaderContent, AppHeaderTitle } from '@/components/layouts/app/app-header';
+import { LanguageList } from '@/components/shared/language-switcher';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +17,7 @@ import { useUser } from '@/providers/user-provider';
 type EditingSection = 'email' | 'name' | 'password';
 
 function SettingsAccount() {
+    const { t } = useTranslation();
     const { authInfo } = useUser();
     const user = authInfo?.user;
     const [editingSections, setEditingSections] = useState<Set<EditingSection>>(new Set());
@@ -65,6 +68,16 @@ function SettingsAccount() {
                             {accountLabel}
                         </Badge>
                     </CardHeader>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>{t('language.title')}</CardTitle>
+                        <CardDescription>{t('language.description')}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <LanguageList />
+                    </CardContent>
                 </Card>
 
                 <Card>

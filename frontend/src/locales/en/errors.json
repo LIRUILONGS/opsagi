@@ -1,0 +1,9 @@
+{
+    "unknown": "Something went wrong",
+    "network": "The network request failed. Try again in a moment.",
+    "unauthorized": "Your session has expired. Sign in again.",
+    "forbidden": "You do not have permission to do that",
+    "notFound": "That resource does not exist",
+    "server": "The server failed. Try again in a moment.",
+    "validation": "The submitted values are not valid"
+}

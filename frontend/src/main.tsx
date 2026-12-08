@@ -5,6 +5,11 @@ import ReactDOM from 'react-dom/client';
 
 import App from '@/app';
 import { reloadOnce } from '@/lib/chunk-reload';
+import { initLocaleFromStorage } from '@/lib/i18n';
+
+// Resolve the interface language before the first render: the detected bundle is already in
+// this chunk, so the only work left is setting <html lang> to match.
+initLocaleFromStorage();
 
 // Vite fires this when a code-split chunk fails to load — almost always a redeploy
 // that rotated the hashed filenames this document still references. Reload once to

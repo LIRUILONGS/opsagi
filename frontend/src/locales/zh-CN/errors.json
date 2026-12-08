@@ -1,0 +1,9 @@
+{
+    "unknown": "出现未知错误",
+    "network": "网络连接失败，请稍后重试",
+    "unauthorized": "登录已失效，请重新登录",
+    "forbidden": "没有执行该操作的权限",
+    "notFound": "请求的资源不存在",
+    "server": "服务器出错，请稍后重试",
+    "validation": "提交的内容不合法"
+}

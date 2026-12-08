@@ -3,6 +3,13 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
+import i18n from '@/lib/i18n';
+
+// Interface copy lives in the locale bundles, and every suite asserts the shipped Chinese
+// wording. Pin the language here rather than in each file: jsdom reports en-US, and a
+// detector-driven default would silently turn every assertion into an English one.
+await i18n.changeLanguage('zh-CN');
+
 // Product markup carries `data-slot`, the shadcn anatomy attribute, and never `data-testid`.
 // Pointing the query at it means a stub that reaches for `data-testid` stops being found.
 configure({ testIdAttribute: 'data-slot' });

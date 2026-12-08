@@ -4,6 +4,7 @@ import js from '@eslint/js';
 import perfectionist from 'eslint-plugin-perfectionist';
 import playwright from 'eslint-plugin-playwright';
 
+import noHardcodedCjk from './eslint-rules/no-hardcoded-cjk.mjs';
 import waitforBudget from './eslint-rules/waitfor-budget.mjs';
 
 const compat = new FlatCompat({
@@ -31,6 +32,7 @@ const eslintConfig = [
         plugins: {
             local: {
                 rules: {
+                    'no-hardcoded-cjk': noHardcodedCjk,
                     'waitfor-budget': waitforBudget,
                 },
             },
@@ -168,6 +170,14 @@ const eslintConfig = [
                 window: 'readonly',
             },
         },
+    },
+    {
+        // The interface is translated, so a Chinese literal in shipped code is a string the
+        // switcher cannot reach. Tests keep their Chinese assertions (which is what proves
+        // the copy is wired), and the bundles themselves obviously hold it.
+        files: ['src/**/*.{ts,tsx}'],
+        ignores: ['src/**/*.{test,spec}.{ts,tsx}', 'src/locales/**', 'src/graphql/types.ts'],
+        rules: { 'local/no-hardcoded-cjk': 'error' },
     },
     {
         ignores: [

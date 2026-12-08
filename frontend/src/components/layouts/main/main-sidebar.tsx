@@ -18,12 +18,14 @@ import {
     UserIcon,
 } from 'lucide-react';
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useMatch, useParams } from 'react-router-dom';
 
 import type { Flow } from '@/providers/sidebar-flows-provider';
 import type { Theme } from '@/providers/theme-provider';
 
 import Logo from '@/components/icons/logo';
+import { LanguageMenuItem } from '@/components/shared/language-switcher';
 import { VersionPanel } from '@/components/shared/version-panel';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -66,6 +68,7 @@ interface FlowMenuItemProps {
 }
 
 export function MainSidebar() {
+    const { t } = useTranslation();
     const location = useLocation();
     const isDashboardActive = useMatch('/dashboard');
     const isFlowsActive = useMatch('/flows/*');
@@ -122,7 +125,7 @@ export function MainSidebar() {
                                 <SidebarMenuButton asChild>
                                     <Link to={routes.newFlow}>
                                         <Plus />
-                                        新建会话
+                                        {t('nav.newSession')}
                                     </Link>
                                 </SidebarMenuButton>
                             </SidebarMenuItem>
@@ -133,7 +136,7 @@ export function MainSidebar() {
                                 >
                                     <Link to={routes.dashboard}>
                                         <LayoutDashboard />
-                                        概览
+                                        {t('nav.overview')}
                                     </Link>
                                 </SidebarMenuButton>
                             </SidebarMenuItem>
@@ -144,7 +147,7 @@ export function MainSidebar() {
                                 >
                                     <Link to={routes.flows}>
                                         <GitFork />
-                                        会话
+                                        {t('nav.sessions')}
                                     </Link>
                                 </SidebarMenuButton>
                                 <SidebarMenuAction
@@ -153,7 +156,7 @@ export function MainSidebar() {
                                     showOnHover
                                 >
                                     <Link
-                                        aria-label="新建会话"
+                                        aria-label={t('nav.newSession')}
                                         to={routes.newFlow}
                                     >
                                         <Plus />
@@ -167,7 +170,7 @@ export function MainSidebar() {
                                 >
                                     <Link to={routes.templates}>
                                         <FileText />
-                                        模板
+                                        {t('nav.templates')}
                                     </Link>
                                 </SidebarMenuButton>
                                 <SidebarMenuAction
@@ -176,7 +179,7 @@ export function MainSidebar() {
                                     showOnHover
                                 >
                                     <Link
-                                        aria-label="新建模板"
+                                        aria-label={t('nav.newTemplate')}
                                         to={routes.newTemplate}
                                     >
                                         <Plus />
@@ -190,14 +193,14 @@ export function MainSidebar() {
                                 >
                                     <Link to={routes.resources}>
                                         <Folder />
-                                        资源
+                                        {t('nav.resources')}
                                     </Link>
                                 </SidebarMenuButton>
                                 <SidebarMenuAction
                                     className="data-[state=open]:bg-accent rounded-sm"
                                     onClick={resourcesUpload.openFilePicker}
                                     showOnHover
-                                    title="上传文件"
+                                    title={t('sidebar.upload')}
                                     type="button"
                                 >
                                     <Plus />
@@ -210,7 +213,7 @@ export function MainSidebar() {
                                 >
                                     <Link to={routes.knowledges}>
                                         <LibraryBig />
-                                        知识库
+                                        {t('nav.knowledges')}
                                     </Link>
                                 </SidebarMenuButton>
                                 <SidebarMenuAction
@@ -219,7 +222,7 @@ export function MainSidebar() {
                                     showOnHover
                                 >
                                     <Link
-                                        aria-label="新建知识"
+                                        aria-label={t('nav.newKnowledge')}
                                         to={routes.newKnowledge}
                                     >
                                         <Plus />
@@ -234,7 +237,7 @@ export function MainSidebar() {
                     <SidebarGroup>
                         <SidebarGroupLabel className="flex items-center gap-2">
                             <Clock />
-                            最近会话
+                            {t('nav.recentSessions')}
                         </SidebarGroupLabel>
                         <SidebarGroupContent>
                             <SidebarMenu>
@@ -257,7 +260,7 @@ export function MainSidebar() {
                     <SidebarGroup>
                         <SidebarGroupLabel className="flex items-center gap-2">
                             <Star />
-                            收藏会话
+                            {t('nav.favoriteSessions')}
                         </SidebarGroupLabel>
                         <SidebarGroupContent>
                             <SidebarMenu>
@@ -288,7 +291,7 @@ export function MainSidebar() {
                                 to={routes.settings.root}
                             >
                                 <Settings />
-                                设置
+                                {t('nav.settings')}
                             </Link>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -333,7 +336,7 @@ export function MainSidebar() {
                                             variant="secondary"
                                         >
                                             {user?.type === 'local'
-                                                ? '本地'
+                                                ? t('sidebar.userType.local')
                                                 : (formatAccountProvider(user?.provider) ?? 'OAuth')}
                                         </Badge>
                                     </div>
@@ -344,7 +347,7 @@ export function MainSidebar() {
                                     onSelect={(event) => event.preventDefault()}
                                 >
                                     <Settings2 />
-                                    主题
+                                    {t('sidebar.theme')}
                                     <Tabs
                                         className="-my-1.5 -mr-2 ml-auto"
                                         onValueChange={(value) => setTheme(value as Theme)}
@@ -352,21 +355,21 @@ export function MainSidebar() {
                                     >
                                         <TabsList className="dark:bg-background h-7 p-0.5">
                                             <TabsTrigger
-                                                aria-label="跟随系统"
+                                                aria-label={t('sidebar.themeSystem')}
                                                 className="dark:data-[state=active]:bg-card h-6 px-2"
                                                 value="system"
                                             >
                                                 <Monitor className="size-4" />
                                             </TabsTrigger>
                                             <TabsTrigger
-                                                aria-label="浅色"
+                                                aria-label={t('sidebar.themeLight')}
                                                 className="dark:data-[state=active]:bg-card h-6 px-2"
                                                 value="light"
                                             >
                                                 <Sun className="size-4" />
                                             </TabsTrigger>
                                             <TabsTrigger
-                                                aria-label="深色"
+                                                aria-label={t('sidebar.themeDark')}
                                                 className="dark:data-[state=active]:bg-card h-6 px-2"
                                                 value="dark"
                                             >
@@ -376,19 +379,21 @@ export function MainSidebar() {
                                     </Tabs>
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
+                                <LanguageMenuItem />
+                                <DropdownMenuSeparator />
                                 <DropdownMenuItem asChild>
                                     <Link
                                         state={{ from: location.pathname }}
                                         to={routes.settings.account}
                                     >
                                         <UserIcon className="mr-2 size-4" />
-                                        设置
+                                        {t('nav.settings')}
                                     </Link>
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem onClick={() => logout()}>
                                     <LogOut className="mr-2 size-4" />
-                                    退出登录
+                                    {t('sidebar.logout')}
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
@@ -412,6 +417,8 @@ export function MainSidebar() {
 }
 
 function FlowMenuItem({ activeFlowId, flow, isFavorite, isToggleShown, onToggleFavorite }: FlowMenuItemProps) {
+    const { t } = useTranslation();
+
     return (
         <SidebarMenuItem>
             <SidebarMenuButton
@@ -430,7 +437,7 @@ function FlowMenuItem({ activeFlowId, flow, isFavorite, isToggleShown, onToggleF
             </SidebarMenuButton>
             {isToggleShown && (
                 <SidebarMenuAction
-                    aria-label="切换收藏"
+                    aria-label={t('nav.toggleFavorite')}
                     aria-pressed={isFavorite}
                     className="data-[state=open]:bg-accent rounded-sm"
                     onClick={() => onToggleFavorite(flow.id)}
