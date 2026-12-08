@@ -28,7 +28,7 @@ interface FlowTasksDropdownProps {
 }
 
 function FlowTasksDropdown({ disabled, onChange, value }: FlowTasksDropdownProps) {
-    const { t } = useTranslation('flows');
+    const { t } = useTranslation();
     const { flowData } = useFlow();
     const tasks = useMemo(() => flowData?.tasks ?? [], [flowData?.tasks]);
     const [isOpen, setIsOpen] = useState(false);

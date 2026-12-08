@@ -73,7 +73,7 @@ const statusConfig: Record<
 };
 
 function Flows() {
-    const { t } = useTranslation('flows');
+    const { t } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
     const { deleteFlow, finishFlow, flows, flowsError, isLoading, refetch } = useFlows();

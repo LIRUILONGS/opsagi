@@ -110,4 +110,10 @@ function applyDocumentLanguage(code: Locale): void {
     }
 }
 
+// A handle for the e2e suite and for support: the bundles a deployment actually loaded are
+// otherwise invisible from outside the app.
+if (typeof window !== 'undefined') {
+    (window as unknown as { __opsagiI18n?: typeof i18n }).__opsagiI18n = i18n;
+}
+
 export default i18n;

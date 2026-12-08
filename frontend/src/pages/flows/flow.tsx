@@ -85,7 +85,7 @@ const renderFlowItem = (item: FlowItem, isCurrent: boolean): ReactNode => (
 );
 
 function Flow() {
-    const { t } = useTranslation('flows');
+    const { t } = useTranslation();
     const { isDesktop, isMobile } = useBreakpoint();
     const navigate = useNavigate();
 
@@ -492,7 +492,7 @@ function Flow() {
 }
 
 function FlowReportDropdown() {
-    const { t } = useTranslation('flows');
+    const { t } = useTranslation();
     const { flowData, flowId } = useFlow();
     const flow = flowData?.flow;
     const tasks = flowData?.tasks ?? [];

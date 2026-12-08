@@ -22,7 +22,7 @@ interface FlowTabsProps {
 }
 
 function FlowTabs({ activeTab, onTabChange }: FlowTabsProps) {
-    const { t } = useTranslation('flows');
+    const { t } = useTranslation();
     const { isDesktop } = useBreakpoint();
 
     const previousActiveTabRef = useRef<string>(activeTab);
