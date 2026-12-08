@@ -198,13 +198,6 @@ func (fc *flowController) watch(flowID int64) {
 	fc.watched[flowID] = struct{}{}
 }
 
-func (fc *flowController) unwatch(flowID int64) {
-	fc.watchedMX.Lock()
-	defer fc.watchedMX.Unlock()
-
-	delete(fc.watched, flowID)
-}
-
 // watchedFlows returns the flows this process replayed, sorted.
 func (fc *flowController) watchedFlows() []int64 {
 	fc.watchedMX.Lock()

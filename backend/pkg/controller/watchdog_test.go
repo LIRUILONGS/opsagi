@@ -427,12 +427,6 @@ func (l *watchdogFakeMsgLog) PutFlowMsgResult(
 	return 1, nil
 }
 
-type watchdogFakeSubs struct {
-	subscriptions.SubscriptionsController
-}
-
-func (s *watchdogFakeSubs) NewFlowPublisher(int64, int64) subscriptions.FlowPublisher { return nil }
-
 type watchdogFakeMsgLogController struct {
 	MsgLogController
 
