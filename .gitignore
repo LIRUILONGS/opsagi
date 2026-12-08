@@ -35,6 +35,20 @@ neo4j/*
 !.gitkeep
 .claude/
 
+# Local lab material: the throwaway sshd a probe runs against keeps its host and
+# client private keys here, and .secrets/ holds the values the probe feeds it.
+.tmp-sshd/
+.secrets/
+
+# Machine-local compose overrides for the lab and the ops target; they name hosts
+# and ports of one box, not of the deployment.
+docker-compose.local.yml
+docker-compose.ops-target.yml
+
+# Screenshots pasted into documents from this working copy.
+/assets/ScreenShot_*.png
+/.preview-tour-live.png
+
 # IDE
 .idea/
 *.swp
