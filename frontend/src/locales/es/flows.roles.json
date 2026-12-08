@@ -1,0 +1,17 @@
+{
+    "flows.roles.allRoles": "Todos los roles",
+    "flows.roles.chains": "{{count}} cadenas",
+    "flows.roles.daysAgo": "hace {{count}} días",
+    "flows.roles.emptyDescription": "Los registros aparecerán aquí cuando algún rol responda a una delegación.",
+    "flows.roles.emptySelectedDescription": "Este rol todavía no ha escrito ni respondido registros en esta sesión.",
+    "flows.roles.hint": "Al seleccionar un rol se ven los registros que escribió o respondió.",
+    "flows.roles.hoursAgo": "hace {{count}} horas",
+    "flows.roles.justNow": "ahora mismo",
+    "flows.roles.loadFailed": "No se pudo leer la actividad de los roles: {{message}}",
+    "flows.roles.logs": "{{count}} registros",
+    "flows.roles.minutesAgo": "hace {{count}} minutos",
+    "flows.roles.noActivity": "Ningún rol se ha ejecutado en esta sesión todavía.",
+    "flows.roles.noRoleLogs": "Aún no hay registros de roles",
+    "flows.roles.roleNoLogs": "{{name}} aún no tiene registros",
+    "flows.roles.secondsAgo": "hace {{count}} segundos"
+}

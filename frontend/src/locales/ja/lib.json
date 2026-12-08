@@ -1,0 +1,21 @@
+{
+    "lib.clipboard.copied": "クリップボードにコピーしました",
+    "lib.clipboard.copyFailed": "コピーに失敗しました",
+    "lib.clipboard.resultSummary": "結果",
+    "lib.clipboard.thinkingSummary": "思考プロセス",
+    "lib.dashboard.loadFailed": "読み込みに失敗しました",
+    "lib.dashboard.noData": "この期間にデータはありません",
+    "lib.dateFormat.monthDayTime": "M月d日 HH:mm",
+    "lib.dateFormat.yearMonthDay": "yyyy年M月d日",
+    "lib.dateFormat.yearMonthDayTime": "yyyy年M月d日 HH:mm",
+    "lib.flowStatus.created": "作成済み",
+    "lib.flowStatus.failed": "失敗",
+    "lib.flowStatus.finished": "完了",
+    "lib.flowStatus.running": "実行中",
+    "lib.flowStatus.waiting": "待機中",
+    "lib.oauth.authenticating": "認証中…",
+    "lib.oauth.closing": "認証が完了しました。ウィンドウを閉じています…",
+    "lib.oauth.directOpen": "認証ウィンドウが直接開かれました。ログインページに移動しています…",
+    "lib.oauth.openerError": "親ウィンドウとの通信でエラーが発生しました。数秒後に閉じます…",
+    "lib.report.noTasks": "このセッションには利用可能なタスクがありません。"
+}

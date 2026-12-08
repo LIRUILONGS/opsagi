@@ -15,7 +15,7 @@ import {
     STORAGE_KEY,
 } from './locales';
 
-export { type Locale, LOCALE_CODES, LOCALE_LABELS } from './locales';
+export { isLocale, type Locale, LOCALE_CODES, LOCALE_LABELS, normalizeLocale } from './locales';
 
 // One namespace: the locale index merges every fragment into a flat, dotted bundle, so a key
 // carries its own area and no call site has to know which namespace it lives in.
@@ -26,14 +26,14 @@ export const NAMESPACES = ['common'] as const;
 // three translations it will never show.
 const loaded = new Set<string>(['en', 'zh-CN']);
 
-const bundles = import.meta.glob<{ default: Record<string, object> }>('../locales/*/index.ts');
+const bundles = import.meta.glob<{ default: Record<string, object> }>('../../locales/*/index.ts');
 
 async function loadBundle(code: Locale): Promise<void> {
     if (loaded.has(code)) {
         return;
     }
 
-    const loader = bundles[`../locales/${code}/index.ts`];
+    const loader = bundles[`../../locales/${code}/index.ts`];
 
     if (!loader) {
         return;

@@ -1,0 +1,9 @@
+{
+    "unknown": "Se ha producido un error desconocido",
+    "network": "No se pudo conectar a la red. Vuelve a intentarlo más tarde.",
+    "unauthorized": "La sesión ha caducado. Vuelve a iniciar sesión.",
+    "forbidden": "No tienes permiso para realizar esta acción.",
+    "notFound": "El recurso solicitado no existe.",
+    "server": "Error del servidor. Vuelve a intentarlo más tarde.",
+    "validation": "Los datos enviados no son válidos."
+}

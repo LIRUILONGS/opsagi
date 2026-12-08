@@ -1,0 +1,17 @@
+{
+    "flows.roles.allRoles": "모든 역할",
+    "flows.roles.chains": "체인 {{count}}개",
+    "flows.roles.daysAgo": "{{count}}일 전",
+    "flows.roles.emptyDescription": "역할이 위임에 응답하면 로그가 여기에 표시됩니다.",
+    "flows.roles.emptySelectedDescription": "이 역할은 이 세션에서 아직 로그를 작성하거나 응답하지 않았습니다.",
+    "flows.roles.hint": "역할을 클릭하면 해당 역할이 작성하거나 응답한 로그를 볼 수 있습니다.",
+    "flows.roles.hoursAgo": "{{count}}시간 전",
+    "flows.roles.justNow": "방금",
+    "flows.roles.loadFailed": "역할 활동을 읽지 못했습니다: {{message}}",
+    "flows.roles.logs": "로그 {{count}}개",
+    "flows.roles.minutesAgo": "{{count}}분 전",
+    "flows.roles.noActivity": "이 세션에서는 아직 어떤 역할도 실행되지 않았습니다.",
+    "flows.roles.noRoleLogs": "아직 역할 로그가 없습니다",
+    "flows.roles.roleNoLogs": "{{name}}에 아직 로그가 없습니다",
+    "flows.roles.secondsAgo": "{{count}}초 전"
+}

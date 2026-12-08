@@ -1,0 +1,21 @@
+{
+    "lib.clipboard.copied": "Copiado al portapapeles",
+    "lib.clipboard.copyFailed": "No se pudo copiar",
+    "lib.clipboard.resultSummary": "Resultado",
+    "lib.clipboard.thinkingSummary": "Razonamiento",
+    "lib.dashboard.loadFailed": "No se pudo cargar",
+    "lib.dashboard.noData": "No hay datos en este periodo",
+    "lib.dateFormat.monthDayTime": "d/M HH:mm",
+    "lib.dateFormat.yearMonthDay": "d/M/yyyy",
+    "lib.dateFormat.yearMonthDayTime": "d/M/yyyy HH:mm",
+    "lib.flowStatus.created": "Creado",
+    "lib.flowStatus.failed": "Fallido",
+    "lib.flowStatus.finished": "Finalizado",
+    "lib.flowStatus.running": "En ejecución",
+    "lib.flowStatus.waiting": "En espera",
+    "lib.oauth.authenticating": "Autenticando…",
+    "lib.oauth.closing": "Autenticación completada. Cerrando la ventana…",
+    "lib.oauth.directOpen": "La ventana de autenticación se ha abierto directamente. Redirigiendo a la página de inicio de sesión…",
+    "lib.oauth.openerError": "Error al comunicarse con la ventana principal. Se cerrará en unos segundos…",
+    "lib.report.noTasks": "Esta sesión no tiene tareas disponibles."
+}

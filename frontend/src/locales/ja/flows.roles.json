@@ -1,0 +1,17 @@
+{
+    "flows.roles.allRoles": "すべてのロール",
+    "flows.roles.chains": "{{count}} チェーン",
+    "flows.roles.daysAgo": "{{count}} 日前",
+    "flows.roles.emptyDescription": "ロールが委任に応答すると、ここにログが表示されます。",
+    "flows.roles.emptySelectedDescription": "このロールはこのセッションでまだログを作成または応答していません。",
+    "flows.roles.hint": "ロールをクリックすると、そのロールが作成または応答したログを表示します。",
+    "flows.roles.hoursAgo": "{{count}} 時間前",
+    "flows.roles.justNow": "たった今",
+    "flows.roles.loadFailed": "ロールのアクティビティの読み込みに失敗しました：{{message}}",
+    "flows.roles.logs": "{{count}} 件のログ",
+    "flows.roles.minutesAgo": "{{count}} 分前",
+    "flows.roles.noActivity": "このセッションではまだロールが実行されていません。",
+    "flows.roles.noRoleLogs": "ロールのログはまだありません",
+    "flows.roles.roleNoLogs": "{{name}} のログはまだありません",
+    "flows.roles.secondsAgo": "{{count}} 秒前"
+}

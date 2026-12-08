@@ -1,0 +1,21 @@
+{
+    "lib.clipboard.copied": "클립보드에 복사했습니다",
+    "lib.clipboard.copyFailed": "복사하지 못했습니다",
+    "lib.clipboard.resultSummary": "결과",
+    "lib.clipboard.thinkingSummary": "사고 과정",
+    "lib.dashboard.loadFailed": "불러오지 못했습니다",
+    "lib.dashboard.noData": "이 기간에 데이터가 없습니다",
+    "lib.dateFormat.monthDayTime": "M월 d일 HH:mm",
+    "lib.dateFormat.yearMonthDay": "yyyy년 M월 d일",
+    "lib.dateFormat.yearMonthDayTime": "yyyy년 M월 d일 HH:mm",
+    "lib.flowStatus.created": "생성됨",
+    "lib.flowStatus.failed": "실패",
+    "lib.flowStatus.finished": "완료됨",
+    "lib.flowStatus.running": "실행 중",
+    "lib.flowStatus.waiting": "대기 중",
+    "lib.oauth.authenticating": "인증하는 중…",
+    "lib.oauth.closing": "인증이 완료되어 창을 닫는 중…",
+    "lib.oauth.directOpen": "인증 창이 직접 열렸습니다. 로그인 페이지로 이동하는 중…",
+    "lib.oauth.openerError": "상위 창과 통신하지 못했습니다. 몇 초 후 창을 닫습니다…",
+    "lib.report.noTasks": "이 세션에는 사용할 수 있는 작업이 없습니다."
+}
