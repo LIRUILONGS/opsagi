@@ -43,6 +43,15 @@ for (const theme of THEMES) {
             test.describe(entry.path, () => {
                 test.use({ cassette: entry.cassette() });
 
+                // Each tab scan re-boots the whole route, and /flows/5 pulls the flow module
+                // graph (~70 chunks, xterm included). Eight of those cold boots at once leave
+                // the route short of the default 5s expect, so the group takes them one at a
+                // time. Nothing but the scheduling changes: every scan, assertion and timeout
+                // below is the same.
+                if (entry.tabs?.length) {
+                    test.describe.configure({ mode: 'serial' });
+                }
+
                 test('has no axe violations', async ({ page }) => {
                     await page.goto(entry.path);
                     await expect(entry.ready(page)).toBeVisible();

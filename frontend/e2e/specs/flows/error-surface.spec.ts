@@ -1,9 +1,9 @@
 import type { Page } from '@playwright/test';
 
+import zhErrors from '@/locales/zh-CN/errors.json' with { type: 'json' };
+
 import { expect, test } from '../../fixtures/test.ts';
 import { flowsCassette } from '../../mocks/cassettes/flows.ts';
-
-const SERVICE_DOWN = 'a required service is unavailable';
 
 const countInfoCalls = (page: Page) => {
     const calls: string[] = [];
@@ -17,11 +17,21 @@ const countInfoCalls = (page: Page) => {
     return calls;
 };
 
+// A mapped GraphQL code is shown in the reader's language, not as the server's sentence
+// (src/lib/api-errors.ts), so the copy these cases assert comes from the bundle.
 test.describe('the flows list when its query fails', { tag: ['@flows', '@cross'] }, () => {
     test.describe('an unreachable database', () => {
         test.use({
             cassette: flowsCassette({
-                queries: { flows: [{ errors: [{ extensions: { code: 'INTERNAL' }, message: SERVICE_DOWN }] }] },
+                queries: {
+                    flows: [
+                        {
+                            errors: [
+                                { extensions: { code: 'INTERNAL' }, message: 'a required service is unavailable' },
+                            ],
+                        },
+                    ],
+                },
             }),
         });
 
@@ -30,7 +40,7 @@ test.describe('the flows list when its query fails', { tag: ['@flows', '@cross']
 
             await page.goto('/flows');
 
-            await expect(page.getByText(SERVICE_DOWN)).toBeVisible();
+            await expect(page.getByText(zhErrors['code.internal'])).toBeVisible();
             await expect(page.getByRole('button', { name: /重试/ })).toBeVisible();
             expect(infoCalls, 'a storage failure is not an auth question').toHaveLength(0);
         });
@@ -50,7 +60,7 @@ test.describe('the flows list when its query fails', { tag: ['@flows', '@cross']
 
             await page.goto('/flows');
 
-            await expect(page.getByText('not permitted')).toBeVisible();
+            await expect(page.getByText(zhErrors['code.forbidden'])).toBeVisible();
             await expect
                 .poll(() => infoCalls.length, { message: 'the denial asks /info whether the session is still good' })
                 .toBe(1);
