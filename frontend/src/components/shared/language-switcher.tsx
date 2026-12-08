@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
-    DropdownMenu,
-    DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuSeparator,
-    DropdownMenuTrigger,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
 import { currentLocale, type Locale, LOCALE_CODES, LOCALE_LABELS, setLocale } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -41,33 +41,28 @@ export function LanguageList({ className }: { className?: string }) {
     );
 }
 
-// The sidebar control: one row in the account menu, opening the five languages beside it.
+// The sidebar control: a submenu of the account menu, because the languages belong to the
+// account, not beside every page action.
 export function LanguageMenuItem() {
     const { t } = useTranslation();
     const { active, change } = useLocaleSwitch();
 
     return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-                <DropdownMenuItem onSelect={(event) => event.preventDefault()}>
-                    <Languages className="mr-2 size-4" />
-                    {t('sidebar.language')}
-                    <span className="text-muted-foreground ml-auto text-xs">{LOCALE_LABELS[active]}</span>
-                </DropdownMenuItem>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-                align="end"
-                side="right"
-                sideOffset={8}
-            >
+        <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+                <Languages className="mr-2 size-4" />
+                {t('sidebar.language')}
+                <span className="text-muted-foreground ml-auto text-xs">{LOCALE_LABELS[active]}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
                 <DropdownMenuLabel>{t('sidebar.language')}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <LanguageMenuItems
                     active={active}
                     onSelect={(code) => void change(code)}
                 />
-            </DropdownMenuContent>
-        </DropdownMenu>
+            </DropdownMenuSubContent>
+        </DropdownMenuSub>
     );
 }
 

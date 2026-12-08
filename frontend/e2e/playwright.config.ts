@@ -66,7 +66,7 @@ export default defineConfig<BackendOptions>({
                       ? {
                             name: 'visual',
                             testMatch: '**/specs/visual/**',
-                            use: { ...devices['Desktop Chrome'] },
+                            use: { ...devices['Desktop Chrome'], locale: 'zh-CN' },
                         }
                       : {
                             // @quarantine specs are documented as excluded from the gate; wire it here
@@ -74,7 +74,7 @@ export default defineConfig<BackendOptions>({
                             grepInvert: /@quarantine/,
                             name: 'mock-chromium',
                             testIgnore: ['**/specs/real/**', '**/specs/visual/**'],
-                            use: { ...devices['Desktop Chrome'] },
+                            use: { ...devices['Desktop Chrome'], locale: 'zh-CN' },
                         },
               ]
             : [

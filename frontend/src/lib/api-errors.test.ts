@@ -44,7 +44,7 @@ describe('error code mapping', () => {
         expect(localizedApiMessage({ extensions: { code: 'FORBIDDEN' }, message: 'not permitted' })).toBe(
             '没有执行该操作的权限',
         );
-        expect(localizedApiMessage({ statusCode: 404, message: 'Request failed with status code 404' })).toBe(
+        expect(localizedApiMessage({ message: 'Request failed with status code 404', statusCode: 404 })).toBe(
             '请求的资源不存在',
         );
         expect(localizedApiMessage({ message: 'a sentence nobody mapped' })).toBe('a sentence nobody mapped');

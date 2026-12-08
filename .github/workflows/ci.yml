@@ -73,6 +73,12 @@ jobs:
         working-directory: frontend
         run: pnpm run lint
 
+      # Every shipped language must carry the same keys as the source bundle; a translation
+      # that forgets one would otherwise surface as Chinese text to a Japanese reader.
+      - name: Frontend - Locale parity
+        working-directory: frontend
+        run: pnpm run i18n:check
+
       - name: Frontend - Type check
         working-directory: frontend
         run: pnpm run typescript
