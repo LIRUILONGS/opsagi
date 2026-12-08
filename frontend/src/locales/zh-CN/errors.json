@@ -1,9 +1,18 @@
 {
-    "unknown": "出现未知错误",
-    "network": "网络连接失败，请稍后重试",
-    "unauthorized": "登录已失效，请重新登录",
+    "code.alreadyExists": "同名记录已存在",
+    "code.badUserInput": "提交的内容不合法",
+    "code.forbidden": "没有执行该操作的权限",
+    "code.internal": "服务器出错，请稍后重试",
+    "code.invalidReference": "引用的记录不存在",
+    "code.notFound": "请求的资源不存在",
+    "code.timeout": "操作超时，可能仍在后台执行",
+    "code.unauthenticated": "登录已失效，请重新登录",
+    "code.unavailable": "服务暂时不可用，请稍后重试",
     "forbidden": "没有执行该操作的权限",
+    "network": "网络连接失败，请稍后重试",
     "notFound": "请求的资源不存在",
     "server": "服务器出错，请稍后重试",
+    "unauthorized": "登录已失效，请重新登录",
+    "unknown": "出现未知错误",
     "validation": "提交的内容不合法"
 }

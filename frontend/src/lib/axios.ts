@@ -2,6 +2,7 @@ import type { AxiosError, AxiosRequestConfig } from 'axios';
 
 import Axios from 'axios';
 
+import { localizedHttpMessage } from '@/lib/api-errors';
 import { baseUrl } from '@/models/api';
 import { AUTH_STORAGE_KEY } from '@/providers/user-provider';
 
@@ -70,7 +71,7 @@ axios.interceptors.response.use(
     (res) => res.data,
     (err: AxiosError): Promise<never> => {
         const error: ApiHttpError = {
-            message: err.message,
+            message: localizedHttpMessage(err.response?.status) ?? err.message,
             name: err.name,
             response: err.response,
             stack: err.stack,

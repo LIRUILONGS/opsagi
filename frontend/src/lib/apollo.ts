@@ -11,13 +11,23 @@ import { LRUCache } from 'lru-cache';
 import type { AssistantLogFragmentFragment } from '@/graphql/types';
 import type { ListOrder } from '@/lib/list-order';
 
+import { localizedGraphqlMessage } from '@/lib/api-errors';
 import { fetchWithDeadline } from '@/lib/graphql-deadline';
 import { orderOf, placeMissedRows } from '@/lib/list-order';
 import { Log } from '@/lib/log';
 import { baseUrl } from '@/models/api';
 
-CombinedGraphQLErrors.formatMessage = (errors, { defaultFormatMessage }) =>
-    defaultFormatMessage([...new Map(errors.map((error) => [error.message, error])).values()]);
+CombinedGraphQLErrors.formatMessage = (errors, { defaultFormatMessage }) => {
+    // The presenter sends a stable code beside a short English sentence; the reader gets the
+    // sentence in their own language instead, and an unmapped code keeps the server's words.
+    const localized = errors.map((error) => {
+        const message = localizedGraphqlMessage(error.extensions?.code);
+
+        return message ? { ...error, message } : error;
+    });
+
+    return defaultFormatMessage([...new Map(localized.map((error) => [error.message, error])).values()]);
+};
 
 const GRAPHQL_ENDPOINT = `${baseUrl}/graphql`;
 const ASSISTANT_LOG_TYPENAME = 'AssistantLog';

@@ -1,9 +1,18 @@
 {
-    "unknown": "Something went wrong",
-    "network": "The network request failed. Try again in a moment.",
-    "unauthorized": "Your session has expired. Sign in again.",
+    "code.alreadyExists": "A record with that name already exists",
+    "code.badUserInput": "The submitted values are not valid",
+    "code.forbidden": "You do not have permission to do that",
+    "code.internal": "The server failed. Try again in a moment.",
+    "code.invalidReference": "That reference does not exist",
+    "code.notFound": "That resource does not exist",
+    "code.timeout": "The operation timed out; it may still be running",
+    "code.unauthenticated": "Your session has expired. Sign in again.",
+    "code.unavailable": "The service is unavailable right now",
     "forbidden": "You do not have permission to do that",
+    "network": "The network request failed. Try again in a moment.",
     "notFound": "That resource does not exist",
     "server": "The server failed. Try again in a moment.",
+    "unauthorized": "Your session has expired. Sign in again.",
+    "unknown": "Something went wrong",
     "validation": "The submitted values are not valid"
 }

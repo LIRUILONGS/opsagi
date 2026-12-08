@@ -1,9 +1,18 @@
 {
-    "unknown": "Se ha producido un error desconocido",
-    "network": "No se pudo conectar a la red. Vuelve a intentarlo más tarde.",
-    "unauthorized": "La sesión ha caducado. Vuelve a iniciar sesión.",
+    "code.alreadyExists": "Ya existe un registro con ese nombre",
+    "code.badUserInput": "Los valores enviados no son válidos",
+    "code.forbidden": "No tienes permiso para hacer eso",
+    "code.internal": "El servidor falló. Inténtalo de nuevo en un momento.",
+    "code.invalidReference": "La referencia no existe",
+    "code.notFound": "El recurso no existe",
+    "code.timeout": "La operación agotó el tiempo de espera; puede seguir en segundo plano.",
+    "code.unauthenticated": "Tu sesión ha caducado. Inicia sesión de nuevo.",
+    "code.unavailable": "El servicio no está disponible ahora mismo",
     "forbidden": "No tienes permiso para realizar esta acción.",
+    "network": "No se pudo conectar a la red. Vuelve a intentarlo más tarde.",
     "notFound": "El recurso solicitado no existe.",
     "server": "Error del servidor. Vuelve a intentarlo más tarde.",
+    "unauthorized": "La sesión ha caducado. Vuelve a iniciar sesión.",
+    "unknown": "Se ha producido un error desconocido",
     "validation": "Los datos enviados no son válidos."
 }
