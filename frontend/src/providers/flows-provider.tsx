@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useSubscription } from '@apollo/client/react';
 import { createContext, useCallback, useContext, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { FlowFormValues } from '@/features/flows/flow-form';
@@ -41,6 +42,8 @@ interface FlowsProviderProps {
 }
 
 export function FlowsProvider({ children }: FlowsProviderProps) {
+    const { t } = useTranslation();
+
     const {
         data: flowsData,
         error: flowsError,
@@ -93,8 +96,8 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
 
                 return null;
             } catch (error) {
-                const description = error instanceof Error ? error.message : '创建会话时出错';
-                toast.error('创建会话失败', {
+                const description = error instanceof Error ? error.message : t('providers.flow.createError');
+                toast.error(t('providers.flow.createFailed'), {
                     description,
                 });
                 Log.error('Error creating flow:', error);
@@ -102,7 +105,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
                 return null;
             }
         },
-        [createFlowMutation],
+        [createFlowMutation, t],
     );
 
     const createFlowWithAssistant = useCallback(
@@ -132,8 +135,8 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
 
                 return null;
             } catch (error) {
-                const description = error instanceof Error ? error.message : '创建助手时出错';
-                toast.error('创建助手失败', {
+                const description = error instanceof Error ? error.message : t('providers.assistant.createError');
+                toast.error(t('providers.assistant.createFailed'), {
                     description,
                 });
                 Log.error('Error creating assistant:', error);
@@ -141,7 +144,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
                 return null;
             }
         },
-        [createAssistantMutation],
+        [createAssistantMutation, t],
     );
 
     const deleteFlow = useCallback(
@@ -154,7 +157,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
 
             const flowDescription = `${title || 'Unknown'} (ID: ${flowId})`;
 
-            const loadingToastId = toast.loading('正在删除会话…', {
+            const loadingToastId = toast.loading(t('providers.flow.deletePending'), {
                 description: flowDescription,
             });
 
@@ -163,14 +166,14 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
                     variables: { flowId },
                 });
 
-                toast.success('会话已删除', {
+                toast.success(t('providers.flow.deleteSuccess'), {
                     description: flowDescription,
                     id: loadingToastId,
                 });
 
                 return true;
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : '删除会话时出错';
+                const errorMessage = error instanceof Error ? error.message : t('providers.flow.deleteError');
                 toast.error(errorMessage, {
                     description: flowDescription,
                     id: loadingToastId,
@@ -180,7 +183,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
                 return false;
             }
         },
-        [deleteFlowMutation],
+        [deleteFlowMutation, t],
     );
 
     const finishFlow = useCallback(
@@ -193,7 +196,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
 
             const flowDescription = `${title || 'Unknown'} (ID: ${flowId})`;
 
-            const loadingToastId = toast.loading('正在结束会话…', {
+            const loadingToastId = toast.loading(t('providers.flow.finishPending'), {
                 description: flowDescription,
             });
 
@@ -202,14 +205,14 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
                     variables: { flowId },
                 });
 
-                toast.success('会话已结束', {
+                toast.success(t('providers.flow.finishSuccess'), {
                     description: flowDescription,
                     id: loadingToastId,
                 });
 
                 return true;
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : '结束会话时出错';
+                const errorMessage = error instanceof Error ? error.message : t('providers.flow.finishError');
                 toast.error(errorMessage, {
                     description: flowDescription,
                     id: loadingToastId,
@@ -219,7 +222,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
                 return false;
             }
         },
-        [finishFlowMutation],
+        [finishFlowMutation, t],
     );
 
     const value = useMemo(

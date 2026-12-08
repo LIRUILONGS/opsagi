@@ -1,5 +1,6 @@
 import { Check, ChevronRight, ListFilter, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -27,6 +28,7 @@ interface FlowTasksDropdownProps {
 }
 
 function FlowTasksDropdown({ disabled, onChange, value }: FlowTasksDropdownProps) {
+    const { t } = useTranslation('flows');
     const { flowData } = useFlow();
     const tasks = useMemo(() => flowData?.tasks ?? [], [flowData?.tasks]);
     const [isOpen, setIsOpen] = useState(false);
@@ -114,7 +116,7 @@ function FlowTasksDropdown({ disabled, onChange, value }: FlowTasksDropdownProps
         >
             <PopoverTrigger asChild>
                 <Button
-                    aria-label="筛选任务"
+                    aria-label={t('flows.filter.label')}
                     aria-pressed={hasActiveFilters}
                     disabled={disabled}
                     size="icon"
@@ -128,9 +130,9 @@ function FlowTasksDropdown({ disabled, onChange, value }: FlowTasksDropdownProps
                 className="w-[360px] p-0"
             >
                 <Command>
-                    <CommandInput placeholder="搜索任务…" />
+                    <CommandInput placeholder={t('flows.filter.search')} />
                     <CommandList>
-                        <CommandEmpty>没有任务</CommandEmpty>
+                        <CommandEmpty>{t('flows.filter.noTasks')}</CommandEmpty>
                         {tasks?.length ? (
                             tasks.map((task) => (
                                 <CommandGroup key={task.id}>
@@ -198,7 +200,7 @@ function FlowTasksDropdown({ disabled, onChange, value }: FlowTasksDropdownProps
                                 className="text-muted-foreground justify-center py-6 text-center"
                                 disabled
                             >
-                                暂无可用任务
+                                {t('flows.filter.empty')}
                             </CommandItem>
                         )}
                     </CommandList>
@@ -213,7 +215,7 @@ function FlowTasksDropdown({ disabled, onChange, value }: FlowTasksDropdownProps
                                     }}
                                 >
                                     <X />
-                                    清除筛选
+                                    {t('flows.filter.clear')}
                                 </CommandItem>
                             </CommandGroup>
                         </>

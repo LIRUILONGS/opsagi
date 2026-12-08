@@ -1,5 +1,6 @@
 import { Handle, type Node, type NodeProps, Position } from '@xyflow/react';
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { formatCost, formatTokenCount } from '@/lib/utils/format';
@@ -11,6 +12,7 @@ import { formatRelativeAge, type RoleGraphNode } from './role-graph';
 export type RoleFlowNode = Node<{ graphNode: RoleGraphNode; isSelected: boolean }, 'role'>;
 
 function RoleNode({ data, selected }: NodeProps<RoleFlowNode>) {
+    const { t } = useTranslation();
     const { graphNode } = data;
     const isHighlighted = selected || data.isSelected;
 
@@ -39,8 +41,8 @@ function RoleNode({ data, selected }: NodeProps<RoleFlowNode>) {
                 )}
             </div>
             <div className="text-muted-foreground flex items-center gap-2 font-mono text-[10px]">
-                <span>{graphNode.chains} 链</span>
-                <span>{graphNode.logs} 日志</span>
+                <span>{t('flows.roles.chains', { count: graphNode.chains })}</span>
+                <span>{t('flows.roles.logs', { count: graphNode.logs })}</span>
                 <span>{formatTokenCount(graphNode.tokens)} token</span>
             </div>
             <div className="text-muted-foreground flex items-center gap-2 font-mono text-[10px]">

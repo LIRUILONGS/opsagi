@@ -2,6 +2,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 
 import { Ellipsis, FileText, Pencil, PencilLine, Plus, Trash } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -36,6 +37,7 @@ import { type Template, useTemplates } from '@/providers/templates-provider';
 function Templates() {
     const navigate = useNavigate();
     const location = useLocation();
+    const { t } = useTranslation();
     const { deleteTemplate, error, isLoading, refetch, templates, updateTemplate } = useTemplates();
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [deletingTemplate, setDeletingTemplate] = useState<null | Template>(null);
@@ -89,14 +91,14 @@ function Templates() {
 
         try {
             await updateTemplate(editingTemplateId, { text: template.text, title: newTitle });
-            toast.success('已重命名');
+            toast.success(t('templates.toast.renamed'));
             setEditingTemplateId(null);
         } catch {
             // Error already handled in provider with toast
         } finally {
             setIsRenameLoading(false);
         }
-    }, [editingTemplateId, templates, updateTemplate]);
+    }, [editingTemplateId, t, templates, updateTemplate]);
 
     const handleDelete = async () => {
         if (!deletingTemplate) {
@@ -138,7 +140,7 @@ function Templates() {
                                 inputRef={editingInputRef}
                                 onCancel={handleTemplateRenameCancel}
                                 onSave={handleTemplateRenameSave}
-                                placeholder="模板标题"
+                                placeholder={t('templates.titlePlaceholder')}
                             />
                         </div>
                     );
@@ -149,7 +151,7 @@ function Templates() {
             header: ({ column }) => (
                 <DataTableColumnHeader
                     column={column}
-                    title="标题"
+                    title={t('templates.field.title')}
                 />
             ),
             meta: { searchable: true },
@@ -164,7 +166,7 @@ function Templates() {
             header: ({ column }) => (
                 <DataTableColumnHeader
                     column={column}
-                    title="文本"
+                    title={t('templates.field.text')}
                 />
             ),
             meta: { searchable: true },
@@ -178,7 +180,7 @@ function Templates() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="打开菜单"
+                                    aria-label={t('templates.action.openMenu')}
                                     className="size-8 p-0"
                                     onClick={(e) => e.stopPropagation()}
                                     variant="ghost"
@@ -193,11 +195,11 @@ function Templates() {
                             >
                                 <DropdownMenuItem onClick={() => handleTemplateOpen(template.id)}>
                                     <Pencil />
-                                    编辑
+                                    {t('templates.action.edit')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => handleTemplateRenameStart(template)}>
                                     <Pencil className="size-3" />
-                                    重命名
+                                    {t('templates.action.rename')}
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
@@ -207,12 +209,12 @@ function Templates() {
                                     {deletingIds.has(template.id) ? (
                                         <>
                                             <Spinner variant="circle" />
-                                            删除中…
+                                            {t('templates.action.deleting')}
                                         </>
                                     ) : (
                                         <>
                                             <Trash />
-                                            删除
+                                            {t('templates.action.delete')}
                                         </>
                                     )}
                                 </DropdownMenuItem>
@@ -233,11 +235,11 @@ function Templates() {
         <>
             <ContextMenuItem onClick={() => handleTemplateOpen(template.id)}>
                 <Pencil />
-                编辑
+                {t('templates.action.edit')}
             </ContextMenuItem>
             <ContextMenuItem onClick={() => handleTemplateRenameStart(template)}>
                 <PencilLine />
-                重命名
+                {t('templates.action.rename')}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -245,7 +247,7 @@ function Templates() {
                 onClick={() => handleDeleteDialogOpen(template)}
             >
                 <Trash />
-                {deletingIds.has(template.id) ? '正在删除…' : '删除'}
+                {deletingIds.has(template.id) ? t('templates.action.deletingInProgress') : t('templates.action.delete')}
             </ContextMenuItem>
         </>
     );
@@ -253,12 +255,12 @@ function Templates() {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>模板</AppHeaderTitle>
+                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>{t('templates.title')}</AppHeaderTitle>
             </AppHeaderContent>
             <AppHeaderActions>
                 <AppHeaderAction
                     icon={<Plus />}
-                    label="新建模板"
+                    label={t('templates.newTemplate')}
                     onClick={() => navigate(routes.newTemplate)}
                     variant="secondary"
                 />
@@ -272,8 +274,8 @@ function Templates() {
                 {pageHeader}
                 <div className="flex flex-1 flex-col gap-4 p-4">
                     <LoadingState
-                        description="正在读取模板"
-                        title="加载中…"
+                        description={t('templates.loading.description')}
+                        title={t('templates.loading.title')}
                     />
                 </div>
             </>
@@ -289,7 +291,7 @@ function Templates() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="模板加载失败"
+                        title={t('templates.loadFailed')}
                     />
                 </div>
             </>
@@ -306,8 +308,8 @@ function Templates() {
                             <EmptyMedia variant="icon">
                                 <FileText />
                             </EmptyMedia>
-                            <EmptyTitle>还没有模板</EmptyTitle>
-                            <EmptyDescription>先创建第一个模板</EmptyDescription>
+                            <EmptyTitle>{t('templates.empty.title')}</EmptyTitle>
+                            <EmptyDescription>{t('templates.empty.description')}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button
@@ -315,7 +317,7 @@ function Templates() {
                                 variant="secondary"
                             >
                                 <Plus />
-                                新建模板
+                                {t('templates.newTemplate')}
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -331,10 +333,10 @@ function Templates() {
                 <DataTable
                     columns={columns}
                     data={templates}
-                    empty={{ entityName: '模板' }}
-                    filterPlaceholder="筛选模板…"
+                    empty={{ entityName: t('templates.title') }}
+                    filterPlaceholder={t('templates.filterPlaceholder')}
                     filterValue={filter}
-                    label="模板"
+                    label={t('templates.title')}
                     onFilterChange={setFilter}
                     onRowClick={(template) => {
                         if (editingTemplateId !== template.id) {
@@ -345,13 +347,13 @@ function Templates() {
                 />
 
                 <ConfirmationDialog
-                    cancelText="取消"
-                    confirmText="删除"
+                    cancelText={t('templates.action.cancel')}
+                    confirmText={t('templates.action.delete')}
                     handleConfirm={handleDelete}
                     handleOpenChange={setIsDeleteDialogOpen}
                     isOpen={isDeleteDialogOpen}
                     itemName={deletingTemplate?.title}
-                    itemType="模板"
+                    itemType={t('templates.title')}
                 />
             </div>
         </>

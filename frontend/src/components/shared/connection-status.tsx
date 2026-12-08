@@ -1,7 +1,9 @@
 import { WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 export function ConnectionStatus() {
+    const { t } = useTranslation();
     const [isDisconnected, setIsDisconnected] = useState(false);
 
     useEffect(() => {
@@ -28,7 +30,7 @@ export function ConnectionStatus() {
             role="status"
         >
             <WifiOff className="size-3.5" />
-            未收到更新，正在重连
+            {t('shared.connectionStatus.reconnecting')}
         </div>
     );
 }

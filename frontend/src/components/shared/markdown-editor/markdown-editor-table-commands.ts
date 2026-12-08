@@ -3,12 +3,14 @@ import type { LucideIcon } from 'lucide-react';
 
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react';
 
+import i18n from '@/lib/i18n';
+
 export type ColumnAlign = 'center' | 'left' | 'right';
 
 export const ALIGN_OPTIONS: { icon: LucideIcon; label: string; value: ColumnAlign }[] = [
-    { icon: AlignLeft, label: '左对齐', value: 'left' },
-    { icon: AlignCenter, label: '居中', value: 'center' },
-    { icon: AlignRight, label: '右对齐', value: 'right' },
+    { icon: AlignLeft, label: i18n.t('shared.markdownEditor.alignLeft'), value: 'left' },
+    { icon: AlignCenter, label: i18n.t('shared.markdownEditor.alignCenter'), value: 'center' },
+    { icon: AlignRight, label: i18n.t('shared.markdownEditor.alignRight'), value: 'right' },
 ];
 
 export function clearLineContents(editor: Editor, axis: 'column' | 'row'): void {

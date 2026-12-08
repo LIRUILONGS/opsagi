@@ -3,6 +3,7 @@ import type { ColumnDef, Row } from '@tanstack/react-table';
 import { useMutation, useQuery } from '@apollo/client/react';
 import { ChevronDown, Copy, Ellipsis, Pencil, Plug, Plus, Settings, Trash } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -59,24 +60,25 @@ const providerTypes = (Object.keys(providerLabels) as ProviderType[]).map((type)
 // Per-agent model config arrives as camelCase keys, so the expanded row names each
 // field from this map and falls back to the humanised key for anything new.
 const providerFieldLabels: Record<string, string> = {
-    cacheRead: '缓存读取',
-    cacheWrite: '缓存写入',
-    input: '输入',
-    json: 'JSON',
-    maxTokens: '最大 Token',
-    model: '模型',
-    output: '输出',
-    parallelism: '并行度',
-    price: '价格',
-    reasoning: '推理',
-    stream: '流式输出',
-    temperature: '温度',
-    topK: 'Top K',
-    topP: 'Top P',
+    cacheRead: 'settings.providers.field.cacheRead',
+    cacheWrite: 'settings.providers.field.cacheWrite',
+    input: 'settings.providers.field.input',
+    json: 'settings.providers.field.json',
+    maxTokens: 'settings.providers.field.maxTokens',
+    model: 'settings.providers.field.model',
+    output: 'settings.providers.field.output',
+    parallelism: 'settings.providers.field.parallelism',
+    price: 'settings.providers.field.price',
+    reasoning: 'settings.providers.field.reasoning',
+    stream: 'settings.providers.field.stream',
+    temperature: 'settings.providers.field.temperature',
+    topK: 'settings.providers.field.topK',
+    topP: 'settings.providers.field.topP',
 };
 
 export function SettingsProvidersHeader() {
     const navigate = useNavigate();
+    const { t } = useTranslation();
     // Cached: the list above already fetched this query, so the read is local.
     const { data } = useQuery(SettingsProvidersDocument);
     const enabled = data?.settingsProviders?.enabled;
@@ -93,19 +95,19 @@ export function SettingsProvidersHeader() {
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <Button
-                    aria-label="新建提供商 — 选择类型"
+                    aria-label={t('settings.providers.createProviderAriaLabel')}
                     className="w-8 shrink-0 px-0 md:w-auto md:px-3"
                     size="sm"
                     variant="secondary"
                 >
                     <Plus />
-                    <span className="hidden md:inline">新建提供商</span>
+                    <span className="hidden md:inline">{t('settings.providers.newProvider')}</span>
                     <ChevronDown className="hidden size-4 md:inline-flex" />
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
                 {availableTypes.length === 0 ? (
-                    <DropdownMenuItem disabled>没有可用的提供商类型</DropdownMenuItem>
+                    <DropdownMenuItem disabled>{t('settings.providers.noAvailableTypes')}</DropdownMenuItem>
                 ) : (
                     availableTypes.map(({ label, type }) => {
                         const Icon = providerIcons[type]?.icon;
@@ -132,6 +134,7 @@ function SettingsProviders() {
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [deletingProvider, setDeletingProvider] = useState<null | Provider>(null);
     const navigate = useNavigate();
+    const { t } = useTranslation();
 
     const { filter, pageIndex: currentPage, setFilter, setPage: handlePageChange } = useTableState();
 
@@ -149,12 +152,12 @@ function SettingsProviders() {
 
                 setDeletingProvider(null);
             } catch (error) {
-                toast.error('删除提供商失败', {
+                toast.error(t('settings.providers.deleteProviderFailed'), {
                     description: error instanceof Error ? error.message : undefined,
                 });
             }
         },
-        [deleteProvider],
+        [deleteProvider, t],
     );
 
     const handleProviderEdit = useCallback(
@@ -185,7 +188,7 @@ function SettingsProviders() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="名称"
+                        title={t('settings.providers.name')}
                     />
                 ),
                 // Name flexes to fill remaining width — fixed `size` would push
@@ -212,7 +215,7 @@ function SettingsProviders() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="类型"
+                        title={t('settings.providers.type')}
                     />
                 ),
                 meta: { searchable: true },
@@ -229,10 +232,10 @@ function SettingsProviders() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="创建时间"
+                        title={t('settings.providers.column.createdAt')}
                     />
                 ),
-                meta: { columnMenuLabel: '创建时间' },
+                meta: { columnMenuLabel: t('settings.providers.column.createdAt') },
                 size: 120,
                 sortingFn: (rowA, rowB) => {
                     const dateA = new Date(rowA.getValue('createdAt') as string);
@@ -251,7 +254,7 @@ function SettingsProviders() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="更新时间"
+                        title={t('settings.providers.column.updatedAt')}
                     />
                 ),
                 size: 120,
@@ -271,7 +274,7 @@ function SettingsProviders() {
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button
-                                        aria-label="打开菜单"
+                                        aria-label={t('settings.providers.openMenu')}
                                         className="size-8 p-0"
                                         variant="ghost"
                                     >
@@ -284,11 +287,11 @@ function SettingsProviders() {
                                 >
                                     <DropdownMenuItem onClick={() => handleProviderEdit(provider.id)}>
                                         <Pencil className="size-3" />
-                                        编辑
+                                        {t('settings.providers.edit')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem onClick={() => handleProviderClone(provider.id)}>
                                         <Copy />
-                                        克隆
+                                        {t('settings.providers.clone')}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
@@ -303,7 +306,7 @@ function SettingsProviders() {
                                         ) : (
                                             <>
                                                 <Trash />
-                                                删除
+                                                {t('settings.providers.delete')}
                                             </>
                                         )}
                                     </DropdownMenuItem>
@@ -319,7 +322,7 @@ function SettingsProviders() {
                 size: 48,
             },
         ],
-        [handleProviderClone, handleProviderDeleteDialogOpen, handleProviderEdit, isDeleteLoading, deletingProvider],
+        [handleProviderClone, handleProviderDeleteDialogOpen, handleProviderEdit, isDeleteLoading, deletingProvider, t],
     );
 
     const renderSubComponent = ({ row }: { row: Row<Provider> }) => {
@@ -327,13 +330,23 @@ function SettingsProviders() {
         const { agents } = provider;
 
         if (!agents) {
-            return <div className="text-muted-foreground p-4 text-sm">没有可用的智能体配置</div>;
+            return (
+                <div className="text-muted-foreground p-4 text-sm">{t('settings.providers.agentConfigs.empty')}</div>
+            );
         }
 
-        const getName = (key: string): string => providerFieldLabels[key] ?? formatPromptLabel(key);
+        const getName = (key: string): string => {
+            const labelKey = providerFieldLabels[key];
+
+            return labelKey ? t(labelKey) : formatPromptLabel(key);
+        };
 
         const formatValue = (value: boolean | number | string): string =>
-            typeof value === 'boolean' ? (value ? '是' : '否') : String(value);
+            typeof value === 'boolean'
+                ? value
+                    ? t('settings.providers.yes')
+                    : t('settings.providers.no')
+                : String(value);
 
         const getFields = (obj: unknown, prefix = '', isPrice = false): { label: string; value: string }[] => {
             if (!obj || typeof obj !== 'object') {
@@ -365,7 +378,7 @@ function SettingsProviders() {
 
         return (
             <div className="bg-muted/20 border-t p-4">
-                <h4 className="font-medium">智能体配置</h4>
+                <h4 className="font-medium">{t('settings.providers.agentConfigs.title')}</h4>
                 <hr className="border-muted-foreground/20 my-4" />
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
                     {agentTypes.map(({ data, key, name }) => {
@@ -386,7 +399,9 @@ function SettingsProviders() {
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="text-muted-foreground text-sm">没有可用配置</div>
+                                    <div className="text-muted-foreground text-sm">
+                                        {t('settings.providers.agentConfigs.noFields')}
+                                    </div>
                                 )}
                             </div>
                         );
@@ -401,11 +416,11 @@ function SettingsProviders() {
             <>
                 <ContextMenuItem onClick={() => handleProviderEdit(provider.id)}>
                     <Pencil />
-                    编辑
+                    {t('settings.providers.edit')}
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => handleProviderClone(provider.id)}>
                     <Copy />
-                    克隆
+                    {t('settings.providers.clone')}
                 </ContextMenuItem>
                 <ContextMenuSeparator />
                 <ContextMenuItem
@@ -413,17 +428,21 @@ function SettingsProviders() {
                     onClick={() => handleProviderDeleteDialogOpen(provider)}
                 >
                     <Trash />
-                    {isDeleteLoading && deletingProvider?.id === provider.id ? '正在删除…' : '删除'}
+                    {isDeleteLoading && deletingProvider?.id === provider.id
+                        ? t('settings.providers.deleting')
+                        : t('settings.providers.delete')}
                 </ContextMenuItem>
             </>
         ),
-        [deletingProvider, handleProviderClone, handleProviderDeleteDialogOpen, handleProviderEdit, isDeleteLoading],
+        [deletingProvider, handleProviderClone, handleProviderDeleteDialogOpen, handleProviderEdit, isDeleteLoading, t],
     );
 
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<Plug className="size-4 shrink-0" />}>模型提供商</AppHeaderTitle>
+                <AppHeaderTitle icon={<Plug className="size-4 shrink-0" />}>
+                    {t('settings.providers.title')}
+                </AppHeaderTitle>
             </AppHeaderContent>
             <AppHeaderActions>
                 <SettingsProvidersHeader />
@@ -437,8 +456,8 @@ function SettingsProviders() {
                 {pageHeader}
                 <div className="flex flex-1 flex-col gap-4 p-4">
                     <LoadingState
-                        description="正在读取提供商列表"
-                        title="加载中…"
+                        description={t('settings.providers.loadingList')}
+                        title={t('settings.providers.loading')}
                     />
                 </div>
             </>
@@ -454,7 +473,7 @@ function SettingsProviders() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="提供商加载失败"
+                        title={t('settings.providers.loadFailed')}
                     />
                 </div>
             </>
@@ -473,8 +492,8 @@ function SettingsProviders() {
                             <EmptyMedia variant="icon">
                                 <Settings />
                             </EmptyMedia>
-                            <EmptyTitle>还没有配置提供商</EmptyTitle>
-                            <EmptyDescription>先添加你的第一个语言模型提供商</EmptyDescription>
+                            <EmptyTitle>{t('settings.providers.empty.title')}</EmptyTitle>
+                            <EmptyDescription>{t('settings.providers.empty.description')}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button
@@ -482,7 +501,7 @@ function SettingsProviders() {
                                 variant="secondary"
                             >
                                 <Plus />
-                                添加提供商
+                                {t('settings.providers.empty.addProvider')}
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -498,10 +517,10 @@ function SettingsProviders() {
                 <DataTable<Provider>
                     columns={columns}
                     data={providers}
-                    empty={{ entityName: '提供商' }}
-                    filterPlaceholder="筛选提供商…"
+                    empty={{ entityName: t('settings.providers.entityProvider') }}
+                    filterPlaceholder={t('settings.providers.filterPlaceholder')}
                     filterValue={filter}
-                    label="模型提供商"
+                    label={t('settings.providers.title')}
                     onFilterChange={setFilter}
                     onPageChange={handlePageChange}
                     pageIndex={currentPage}
@@ -510,13 +529,13 @@ function SettingsProviders() {
                 />
 
                 <ConfirmationDialog
-                    cancelText="取消"
-                    confirmText="删除"
+                    cancelText={t('settings.providers.cancel')}
+                    confirmText={t('settings.providers.delete')}
                     handleConfirm={() => handleProviderDelete(deletingProvider?.id)}
                     handleOpenChange={setIsDeleteDialogOpen}
                     isOpen={isDeleteDialogOpen}
                     itemName={deletingProvider?.name}
-                    itemType="提供商"
+                    itemType={t('settings.providers.entityProvider')}
                 />
             </div>
         </>

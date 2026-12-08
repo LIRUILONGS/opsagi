@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/react';
 
 import { ImagePlus } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -16,6 +17,7 @@ interface ImagePopoverProps {
 }
 
 export function ImagePopover({ disabled, editor }: ImagePopoverProps) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
 
     return (
@@ -27,7 +29,7 @@ export function ImagePopover({ disabled, editor }: ImagePopoverProps) {
                 <TooltipTrigger asChild>
                     <PopoverTrigger asChild>
                         <Button
-                            aria-label="插入图片"
+                            aria-label={t('shared.markdownEditor.insertImage')}
                             data-toolbar-item=""
                             disabled={disabled}
                             size="icon-sm"
@@ -38,7 +40,7 @@ export function ImagePopover({ disabled, editor }: ImagePopoverProps) {
                         </Button>
                     </PopoverTrigger>
                 </TooltipTrigger>
-                <TooltipContent>插入图片</TooltipContent>
+                <TooltipContent>{t('shared.markdownEditor.insertImage')}</TooltipContent>
             </Tooltip>
             <PopoverContent
                 align="start"

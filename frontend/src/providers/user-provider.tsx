@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { createContext, use, useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -8,6 +9,7 @@ import type { AuthInfo } from '@/models/info';
 import type { User } from '@/models/user';
 
 import { api, getApiErrorCode } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 import { routes } from '@/lib/routes';
 import { getReturnUrlParam } from '@/lib/utils/auth';
 import { baseUrl } from '@/models/api';
@@ -42,9 +44,10 @@ const UserContext = createContext<undefined | UserContextType>(undefined);
 
 export const AUTH_STORAGE_KEY = 'auth';
 
-export const LOGIN_LOCKED_MESSAGE = '登录尝试过于频繁，请等待几分钟后重试。';
+export const LOGIN_LOCKED_MESSAGE = i18n.t('auth.session.locked');
 
 export function UserProvider({ children }: { children: ReactNode }) {
+    const { t } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
     const [authInfo, setAuthInfo] = useState<AuthInfo | null>(null);
@@ -163,15 +166,15 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
             try {
                 await api.post('/auth/logout');
-                toast.success('已退出登录');
+                toast.success(t('auth.session.logoutSuccess'));
             } catch {
-                toast.error('退出登录失败，已清除本地会话');
+                toast.error(t('auth.session.logoutFailed'));
             } finally {
                 clearAuth();
                 window.location.href = `${routes.login()}${finalReturnUrl}`;
             }
         },
-        [clearAuth, location.pathname],
+        [clearAuth, location.pathname, t],
     );
 
     const login = useCallback(
@@ -180,7 +183,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                 const loginResponse = await api.post<unknown>('/auth/login', credentials);
 
                 if (loginResponse?.status !== 'success') {
-                    const errorMessage = '账号或密码不正确';
+                    const errorMessage = t('auth.session.invalidCredentials');
                     toast.error(errorMessage);
 
                     return { error: errorMessage, success: false };
@@ -190,7 +193,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                 const infoResponse = await api.get<AuthInfo>('/info');
 
                 if (infoResponse?.status !== 'success' || !infoResponse.data) {
-                    const errorMessage = '加载用户信息失败';
+                    const errorMessage = t('auth.session.loadUserFailed');
                     toast.error(errorMessage);
 
                     return { error: errorMessage, success: false };
@@ -199,7 +202,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                 setAuth(infoResponse.data);
 
                 if (infoResponse.data.user?.type === 'local' && infoResponse.data.user.password_change_required) {
-                    toast.warning('需要修改密码');
+                    toast.warning(t('auth.session.passwordChangeRequired'));
 
                     return { passwordChangeRequired: true, success: true };
                 }
@@ -207,13 +210,15 @@ export function UserProvider({ children }: { children: ReactNode }) {
                 return { success: true };
             } catch (error) {
                 const errorMessage =
-                    getApiErrorCode(error) === 'Auth.TooManyAttempts' ? LOGIN_LOCKED_MESSAGE : '登录失败，请重试。';
+                    getApiErrorCode(error) === 'Auth.TooManyAttempts'
+                        ? t('auth.session.locked')
+                        : t('auth.session.loginFailed');
                 toast.error(errorMessage);
 
                 return { error: errorMessage, success: false };
             }
         },
-        [setAuth],
+        [setAuth, t],
     );
 
     const loginWithOAuth = useCallback(
@@ -226,12 +231,12 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
             const popup = window.open(
                 `${baseUrl}/auth/authorize?provider=${provider}&return_uri=${returnOAuthUri}`,
-                `${provider} 登录`,
+                t('auth.oauth.popupName', { provider }),
                 `width=${width},height=${height},left=${left},top=${top}`,
             );
 
             if (!popup) {
-                const errorMessage = '弹窗被拦截，请允许本站弹出窗口。';
+                const errorMessage = t('auth.oauth.popupBlocked');
                 toast.error(errorMessage);
 
                 return {
@@ -251,7 +256,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                         clearInterval(popupCheck);
                         clearTimeout(timeoutId);
                         window.removeEventListener('message', messageHandler);
-                        const errorMessage = '已取消登录';
+                        const errorMessage = t('auth.oauth.cancelled');
                         toast.info(errorMessage);
                         resolve({
                             error: errorMessage,
@@ -270,7 +275,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                             popup.close();
                         }
 
-                        const errorMessage = '认证超时';
+                        const errorMessage = t('auth.oauth.timeout');
                         toast.error(errorMessage);
                         resolve({
                             error: errorMessage,
@@ -316,7 +321,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                     }
 
                     cleanup();
-                    const errorMessage = event.data.error || '认证失败';
+                    const errorMessage = event.data.error || t('auth.oauth.failed');
                     toast.error(errorMessage);
                     resolve({
                         error: errorMessage,
@@ -327,7 +332,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                 window.addEventListener('message', messageHandler);
             });
         },
-        [setAuth],
+        [setAuth, t],
     );
 
     useEffect(() => {
@@ -353,7 +358,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                     setAuth(info.data);
                 } else {
                     clearAuth();
-                    toast.error('会话已过期，请重新登录。');
+                    toast.error(t('auth.session.expired'));
                     navigate(routes.login(location.pathname));
                 }
             } catch {

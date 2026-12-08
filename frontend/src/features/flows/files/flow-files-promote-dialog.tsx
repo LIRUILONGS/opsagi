@@ -1,5 +1,6 @@
 import { BookmarkPlus } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import type { FileNode } from '@/components/shared/file-manager';
 import type { OverwriteConflict } from '@/components/shared/overwrite';
@@ -134,6 +135,7 @@ export function FlowFilesPromoteDialog({ files, flowId, onClose }: FlowFilesProm
 }
 
 function FlowFilesPromoteDialogForm({ files, flowId, onClose }: FlowFilesPromoteDialogFormProps) {
+    const { t } = useTranslation();
     const { isPromoting, promote } = useFlowFilesPromote({ flowId });
     const { resources } = useResources();
     const isMulti = files.length > 1;
@@ -182,8 +184,12 @@ function FlowFilesPromoteDialogForm({ files, flowId, onClose }: FlowFilesPromote
     // Convention: stay enabled until the first submit, then reflect validity (so an invalid submit surfaces
     // errors instead of a silently-dead button). Mirrors FormSubmitButton's requireValid gate.
     const isSubmitDisabled = form.formState.isSubmitted && !form.formState.isValid;
-    const titleText = isMulti ? `Save ${files.length} items as resources` : '保存为资源';
-    const overwriteCtaLabel = isMulti ? `覆盖保存 ${files.length}` : '覆盖保存';
+    const titleText = isMulti
+        ? t('flows.files.promote.titleMulti', { count: files.length })
+        : t('flows.files.saveAsResource');
+    const overwriteCtaLabel = isMulti
+        ? t('flows.files.promote.overwriteMulti', { count: files.length })
+        : t('flows.files.promote.overwriteSingle');
 
     return (
         <>
@@ -195,11 +201,13 @@ function FlowFilesPromoteDialogForm({ files, flowId, onClose }: FlowFilesPromote
                     </DialogTitle>
                     <DialogDescription>
                         {isMulti ? (
-                            <>把选中的条目从本会话提升到全局资源库，以便在其他会话中复用。</>
+                            <>{t('flows.files.promote.descriptionMulti')}</>
                         ) : (
-                            <>
-                                把 <code>{files[0].path}</code> 从本会话提升到全局资源库，以便在其他会话中复用。
-                            </>
+                            <Trans
+                                components={{ code: <code /> }}
+                                i18nKey="flows.files.promote.descriptionSingle"
+                                values={{ path: files[0].path }}
+                            />
                         )}
                     </DialogDescription>
                 </DialogHeader>
@@ -215,23 +223,30 @@ function FlowFilesPromoteDialogForm({ files, flowId, onClose }: FlowFilesPromote
                             name="destination"
                             render={({ field }) => (
                                 <FormItem>
-                                    <FormLabel>{isMulti ? '目标目录' : '目标路径'}</FormLabel>
+                                    <FormLabel>
+                                        {isMulti
+                                            ? t('flows.files.promote.destinationMulti')
+                                            : t('flows.files.promote.destinationSingle')}
+                                    </FormLabel>
                                     <FormControl>
                                         <Input
                                             {...field}
                                             autoComplete="off"
                                             autoFocus
                                             disabled={isPromoting}
-                                            placeholder={isMulti ? '留空表示保存到资源库根目录' : 'results/scan.txt'}
+                                            placeholder={
+                                                isMulti ? t('flows.files.promote.placeholderMulti') : 'results/scan.txt'
+                                            }
                                         />
                                     </FormControl>
                                     <FormDescription>
                                         {isMulti ? (
-                                            <>资源库内的相对目录。留空表示根目录。每项保留其现有文件名。</>
+                                            <>{t('flows.files.promote.descriptionDirMulti')}</>
                                         ) : (
-                                            <>
-                                                资源库内的相对路径。用 <code>/</code> 嵌套子目录。
-                                            </>
+                                            <Trans
+                                                components={{ code: <code /> }}
+                                                i18nKey="flows.files.promote.descriptionDirSingle"
+                                            />
                                         )}
                                     </FormDescription>
                                     <FormMessage />
@@ -246,7 +261,7 @@ function FlowFilesPromoteDialogForm({ files, flowId, onClose }: FlowFilesPromote
                                 type="button"
                                 variant="outline"
                             >
-                                取消
+                                {t('flows.files.common.cancel')}
                             </Button>
                             <OverwriteButtons
                                 isDisabled={isSubmitDisabled}
@@ -256,7 +271,7 @@ function FlowFilesPromoteDialogForm({ files, flowId, onClose }: FlowFilesPromote
                                 }}
                                 overwriteLabel={overwriteCtaLabel}
                                 primaryIcon={BookmarkPlus}
-                                primaryLabel="保存"
+                                primaryLabel={t('flows.files.promote.primary')}
                                 primaryType="submit"
                             />
                         </div>

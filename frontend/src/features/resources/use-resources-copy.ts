@@ -1,11 +1,11 @@
-import { useCallback, useState } from 'react';
+﻿import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
 import type { OverwriteOutcome } from '@/components/shared/overwrite';
 
-import { pluralizeItems } from '@/components/shared/file-manager';
 import { api, getApiErrorMessage, getApiErrorStatusCode } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 
 import { RESOURCES_COPY_API_PATH } from './resources-constants';
 
@@ -13,9 +13,13 @@ export const resourcesCopyFormSchema = z.object({
     destination: z
         .string()
         .trim()
-        .min(1, { message: '目标目录不能为空' })
-        .refine((value) => !value.startsWith('/'), { message: '目标必须是相对路径' })
-        .refine((value) => !value.split('/').includes('..'), { message: '目标路径不能包含 ".."' }),
+        .min(1, { message: i18n.t('resources.dialog.errorDestinationRequired') })
+        .refine((value) => !value.startsWith('/'), {
+            message: i18n.t('resources.dialog.errorDestinationRelative'),
+        })
+        .refine((value) => !value.split('/').includes('..'), {
+            message: i18n.t('resources.dialog.errorDestinationNoParent'),
+        }),
 });
 
 export type ResourcesCopyFormValues = z.infer<typeof resourcesCopyFormSchema>;
@@ -64,10 +68,13 @@ export function useResourcesCopy(): UseResourcesCopyResult {
 
                 const description =
                     sources.length === 1
-                        ? `已复制到 /${destination}`
-                        : `已复制 ${sources.length} ${pluralizeItems(sources.length)}到 /${destination}`;
+                        ? i18n.t('resources.copy.successDescriptionSingle', { destination })
+                        : i18n.t('resources.copy.successDescriptionMulti', {
+                              count: sources.length,
+                              destination,
+                          });
 
-                toast.success('资源已复制', { description });
+                toast.success(i18n.t('resources.copy.successTitle'), { description });
 
                 return { kind: 'ok' };
             } catch (error) {
@@ -75,9 +82,9 @@ export function useResourcesCopy(): UseResourcesCopyResult {
                     return { kind: 'conflict' };
                 }
 
-                const description = getApiErrorMessage(error, '复制资源失败');
+                const description = getApiErrorMessage(error, i18n.t('resources.copy.failedDescription'));
 
-                toast.error('复制失败', { description });
+                toast.error(i18n.t('resources.copy.failedTitle'), { description });
 
                 return { kind: 'error' };
             } finally {

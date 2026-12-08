@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 import {
     ArrowUp,
     Check,
@@ -14,6 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRef } from 'react';
 import { useController } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 
 import type { UserResourceFragmentFragment } from '@/graphql/types';
@@ -49,39 +52,70 @@ import { useResources } from '@/providers/resources-provider';
 import { type Template, useTemplates } from '@/providers/templates-provider';
 
 const TARGET_TYPES = [
-    { hint: '由规划器根据描述决定', label: '自动', value: 'auto' as const },
-    { hint: '定位故障根因', label: '故障诊断', value: 'diagnosis' as const },
-    { hint: '找出瓶颈并度量优化效果', label: '性能优化', value: 'optimization' as const },
+    { hintKey: 'flows.targetType.auto.hint', labelKey: 'flows.targetType.auto.label', value: 'auto' as const },
+    {
+        hintKey: 'flows.targetType.diagnosis.hint',
+        labelKey: 'flows.targetType.diagnosis.label',
+        value: 'diagnosis' as const,
+    },
+    {
+        hintKey: 'flows.targetType.optimization.hint',
+        labelKey: 'flows.targetType.optimization.label',
+        value: 'optimization' as const,
+    },
 ];
 
 // The lease switch is chosen once per flow. `off` runs the runtime untouched;
 // `shadow` records what a lease would refuse; `enforce` refuses.
 const CAPABILITY_MODES = [
-    { hint: '不启用能力租约，工具调用与之前完全相同', label: '关闭', value: 'off' as const },
-    { hint: '只记录会被拦下的调用，实际不拦，用于先看策略的影响', label: '观察', value: 'shadow' as const },
-    { hint: '越出子任务租约的调用直接拒绝', label: '强制', value: 'enforce' as const },
+    { hintKey: 'flows.capabilityMode.off.hint', labelKey: 'flows.capabilityMode.off.label', value: 'off' as const },
+    {
+        hintKey: 'flows.capabilityMode.shadow.hint',
+        labelKey: 'flows.capabilityMode.shadow.label',
+        value: 'shadow' as const,
+    },
+    {
+        hintKey: 'flows.capabilityMode.enforce.hint',
+        labelKey: 'flows.capabilityMode.enforce.label',
+        value: 'enforce' as const,
+    },
 ];
 
 const GOAL_FIELDS = [
     {
-        label: '指标',
+        labelKey: 'flows.goal.metric.label',
         name: 'goalMetric' as const,
-        placeholder: 'p99 延迟、重启次数…',
+        placeholderKey: 'flows.goal.metric.placeholder',
     },
-    { label: '目标', name: 'goalTarget' as const, placeholder: '< 200ms、0 次重启…' },
-    { label: '约束', name: 'goalConstraint' as const, placeholder: '不要重启 caddy…' },
+    {
+        labelKey: 'flows.goal.target.label',
+        name: 'goalTarget' as const,
+        placeholderKey: 'flows.goal.target.placeholder',
+    },
+    {
+        labelKey: 'flows.goal.constraint.label',
+        name: 'goalConstraint' as const,
+        placeholderKey: 'flows.goal.constraint.placeholder',
+    },
 ];
 
-const formSchema = z.object({
-    capabilityMode: z.enum(['off', 'shadow', 'enforce']),
-    goalConstraint: z.string().optional(),
-    goalMetric: z.string().optional(),
-    goalTarget: z.string().optional(),
-    message: z.string().trim().min(1, { message: '消息不能为空' }),
-    providerName: z.string().trim().min(1, { message: '请选择提供商' }),
-    resourceIds: z.array(z.string()),
-    targetType: z.enum(['auto', 'diagnosis', 'optimization']),
-});
+const createFormSchema = (t: TFunction) =>
+    z.object({
+        capabilityMode: z.enum(['off', 'shadow', 'enforce']),
+        goalConstraint: z.string().optional(),
+        goalMetric: z.string().optional(),
+        goalTarget: z.string().optional(),
+        message: z
+            .string()
+            .trim()
+            .min(1, { message: t('flows.form.messageRequired') }),
+        providerName: z
+            .string()
+            .trim()
+            .min(1, { message: t('flows.form.providerRequired') }),
+        resourceIds: z.array(z.string()),
+        targetType: z.enum(['auto', 'diagnosis', 'optimization']),
+    });
 
 export interface FlowFormProps {
     defaultValues?: Partial<FlowFormValues>;
@@ -95,7 +129,7 @@ export interface FlowFormProps {
     placeholder?: string;
 }
 
-export type FlowFormValues = z.infer<typeof formSchema>;
+export type FlowFormValues = z.infer<ReturnType<typeof createFormSchema>>;
 
 export function FlowForm({
     defaultValues,
@@ -106,8 +140,10 @@ export function FlowForm({
     isSubmitting,
     onCancel,
     onSubmit,
-    placeholder = '描述要诊断的故障，或要优化的服务…',
+    placeholder,
 }: FlowFormProps) {
+    const { t } = useTranslation();
+    const formSchema = useMemo(() => createFormSchema(t), [t]);
     const { providers, setSelectedProvider } = useProviders();
     const { templates } = useTemplates();
     const { resources } = useResources();
@@ -369,13 +405,13 @@ export function FlowForm({
                         onChange={(event) => setTemplateSearch(event.target.value)}
                         onClick={(event) => event.stopPropagation()}
                         onKeyDown={(event) => event.stopPropagation()}
-                        placeholder="搜索…"
+                        placeholder={t('flows.form.search')}
                         value={templateSearch}
                     />
                     {templateSearch && (
                         <InputGroupAddon align="inline-end">
                             <InputGroupButton
-                                aria-label="清空模板搜索"
+                                aria-label={t('flows.form.clearTemplateSearch')}
                                 onClick={(event) => {
                                     event.stopPropagation();
                                     setTemplateSearch('');
@@ -394,7 +430,7 @@ export function FlowForm({
                         className="min-h-16 justify-center"
                         disabled
                     >
-                        {templateSearch ? '没有结果' : '暂无可用模板'}
+                        {templateSearch ? t('flows.form.noResults') : t('flows.form.noTemplates')}
                     </DropdownMenuItem>
                 ) : (
                     filteredTemplates.map((template) => (
@@ -424,13 +460,13 @@ export function FlowForm({
                         onChange={(event) => setResourceSearch(event.target.value)}
                         onClick={(event) => event.stopPropagation()}
                         onKeyDown={(event) => event.stopPropagation()}
-                        placeholder="搜索…"
+                        placeholder={t('flows.form.search')}
                         value={resourceSearch}
                     />
                     {resourceSearch && (
                         <InputGroupAddon align="inline-end">
                             <InputGroupButton
-                                aria-label="清空资源搜索"
+                                aria-label={t('flows.form.clearResourceSearch')}
                                 onClick={(event) => {
                                     event.stopPropagation();
                                     setResourceSearch('');
@@ -449,7 +485,7 @@ export function FlowForm({
                         className="min-h-16 justify-center"
                         disabled
                     >
-                        {resourceSearch ? '没有结果' : '暂无可用资源'}
+                        {resourceSearch ? t('flows.form.noResults') : t('flows.form.noResources')}
                     </DropdownMenuItem>
                 ) : (
                     filteredResources.map((resource) => {
@@ -505,7 +541,7 @@ export function FlowForm({
                 }}
             >
                 {upload.isUploading ? <Spinner variant="circle" /> : <Plus />}
-                {upload.isUploading ? 'Uploading…' : '上传文件'}
+                {upload.isUploading ? t('flows.form.uploading') : t('flows.form.upload')}
             </DropdownMenuItem>
         </>
     );
@@ -573,10 +609,10 @@ export function FlowForm({
                                                         disabled={isFormDisabled}
                                                         key={option.value}
                                                         onClick={() => targetField.onChange(option.value)}
-                                                        title={option.hint}
+                                                        title={t(option.hintKey)}
                                                         variant="ghost"
                                                     >
-                                                        {option.label}
+                                                        {t(option.labelKey)}
                                                     </InputGroupButton>
                                                 ))}
                                                 <FormField
@@ -585,7 +621,7 @@ export function FlowForm({
                                                     render={({ field: leaseField }) => (
                                                         <div className="ml-auto flex items-center gap-1">
                                                             <span className="text-muted-foreground text-[10px] leading-none">
-                                                                能力租约
+                                                                {t('flows.capabilityLease')}
                                                             </span>
                                                             {CAPABILITY_MODES.map((option) => (
                                                                 <InputGroupButton
@@ -598,10 +634,10 @@ export function FlowForm({
                                                                     disabled={isFormDisabled}
                                                                     key={option.value}
                                                                     onClick={() => leaseField.onChange(option.value)}
-                                                                    title={option.hint}
+                                                                    title={t(option.hintKey)}
                                                                     variant="ghost"
                                                                 >
-                                                                    {option.label}
+                                                                    {t(option.labelKey)}
                                                                 </InputGroupButton>
                                                             ))}
                                                         </div>
@@ -619,7 +655,7 @@ export function FlowForm({
                                     maxRows={9}
                                     minRows={1}
                                     onKeyDown={handleKeyDown}
-                                    placeholder={placeholder}
+                                    placeholder={placeholder ?? t('flows.form.placeholder')}
                                     ref={(element) => {
                                         field.ref(element);
                                         textareaRef.current = element;
@@ -647,7 +683,7 @@ export function FlowForm({
                                                             <span className="max-w-40 truncate">
                                                                 {currentProvider
                                                                     ? getProviderDisplayName(currentProvider)
-                                                                    : '选择提供商'}
+                                                                    : t('flows.form.selectProvider')}
                                                             </span>
                                                             <ChevronDown />
                                                         </InputGroupButton>
@@ -664,13 +700,13 @@ export function FlowForm({
                                                                     }
                                                                     onClick={(event) => event.stopPropagation()}
                                                                     onKeyDown={(event) => event.stopPropagation()}
-                                                                    placeholder="搜索…"
+                                                                    placeholder={t('flows.form.search')}
                                                                     value={providerSearch}
                                                                 />
                                                                 {providerSearch && (
                                                                     <InputGroupAddon align="inline-end">
                                                                         <InputGroupButton
-                                                                            aria-label="清空提供商搜索"
+                                                                            aria-label={t('flows.form.clearProviderSearch')}
                                                                             onClick={(event) => {
                                                                                 event.stopPropagation();
                                                                                 setProviderSearch('');
@@ -689,7 +725,9 @@ export function FlowForm({
                                                                     className="min-h-16 justify-center"
                                                                     disabled
                                                                 >
-                                                                    {providerSearch ? '没有结果' : '暂无可用提供商'}
+                                                                    {providerSearch
+                                                                        ? t('flows.form.noResults')
+                                                                        : t('flows.form.noProviders')}
                                                                 </DropdownMenuItem>
                                                             ) : (
                                                                 filteredProviders.map((provider) => (
@@ -747,13 +785,13 @@ export function FlowForm({
                                                                 render={({ field }) => (
                                                                     <FormItem>
                                                                         <FormLabel className="text-xs">
-                                                                            {goal.label}
+                                                                            {t(goal.labelKey)}
                                                                         </FormLabel>
                                                                         <FormControl>
                                                                             <Input
                                                                                 {...field}
                                                                                 disabled={isFormDisabled}
-                                                                                placeholder={goal.placeholder}
+                                                                                placeholder={t(goal.placeholderKey)}
                                                                                 value={field.value ?? ''}
                                                                             />
                                                                         </FormControl>
@@ -779,7 +817,7 @@ export function FlowForm({
                                     >
                                         <DropdownMenuTrigger asChild>
                                             <InputGroupButton
-                                                aria-label="模板与资源"
+                                                aria-label={t('flows.form.templatesAndResources')}
                                                 className="ml-auto shrink-0"
                                                 disabled={isFormDisabled}
                                                 size="icon-xs"
@@ -829,14 +867,14 @@ export function FlowForm({
                                                         value="templates"
                                                     >
                                                         <FileText className="size-3.5" />
-                                                        模板
+                                                        {t('flows.form.templates')}
                                                     </TabsTrigger>
                                                     <TabsTrigger
                                                         className="gap-1.5"
                                                         value="resources"
                                                     >
                                                         <Paperclip className="size-3.5" />
-                                                        资源
+                                                        {t('flows.form.resources')}
                                                         {flowResources.length > 0 && (
                                                             <span className="bg-muted-foreground/20 text-foreground flex h-4 min-w-4 items-center justify-center rounded px-1 text-[10px] font-medium tabular-nums">
                                                                 {flowResources.length}
@@ -850,7 +888,7 @@ export function FlowForm({
 
                                     {!isLoading || isSubmitting ? (
                                         <InputGroupButton
-                                            aria-label={isSubmitting ? 'Submitting…' : '提交'}
+                                            aria-label={isSubmitting ? 'Submitting…' : t('flows.form.submit')}
                                             className="shrink-0"
                                             disabled={isSubmitting || !isValid || upload.isUploading}
                                             size="icon-xs"
@@ -890,9 +928,9 @@ export function FlowForm({
             />
             <ConfirmationDialog
                 confirmIcon={<FileSymlink />}
-                confirmText="替换"
+                confirmText={t('flows.form.replace')}
                 confirmVariant="default"
-                description="当前消息已有内容，确定用所选模板替换吗？"
+                description={t('flows.form.replaceDescription')}
                 handleConfirm={handleConfirmReplaceTemplate}
                 handleOpenChange={(open) => {
                     if (!open) {
@@ -902,7 +940,7 @@ export function FlowForm({
                     setIsReplaceConfirmOpen(open);
                 }}
                 isOpen={isReplaceConfirmOpen}
-                title="替换内容？"
+                title={t('flows.form.replaceTitle')}
             />
         </Form>
     );

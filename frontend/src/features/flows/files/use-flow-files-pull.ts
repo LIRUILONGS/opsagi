@@ -3,8 +3,8 @@ import { toast } from 'sonner';
 
 import type { OverwriteOutcome } from '@/components/shared/overwrite';
 
-import { pluralizeItems } from '@/components/shared/file-manager';
 import { api, getApiErrorMessage, getApiErrorStatusCode } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 
 import { CONTAINER_TARGET_DIRECTORY, FLOW_FILES_PULL_API_PATH } from './flow-files-constants';
 import { type FlowFilesResponse } from './flow-files-utils';
@@ -56,10 +56,13 @@ export function useFlowFilesPull({ flowId, onSuccess }: UseFlowFilesPullParams):
 
                 const description =
                     paths.length === 1
-                        ? `已保存到本地缓存 ${CONTAINER_TARGET_DIRECTORY}`
-                        : `已保存 ${paths.length} ${pluralizeItems(paths.length)}到本地缓存 ${CONTAINER_TARGET_DIRECTORY}`;
+                        ? i18n.t('flows.files.pull.successSingle', { directory: CONTAINER_TARGET_DIRECTORY })
+                        : i18n.t('flows.files.pull.successMany', {
+                              count: paths.length,
+                              directory: CONTAINER_TARGET_DIRECTORY,
+                          });
 
-                toast.success('已从容器拉取', { description });
+                toast.success(i18n.t('flows.files.pull.successTitle'), { description });
                 onSuccess();
 
                 return { kind: 'ok' };
@@ -70,9 +73,9 @@ export function useFlowFilesPull({ flowId, onSuccess }: UseFlowFilesPullParams):
                     return { kind: 'conflict' };
                 }
 
-                const description = getApiErrorMessage(error, '从容器拉取失败');
+                const description = getApiErrorMessage(error, i18n.t('flows.files.pull.failedDescription'));
 
-                toast.error('拉取失败', { description });
+                toast.error(i18n.t('flows.files.pull.failedTitle'), { description });
 
                 return { kind: 'error' };
             } finally {

@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronDown, Inbox, ListFilter, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -33,6 +34,7 @@ const searchFormSchema = z.object({
 });
 
 function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
+    const { t } = useTranslation();
     const { flowData, flowId, flowStatus, stopAutomation, submitAutomationMessage } = useFlow();
 
     const logs = useMemo(() => flowData?.messageLogs ?? [], [flowData?.messageLogs]);
@@ -135,16 +137,16 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
 
         switch (flowStatus) {
             case StatusType.Created: {
-                return '会话正在启动…';
+                return t('flows.messages.automation.starting');
             }
 
             case StatusType.Failed:
             case StatusType.Finished: {
-                return '该会话已结束，新建会话即可继续。';
+                return t('flows.messages.automation.ended');
             }
 
             case StatusType.Running: {
-                return 'OpsAGI 正在处理…点击「停止」可中断';
+                return t('flows.messages.automation.running');
             }
 
             case StatusType.Waiting: {
@@ -155,7 +157,7 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
                 return 'Type your message...';
             }
         }
-    }, [flowId, flowStatus]);
+    }, [flowId, flowStatus, t]);
 
     const handleSubmitMessage = async (values: FlowFormValues) => {
         setIsSubmitting(true);
@@ -210,13 +212,13 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
                                         <InputGroupInput
                                             {...field}
                                             autoComplete="off"
-                                            placeholder="搜索消息…"
+                                            placeholder={t('flows.messages.search.messagesPlaceholder')}
                                             type="text"
                                         />
                                         {field.value && (
                                             <InputGroupAddon align="inline-end">
                                                 <InputGroupButton
-                                                    aria-label="清空消息搜索"
+                                                    aria-label={t('flows.messages.search.clearMessages')}
                                                     onClick={() => {
                                                         form.reset({ search: '' });
                                                         setDebouncedSearchValue('');
@@ -266,7 +268,7 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
 
                     {!isScrolledToBottom && (
                         <Button
-                            aria-label="跳到最后一条"
+                            aria-label={t('flows.messages.message.jumpToLatest')}
                             className="absolute right-4 bottom-4 z-10 shadow-md hover:shadow-lg"
                             onClick={() => scrollToEnd()}
                             size="icon-sm"
@@ -286,8 +288,8 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
                         <EmptyMedia variant="icon">
                             <ListFilter />
                         </EmptyMedia>
-                        <EmptyTitle>没有消息</EmptyTitle>
-                        <EmptyDescription>换个搜索词或筛选条件试试</EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.message.none')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.search.noMatchDescription')}</EmptyDescription>
                     </EmptyHeader>
                     <EmptyContent>
                         <Button
@@ -295,7 +297,7 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
                             variant="outline"
                         >
                             <X />
-                            重置筛选
+                            {t('flows.messages.search.resetFilters')}
                         </Button>
                     </EmptyContent>
                 </Empty>
@@ -305,10 +307,8 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
                         <EmptyMedia variant="icon">
                             <Inbox />
                         </EmptyMedia>
-                        <EmptyTitle>没有进行中的任务</EmptyTitle>
-                        <EmptyDescription>
-                            OpsAGI 的 Agent 需要下载所需的 Docker 镜像，因此开始新任务可能需要一些时间。
-                        </EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.automation.noTasks')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.automation.dockerHint')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             )}

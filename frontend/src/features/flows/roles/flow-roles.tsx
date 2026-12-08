@@ -1,6 +1,7 @@
 import { useQuery } from '@apollo/client/react';
 import { ListFilter } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { FlowRoleActivityQuery } from '@/graphql/types';
 
@@ -20,6 +21,7 @@ import RoleTopology from './role-topology';
 const liveStatuses: StatusType[] = [StatusType.Created, StatusType.Running, StatusType.Waiting];
 
 function FlowRoles() {
+    const { t } = useTranslation();
     const { flowData, flowId, flowStatus } = useFlow();
     const [selected, setSelected] = useState<AgentType | null>(null);
 
@@ -53,7 +55,7 @@ function FlowRoles() {
         <div className="flex size-full min-h-0 flex-col gap-3">
             <div className="text-muted-foreground flex items-center gap-2 text-xs">
                 <ListFilter className="size-3.5" />
-                <span>点一个角色，查看它写下或应答的日志。</span>
+                <span>{t('flows.roles.hint')}</span>
             </div>
 
             <RoleTopology
@@ -74,7 +76,7 @@ function FlowRoles() {
                         onClick={() => setSelected(null)}
                         type="button"
                     >
-                        全部角色
+                        {t('flows.roles.allRoles')}
                         <span className="text-muted-foreground ml-1.5 font-mono text-[10px]">{logs.length}</span>
                     </button>
                     {activeRoles.map((node) => (
@@ -102,9 +104,13 @@ function FlowRoles() {
                 <ScrollBar orientation="horizontal" />
             </ScrollArea>
 
-            {error && <p className="text-destructive text-xs">读取角色活动失败：{error.message}</p>}
+            {error && (
+                <p className="text-destructive text-xs">{t('flows.roles.loadFailed', { message: error.message })}</p>
+            )}
 
-            {!graph.hasActivity && !error && <p className="text-muted-foreground text-xs">这条会话还没有角色跑过。</p>}
+            {!graph.hasActivity && !error && (
+                <p className="text-muted-foreground text-xs">{t('flows.roles.noActivity')}</p>
+            )}
 
             {roleLogs.length > 0 ? (
                 <ScrollArea className="min-h-0 flex-1 pr-3">
@@ -124,12 +130,12 @@ function FlowRoles() {
                             <ListFilter />
                         </EmptyMedia>
                         <EmptyTitle>
-                            {selected ? `${formatAgentType(selected)}还没有日志` : '还没有角色日志'}
+                            {selected
+                                ? t('flows.roles.roleNoLogs', { name: formatAgentType(selected) })
+                                : t('flows.roles.noRoleLogs')}
                         </EmptyTitle>
                         <EmptyDescription>
-                            {selected
-                                ? '这个角色在这条会话里还没有写下或应答日志。'
-                                : '有角色应答委派后，日志会出现在这里。'}
+                            {selected ? t('flows.roles.emptySelectedDescription') : t('flows.roles.emptyDescription')}
                         </EmptyDescription>
                     </EmptyHeader>
                 </Empty>

@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 
 import { api, getApiErrorMessage } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 
 import { RESOURCES_MKDIR_API_PATH } from './resources-constants';
 
@@ -10,9 +11,13 @@ export const resourcesMkdirFormSchema = z.object({
     path: z
         .string()
         .trim()
-        .min(1, { message: '路径不能为空' })
-        .refine((value) => !value.startsWith('/'), { message: '路径必须是相对路径（不能以 "/" 开头）' })
-        .refine((value) => !value.split('/').includes('..'), { message: '路径不能包含 ".."' }),
+        .min(1, { message: i18n.t('resources.mkdir.errorPathRequired') })
+        .refine((value) => !value.startsWith('/'), {
+            message: i18n.t('resources.mkdir.errorPathRelative'),
+        })
+        .refine((value) => !value.split('/').includes('..'), {
+            message: i18n.t('resources.mkdir.errorPathNoParent'),
+        }),
 });
 
 export type ResourcesMkdirFormValues = z.infer<typeof resourcesMkdirFormSchema>;
@@ -36,13 +41,13 @@ export function useResourcesMkdir(): UseResourcesMkdirResult {
         try {
             await api.post<void, MkdirRequestBody>(RESOURCES_MKDIR_API_PATH, { path: path.trim() });
 
-            toast.success('目录已创建', { description: `Created at /${path.trim()}` });
+            toast.success(i18n.t('resources.mkdir.successTitle'), { description: `Created at /${path.trim()}` });
 
             return true;
         } catch (error) {
-            const description = getApiErrorMessage(error, '创建目录失败');
+            const description = getApiErrorMessage(error, i18n.t('resources.mkdir.failedDescription'));
 
-            toast.error('创建目录失败', { description });
+            toast.error(i18n.t('resources.mkdir.failedTitle'), { description });
 
             return false;
         } finally {

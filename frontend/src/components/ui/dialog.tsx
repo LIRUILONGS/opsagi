@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import * as React from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 
@@ -23,6 +24,8 @@ function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.C
 }
 
 function DialogContent({ children, className, ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+    const { t } = useTranslation();
+
     return (
         <DialogPortal>
             <DialogOverlay />
@@ -45,7 +48,7 @@ function DialogContent({ children, className, ...props }: React.ComponentProps<t
                 >
                     <X className="h-4 w-4" />
                     {/* not "Close": pages render visible Close buttons, and duplicate accessible names break role-based locators */}
-                    <span className="sr-only">关闭对话框</span>
+                    <span className="sr-only">{t('ui.dialog.close')}</span>
                 </DialogPrimitive.Close>
             </DialogPrimitive.Content>
         </DialogPortal>

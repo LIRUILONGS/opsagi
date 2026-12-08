@@ -1,5 +1,6 @@
 import { useApolloClient, useQuery } from '@apollo/client/react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { UserResourceFragmentFragment } from '@/graphql/types';
 
@@ -44,6 +45,7 @@ const ResourcesContext = createContext<ResourcesContextValue | undefined>(undefi
  * REST requires (see `restResourceEntryToFragment`).
  */
 export function ResourcesProvider({ children }: ResourcesProviderProps) {
+    const { t } = useTranslation();
     const { authInfo, isAuthenticated } = useUser();
 
     const shouldFetchResources = Boolean(authInfo && authInfo.type !== 'guest' && isAuthenticated());
@@ -100,7 +102,7 @@ export function ResourcesProvider({ children }: ResourcesProviderProps) {
                     return;
                 }
 
-                const message = getApiErrorMessage(caught, '加载资源失败');
+                const message = getApiErrorMessage(caught, t('providers.resources.loadFailed'));
 
                 setRestError(new Error(message));
             } finally {
@@ -113,7 +115,7 @@ export function ResourcesProvider({ children }: ResourcesProviderProps) {
         return () => {
             isCancelled = true;
         };
-    }, [apolloClient, refreshTick, shouldFetchResources]);
+    }, [apolloClient, refreshTick, shouldFetchResources, t]);
 
     // Subscriptions are delta-only and the reconnect sweep skips this cache-only slot,
     // so re-hydrate from REST when the socket reconnects after an outage.

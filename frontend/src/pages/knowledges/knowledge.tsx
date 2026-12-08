@@ -1,5 +1,6 @@
 import { skipToken, useQuery } from '@apollo/client/react';
 import { useCallback, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -23,6 +24,7 @@ import { useKnowledges } from '@/providers/knowledges-provider';
 
 function Knowledge() {
     const navigate = useNavigate();
+    const { t } = useTranslation();
     const { knowledgeId } = useParams<{ knowledgeId?: string }>();
     const { createKnowledge, updateKnowledge } = useKnowledges();
 
@@ -52,10 +54,10 @@ function Knowledge() {
         }
 
         if (!knowledge) {
-            toast.error('知识文档不存在');
+            toast.error(t('knowledges.error.notFound'));
             navigate(routes.knowledges, { replace: true });
         }
-    }, [isNew, isLoadingKnowledge, knowledge, loadError, navigate]);
+    }, [isNew, isLoadingKnowledge, knowledge, loadError, navigate, t]);
 
     const initialValues = useMemo<FormValues>(
         () => (knowledge ? documentToFormValues(knowledge) : newDocumentDefaults),
@@ -99,7 +101,7 @@ function Knowledge() {
                     <ErrorState
                         message={loadError.message}
                         onRetry={() => refetch()}
-                        title="知识文档加载失败"
+                        title={t('knowledges.error.loadFailed')}
                     />
                 </div>
             </KnowledgeLayout>

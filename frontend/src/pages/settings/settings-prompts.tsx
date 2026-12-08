@@ -16,6 +16,7 @@ import {
     Wrench,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -49,11 +50,11 @@ type AgentPromptTableData = {
     displayName: string;
     hasHuman: boolean;
     hasSystem: boolean;
-    humanStatus: '不适用' | '自定义' | '默认';
+    humanStatus: 'custom' | 'default' | 'notApplicable';
     humanTemplate?: string;
     humanType?: PromptType;
     name: string;
-    systemStatus: '不适用' | '自定义' | '默认';
+    systemStatus: 'custom' | 'default' | 'notApplicable';
     systemTemplate: string;
     systemType?: PromptType;
 };
@@ -62,11 +63,12 @@ type ToolPromptTableData = {
     displayName: string;
     name: string;
     promptType?: PromptType;
-    status: '不适用' | '自定义' | '默认';
+    status: 'custom' | 'default' | 'notApplicable';
     template: string;
 };
 
 function SettingsPrompts() {
+    const { t } = useTranslation();
     const { data, error, loading: isLoading, refetch } = useQuery(SettingsPromptsDocument);
     const [deletePrompt, { loading: isDeleteLoading }] = useMutation(DeletePromptDocument);
     const navigate = useNavigate();
@@ -189,7 +191,7 @@ function SettingsPrompts() {
 
             setResetOperation(null);
         } catch (error) {
-            toast.error('重置提示词失败', {
+            toast.error(t('settings.prompts.resetFailed'), {
                 description: error instanceof Error ? error.message : undefined,
             });
         }
@@ -261,11 +263,11 @@ function SettingsPrompts() {
                 displayName: formatPromptLabel(key),
                 hasHuman: !!(prompts as AgentPrompts)?.human,
                 hasSystem: !!(prompts as AgentPrompts)?.system,
-                humanStatus: (prompts as AgentPrompts)?.human ? (hasCustomHuman ? '自定义' : '默认') : '不适用',
+                humanStatus: (prompts as AgentPrompts)?.human ? (hasCustomHuman ? 'custom' : 'default') : 'notApplicable',
                 humanTemplate: (prompts as AgentPrompts)?.human?.template,
                 humanType,
                 name: key,
-                systemStatus: (prompts as AgentPrompts)?.system ? (hasCustomSystem ? '自定义' : '默认') : '不适用',
+                systemStatus: (prompts as AgentPrompts)?.system ? (hasCustomSystem ? 'custom' : 'default') : 'notApplicable',
                 systemTemplate: (prompts as AgentPrompts)?.system?.template || '',
                 systemType,
             };
@@ -297,7 +299,7 @@ function SettingsPrompts() {
                 displayName: formatPromptLabel(key),
                 name: key,
                 promptType: toolType,
-                status: (prompt as DefaultPrompt)?.template ? (hasCustomTool ? '自定义' : '默认') : '不适用',
+                status: (prompt as DefaultPrompt)?.template ? (hasCustomTool ? 'custom' : 'default') : 'notApplicable',
                 template: (prompt as DefaultPrompt)?.template || '',
             };
 
@@ -325,12 +327,12 @@ function SettingsPrompts() {
                         onClick={() => handleColumnSort(column)}
                         variant="link"
                     >
-                        Agent 名称
+                        {t('settings.prompts.agentName')}
                         {sorted === 'asc' ? <ArrowDown /> : sorted === 'desc' ? <ArrowUp /> : null}
                     </Button>
                 );
             },
-            meta: { columnMenuLabel: 'Agent 名称', searchable: true },
+            meta: { columnMenuLabel: t('settings.prompts.agentName'), searchable: true },
         },
         {
             accessorKey: 'systemStatus',
@@ -338,13 +340,13 @@ function SettingsPrompts() {
                 const status = row.getValue('systemStatus') as string;
 
                 return (
-                    <Badge variant={status === '自定义' ? 'default' : status === '默认' ? 'secondary' : 'outline'}>
-                        {status}
+                    <Badge variant={status === 'custom' ? 'default' : status === 'default' ? 'secondary' : 'outline'}>
+                        {t(`settings.prompts.status.${status}`)}
                     </Badge>
                 );
             },
-            header: '系统提示词',
-            meta: { columnMenuLabel: '系统提示词', searchable: true },
+            header: t('settings.prompts.systemPrompt'),
+            meta: { columnMenuLabel: t('settings.prompts.systemPrompt'), searchable: true },
             size: 100,
         },
         {
@@ -353,13 +355,13 @@ function SettingsPrompts() {
                 const status = row.getValue('humanStatus') as string;
 
                 return (
-                    <Badge variant={status === '自定义' ? 'default' : status === '默认' ? 'secondary' : 'outline'}>
-                        {status}
+                    <Badge variant={status === 'custom' ? 'default' : status === 'default' ? 'secondary' : 'outline'}>
+                        {t(`settings.prompts.status.${status}`)}
                     </Badge>
                 );
             },
-            header: '用户提示词',
-            meta: { columnMenuLabel: '用户提示词', searchable: true },
+            header: t('settings.prompts.userPrompt'),
+            meta: { columnMenuLabel: t('settings.prompts.userPrompt'), searchable: true },
             size: 100,
         },
         {
@@ -371,7 +373,7 @@ function SettingsPrompts() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="打开菜单"
+                                    aria-label={t('settings.prompts.openMenu')}
                                     className="size-8 p-0"
                                     variant="ghost"
                                 >
@@ -384,7 +386,7 @@ function SettingsPrompts() {
                             >
                                 <DropdownMenuItem onClick={() => handlePromptEdit(agent.name)}>
                                     <Pencil className="size-3" />
-                                    编辑
+                                    {t('settings.prompts.edit')}
                                 </DropdownMenuItem>
                                 {(canResetPrompt(agent.name, 'system') ||
                                     canResetPrompt(agent.name, 'human') ||
@@ -406,12 +408,12 @@ function SettingsPrompts() {
                                                     className="size-3"
                                                     variant="circle"
                                                 />
-                                                重置中…
+                                                {t('settings.prompts.resettingInline')}
                                             </>
                                         ) : (
                                             <>
                                                 <RotateCcw className="size-3" />
-                                                重置系统提示词
+                                                {t('settings.prompts.resetSystemPrompt')}
                                             </>
                                         )}
                                     </DropdownMenuItem>
@@ -433,12 +435,12 @@ function SettingsPrompts() {
                                                     className="size-3"
                                                     variant="circle"
                                                 />
-                                                重置中…
+                                                {t('settings.prompts.resettingInline')}
                                             </>
                                         ) : (
                                             <>
                                                 <RotateCcw className="size-3" />
-                                                重置用户提示词
+                                                {t('settings.prompts.resetUserPrompt')}
                                             </>
                                         )}
                                     </DropdownMenuItem>
@@ -460,12 +462,12 @@ function SettingsPrompts() {
                                                     className="size-3"
                                                     variant="circle"
                                                 />
-                                                重置中…
+                                                {t('settings.prompts.resettingInline')}
                                             </>
                                         ) : (
                                             <>
                                                 <Trash2 className="size-3" />
-                                                全部重置
+                                                {t('settings.prompts.resetAll')}
                                             </>
                                         )}
                                     </DropdownMenuItem>
@@ -501,12 +503,12 @@ function SettingsPrompts() {
                         onClick={() => handleColumnSort(column)}
                         variant="link"
                     >
-                        工具名称
+                        {t('settings.prompts.toolName')}
                         {sorted === 'asc' ? <ArrowDown /> : sorted === 'desc' ? <ArrowUp /> : null}
                     </Button>
                 );
             },
-            meta: { columnMenuLabel: '工具名称', searchable: true },
+            meta: { columnMenuLabel: t('settings.prompts.toolName'), searchable: true },
         },
         {
             accessorKey: 'status',
@@ -514,13 +516,13 @@ function SettingsPrompts() {
                 const status = row.getValue('status') as string;
 
                 return (
-                    <Badge variant={status === '自定义' ? 'default' : status === '默认' ? 'secondary' : 'outline'}>
-                        {status}
+                    <Badge variant={status === 'custom' ? 'default' : status === 'default' ? 'secondary' : 'outline'}>
+                        {t(`settings.prompts.status.${status}`)}
                     </Badge>
                 );
             },
-            header: '提示词',
-            meta: { columnMenuLabel: '提示词', searchable: true },
+            header: t('settings.prompts.title'),
+            meta: { columnMenuLabel: t('settings.prompts.title'), searchable: true },
             size: 100,
         },
         {
@@ -532,7 +534,7 @@ function SettingsPrompts() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="打开菜单"
+                                    aria-label={t('settings.prompts.openMenu')}
                                     className="size-8 p-0"
                                     variant="ghost"
                                 >
@@ -545,7 +547,7 @@ function SettingsPrompts() {
                             >
                                 <DropdownMenuItem onClick={() => handlePromptEdit(tool.name)}>
                                     <Pencil className="size-3" />
-                                    编辑
+                                    {t('settings.prompts.edit')}
                                 </DropdownMenuItem>
                                 {canResetPrompt(tool.name, 'tool') && (
                                     <>
@@ -566,12 +568,12 @@ function SettingsPrompts() {
                                                         className="size-3"
                                                         variant="circle"
                                                     />
-                                                    重置中…
+                                                    {t('settings.prompts.resettingInline')}
                                                 </>
                                             ) : (
                                                 <>
                                                     <RotateCcw className="size-3" />
-                                                    重置
+                                                    {t('settings.prompts.reset')}
                                                 </>
                                             )}
                                         </DropdownMenuItem>
@@ -601,7 +603,7 @@ function SettingsPrompts() {
 
         return (
             <div className="bg-muted/20 flex flex-col gap-4 border-t p-4">
-                <h4 className="font-medium">提示词模板</h4>
+                <h4 className="font-medium">{t('settings.prompts.promptTemplate')}</h4>
                 <hr className="border-muted-foreground/20" />
 
                 <div className="flex flex-col gap-4">
@@ -609,13 +611,13 @@ function SettingsPrompts() {
                         <div>
                             <h5 className="mb-2 flex items-center gap-2 text-sm font-medium">
                                 <Code className="size-3" />
-                                系统提示词
+                                {t('settings.prompts.systemPrompt')}
                                 {userSystemPrompt && (
                                     <Badge
                                         className="text-xs"
                                         variant="secondary"
                                     >
-                                        自定义
+                                        {t('settings.prompts.status.custom')}
                                     </Badge>
                                 )}
                             </h5>
@@ -629,13 +631,13 @@ function SettingsPrompts() {
                         <div>
                             <h5 className="mb-2 flex items-center gap-2 text-sm font-medium">
                                 <User className="size-3" />
-                                用户提示词
+                                {t('settings.prompts.userPrompt')}
                                 {userHumanPrompt && (
                                     <Badge
                                         className="text-xs"
                                         variant="secondary"
                                     >
-                                        自定义
+                                        {t('settings.prompts.status.custom')}
                                     </Badge>
                                 )}
                             </h5>
@@ -659,13 +661,13 @@ function SettingsPrompts() {
         return (
             <div className="bg-muted/20 border-t p-4">
                 <div className="mb-2 flex items-center gap-2">
-                    <h5 className="text-sm font-medium">模板</h5>
+                    <h5 className="text-sm font-medium">{t('settings.prompts.template')}</h5>
                     {userToolPrompt && (
                         <Badge
                             className="text-xs"
                             variant="secondary"
                         >
-                            自定义
+                            {t('settings.prompts.status.custom')}
                         </Badge>
                     )}
                 </div>
@@ -686,7 +688,7 @@ function SettingsPrompts() {
             <>
                 <ContextMenuItem onClick={() => handlePromptEdit(agent.name)}>
                     <Pencil className="size-3" />
-                    编辑
+                    {t('settings.prompts.edit')}
                 </ContextMenuItem>
                 {hasResetOptions && <ContextMenuSeparator />}
                 {canResetPrompt(agent.name, 'system') && (
@@ -702,8 +704,8 @@ function SettingsPrompts() {
                         {isDeleteLoading &&
                         resetOperation?.promptName === agent.name &&
                         resetOperation?.type === 'system'
-                            ? '正在重置…'
-                            : '重置系统提示词'}
+                            ? t('settings.prompts.resetting')
+                            : t('settings.prompts.resetSystemPrompt')}
                     </ContextMenuItem>
                 )}
                 {agent.hasHuman && canResetPrompt(agent.name, 'human') && (
@@ -719,8 +721,8 @@ function SettingsPrompts() {
                         {isDeleteLoading &&
                         resetOperation?.promptName === agent.name &&
                         resetOperation?.type === 'human'
-                            ? '正在重置…'
-                            : '重置用户提示词'}
+                            ? t('settings.prompts.resetting')
+                            : t('settings.prompts.resetUserPrompt')}
                     </ContextMenuItem>
                 )}
                 {canResetPrompt(agent.name, 'all') && (
@@ -734,8 +736,8 @@ function SettingsPrompts() {
                     >
                         <Trash2 className="size-3" />
                         {isDeleteLoading && resetOperation?.promptName === agent.name && resetOperation?.type === 'all'
-                            ? '正在重置…'
-                            : '全部重置'}
+                            ? t('settings.prompts.resetting')
+                            : t('settings.prompts.resetAll')}
                     </ContextMenuItem>
                 )}
             </>
@@ -746,7 +748,7 @@ function SettingsPrompts() {
         <>
             <ContextMenuItem onClick={() => handlePromptEdit(tool.name)}>
                 <Pencil />
-                编辑
+                {t('settings.prompts.edit')}
             </ContextMenuItem>
             {canResetPrompt(tool.name, 'tool') && (
                 <>
@@ -761,8 +763,8 @@ function SettingsPrompts() {
                     >
                         <RotateCcw />
                         {isDeleteLoading && resetOperation?.promptName === tool.name && resetOperation?.type === 'tool'
-                            ? '正在重置…'
-                            : '重置'}
+                            ? t('settings.prompts.resetting')
+                            : t('settings.prompts.reset')}
                     </ContextMenuItem>
                 </>
             )}
@@ -772,7 +774,7 @@ function SettingsPrompts() {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>提示词</AppHeaderTitle>
+                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>{t('settings.prompts.title')}</AppHeaderTitle>
             </AppHeaderContent>
         </AppHeader>
     );
@@ -784,8 +786,8 @@ function SettingsPrompts() {
                 <div className="flex flex-1 flex-col gap-6 p-4">
                     <SettingsPromptsHeader />
                     <LoadingState
-                        description="正在获取提示词模板，请稍候"
-                        title="正在加载提示词…"
+                        description={t('settings.prompts.loadingDescription')}
+                        title={t('settings.prompts.loadingTitle')}
                     />
                 </div>
             </>
@@ -802,7 +804,7 @@ function SettingsPrompts() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="加载提示词失败"
+                        title={t('settings.prompts.loadFailed')}
                     />
                 </div>
             </>
@@ -823,8 +825,8 @@ function SettingsPrompts() {
                             <EmptyMedia variant="icon">
                                 <Settings />
                             </EmptyMedia>
-                            <EmptyTitle>暂无提示词</EmptyTitle>
-                            <EmptyDescription>提示词模板加载失败</EmptyDescription>
+                            <EmptyTitle>{t('settings.prompts.emptyTitle')}</EmptyTitle>
+                            <EmptyDescription>{t('settings.prompts.emptyDescription')}</EmptyDescription>
                         </EmptyHeader>
                     </Empty>
                 </div>
@@ -842,17 +844,17 @@ function SettingsPrompts() {
                     <div className="flex flex-col gap-2">
                         <div className="flex items-center gap-2">
                             <Bot className="text-muted-foreground size-5" />
-                            <h2 className="text-lg font-semibold">Agent 提示词</h2>
+                            <h2 className="text-lg font-semibold">{t('settings.prompts.agentPrompts')}</h2>
                             <Badge variant="secondary">{agentPrompts.length}</Badge>
                         </div>
-                        <p className="text-muted-foreground text-sm">AI Agent 的系统与用户提示词</p>
+                        <p className="text-muted-foreground text-sm">{t('settings.prompts.agentPromptsDescription')}</p>
                         <DataTable<AgentPromptTableData>
                             columns={agentColumns}
                             data={agentPrompts}
-                            empty={{ entityName: 'Agent 提示词' }}
-                            filterPlaceholder="筛选 Agent…"
+                            empty={{ entityName: t('settings.prompts.agentPrompts') }}
+                            filterPlaceholder={t('settings.prompts.filterAgents')}
                             initialPageSize={1000}
-                            label="Agent 提示词"
+                            label={t('settings.prompts.agentPrompts')}
                             renderRowContextMenu={renderAgentRowContextMenu}
                             renderSubComponent={renderAgentSubComponent}
                             storageKey={`${tableStorageBase}:agents`}
@@ -864,17 +866,17 @@ function SettingsPrompts() {
                     <div className="flex flex-col gap-2">
                         <div className="flex items-center gap-2">
                             <Wrench className="text-muted-foreground size-5" />
-                            <h2 className="text-lg font-semibold">工具提示词</h2>
+                            <h2 className="text-lg font-semibold">{t('settings.prompts.toolPrompts')}</h2>
                             <Badge variant="secondary">{toolPrompts.length}</Badge>
                         </div>
-                        <p className="text-muted-foreground text-sm">系统工具与实用程序的提示词模板</p>
+                        <p className="text-muted-foreground text-sm">{t('settings.prompts.toolPromptsDescription')}</p>
                         <DataTable<ToolPromptTableData>
                             columns={toolColumns}
                             data={toolPrompts}
-                            empty={{ entityName: '工具提示词' }}
-                            filterPlaceholder="筛选工具…"
+                            empty={{ entityName: t('settings.prompts.toolPrompts') }}
+                            filterPlaceholder={t('settings.prompts.filterTools')}
                             initialPageSize={1000}
-                            label="工具提示词"
+                            label={t('settings.prompts.toolPrompts')}
                             renderRowContextMenu={renderToolRowContextMenu}
                             renderSubComponent={renderToolSubComponent}
                             storageKey={`${tableStorageBase}:tools`}
@@ -884,33 +886,35 @@ function SettingsPrompts() {
             </div>
 
             <ConfirmationDialog
-                cancelText="取消"
+                cancelText={t('settings.prompts.cancel')}
                 cancelVariant="outline"
                 confirmIcon={<RotateCcw />}
-                confirmText="重置"
+                confirmText={t('settings.prompts.reset')}
                 confirmVariant="destructive"
                 description={
                     resetOperation?.type === 'system'
-                        ? `确定要重置「${resetOperation.displayName}」的系统提示词吗？这会把它还原为默认模板，且无法撤销。`
+                        ? t('settings.prompts.resetSystemDescription', { name: resetOperation.displayName })
                         : resetOperation?.type === 'human'
-                          ? `确定要重置「${resetOperation.displayName}」的用户提示词吗？这会把它还原为默认模板，且无法撤销。`
+                          ? t('settings.prompts.resetUserDescription', { name: resetOperation.displayName })
                           : resetOperation?.type === 'all'
-                            ? `确定要重置「${resetOperation.displayName}」的所有提示词吗？系统与用户提示词都会还原为默认模板，且无法撤销。`
-                            : `确定要重置「${resetOperation?.displayName}」的提示词吗？这会把它还原为默认模板，且无法撤销。`
+                            ? t('settings.prompts.resetAllDescription', { name: resetOperation.displayName })
+                            : t('settings.prompts.resetDescription', { name: resetOperation?.displayName })
                 }
                 handleConfirm={handleResetPrompt}
                 handleOpenChange={setResetDialogOpen}
                 isOpen={resetDialogOpen}
-                title={`重置 ${resetOperation?.displayName || '提示词'}`}
+                title={t('settings.prompts.resetTitle', { name: resetOperation?.displayName || t('settings.prompts.title') })}
             />
         </>
     );
 }
 
 function SettingsPromptsHeader() {
+    const { t } = useTranslation();
+
     return (
         <div className="flex items-center justify-between">
-            <p className="text-muted-foreground">管理系统与自定义提示词模板</p>
+            <p className="text-muted-foreground">{t('settings.prompts.headerDescription')}</p>
         </div>
     );
 }

@@ -1,5 +1,6 @@
 import { AlertTriangle, Gauge } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -47,6 +48,8 @@ export function seriesOf(calls: ToolcallRow[]): MetricSeries[] {
 }
 
 function Comparison({ diff }: { diff: DiffReport }) {
+    const { t } = useTranslation();
+
     return (
         <div>
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
@@ -57,14 +60,14 @@ function Comparison({ diff }: { diff: DiffReport }) {
                     {diff.material} of {diff.total} material
                 </Badge>
             </div>
-            <Table aria-label="实测变化">
+            <Table aria-label={t('flows.ops.performance.changesAria')}>
                 <TableHeader>
                     <TableRow>
-                        <TableHead>指标</TableHead>
-                        <TableHead className="text-right">之前</TableHead>
-                        <TableHead className="text-right">之后</TableHead>
-                        <TableHead className="text-right">变化</TableHead>
-                        <TableHead className="text-right">判定</TableHead>
+                        <TableHead>{t('flows.ops.col.metric')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.before')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.after')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.change')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.verdict')}</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -80,7 +83,11 @@ function Comparison({ diff }: { diff: DiffReport }) {
                             <TableCell className="text-right tabular-nums">{row.change}</TableCell>
                             <TableCell className="text-right">
                                 <Badge variant={VERDICT_TONE[row.verdict] ?? 'secondary'}>{row.verdict}</Badge>
-                                {row.worsened && <span className="text-muted-foreground ml-1 text-xs">变差</span>}
+                                {row.worsened && (
+                                    <span className="text-muted-foreground ml-1 text-xs">
+                                        {t('flows.ops.performance.markedWorse')}
+                                    </span>
+                                )}
                             </TableCell>
                         </TableRow>
                     ))}
@@ -109,6 +116,7 @@ async function fetchToolcalls(flowId: string): Promise<ToolcallRow[]> {
 }
 
 function FlowPerformance({ flowId }: { flowId: string }) {
+    const { t } = useTranslation();
     const [calls, setCalls] = useState<ToolcallRow[]>([]);
     const [error, setError] = useState<null | string>(null);
 
@@ -123,14 +131,14 @@ function FlowPerformance({ flowId }: { flowId: string }) {
             })
             .catch((cause: unknown) => {
                 if (!cancelled) {
-                    setError(getApiErrorMessage(cause, '工具调用无法读取'));
+                    setError(getApiErrorMessage(cause, t('flows.ops.performance.loadFailed')));
                 }
             });
 
         return () => {
             cancelled = true;
         };
-    }, [flowId]);
+    }, [flowId, t]);
 
     const samples = useMemo(() => samplesOf(calls), [calls]);
     const diffs = useMemo(() => diffsOf(calls), [calls]);
@@ -148,7 +156,7 @@ function FlowPerformance({ flowId }: { flowId: string }) {
             <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                     <Gauge className="size-4" />
-                    性能
+                    {t('flows.ops.performance.title')}
                 </CardTitle>
                 <CardDescription>
                     {samples.length} sample{samples.length === 1 ? '' : 's'} from ops_baseline, {diffs.length}{' '}
@@ -159,12 +167,12 @@ function FlowPerformance({ flowId }: { flowId: string }) {
                 {error && (
                     <div className="text-muted-foreground flex items-center gap-2 text-sm">
                         <AlertTriangle className="size-4" />
-                        无法读取测量数据：{error}
+                        {t('flows.ops.performance.loadError', { message: error })}
                     </div>
                 )}
                 {groups.length > 0 && (
                     <div className="flex flex-col gap-4">
-                        <h3 className="text-sm font-medium">指标趋势</h3>
+                        <h3 className="text-sm font-medium">{t('flows.ops.performance.trends')}</h3>
                         {groups.map((group) => (
                             <MetricGroupSection
                                 group={group}
@@ -215,6 +223,7 @@ function Percent({ title, value }: { title?: string; value: number }) {
 }
 
 function Samples({ samples }: { samples: BaselineSample[] }) {
+    const { t } = useTranslation();
     const first = samples[0];
 
     if (!first) {
@@ -223,17 +232,17 @@ function Samples({ samples }: { samples: BaselineSample[] }) {
 
     return (
         <div>
-            <div className="text-muted-foreground mb-2 text-xs">采样点 —— 第一个是基线，之后每次都与它比较</div>
-            <Table aria-label="性能采样">
+            <div className="text-muted-foreground mb-2 text-xs">{t('flows.ops.performance.samplesNote')}</div>
+            <Table aria-label={t('flows.ops.performance.samplesAria')}>
                 <TableHeader>
                     <TableRow>
-                        <TableHead>标签</TableHead>
-                        <TableHead>采集时间</TableHead>
-                        <TableHead className="text-right">1 分钟负载</TableHead>
+                        <TableHead>{t('flows.ops.col.label')}</TableHead>
+                        <TableHead>{t('flows.ops.col.capturedAt')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.load1')}</TableHead>
                         <TableHead className="text-right">CPU</TableHead>
-                        <TableHead className="text-right">内存</TableHead>
-                        <TableHead className="text-right">磁盘最差</TableHead>
-                        <TableHead className="text-right">重启次数</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.memory')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.worstDisk')}</TableHead>
+                        <TableHead className="text-right">{t('flows.ops.col.restarts')}</TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>

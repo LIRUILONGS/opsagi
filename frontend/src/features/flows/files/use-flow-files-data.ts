@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import type { FileNode } from '@/components/shared/file-manager';
 
 import { FlowFilesDocument } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 
 import { toFileNode } from './flow-files-utils';
 
@@ -42,7 +43,7 @@ export function useFlowFilesData({ flowId }: UseFlowFilesDataParams): UseFlowFil
 
     useEffect(() => {
         if (flowFilesError) {
-            toast.error('加载文件失败', {
+            toast.error(i18n.t('flows.files.data.loadFailed'), {
                 description: flowFilesError.message,
                 id: FLOW_FILES_ERROR_TOAST_ID,
             });

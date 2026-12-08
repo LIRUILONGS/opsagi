@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronDown, ListTodo, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -20,6 +21,7 @@ const searchFormSchema = z.object({
 });
 
 function FlowTasks() {
+    const { t } = useTranslation();
     const { flowData, flowId } = useFlow();
 
     const tasks = useMemo(() => flowData?.tasks ?? [], [flowData?.tasks]);
@@ -102,13 +104,13 @@ function FlowTasks() {
                                         <InputGroupInput
                                             {...field}
                                             autoComplete="off"
-                                            placeholder="搜索任务与子任务…"
+                                            placeholder={t('flows.messages.task.searchPlaceholder')}
                                             type="text"
                                         />
                                         {field.value && (
                                             <InputGroupAddon align="inline-end">
                                                 <InputGroupButton
-                                                    aria-label="清空任务搜索"
+                                                    aria-label={t('flows.messages.task.clearSearch')}
                                                     onClick={() => {
                                                         form.reset({ search: '' });
                                                         setDebouncedSearchValue('');
@@ -146,7 +148,7 @@ function FlowTasks() {
 
                     {!isScrolledToBottom && (
                         <Button
-                            aria-label="跳到最新任务"
+                            aria-label={t('flows.messages.task.jumpToLatest')}
                             className="absolute right-4 bottom-4 z-10 shadow-md hover:shadow-lg"
                             onClick={() => scrollToEnd()}
                             size="icon-sm"
@@ -166,8 +168,8 @@ function FlowTasks() {
                         <EmptyMedia variant="icon">
                             <ListTodo />
                         </EmptyMedia>
-                        <EmptyTitle>这个会话还没有任务</EmptyTitle>
-                        <EmptyDescription>智能体开始工作后，任务会出现在这里</EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.task.emptyTitle')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.task.emptyDescription')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             )}

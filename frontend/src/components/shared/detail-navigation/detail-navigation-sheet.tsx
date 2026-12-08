@@ -1,5 +1,6 @@
 import { Search, X } from 'lucide-react';
 import { type ReactNode, startTransition, useCallback, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
@@ -47,6 +48,7 @@ export function DetailNavigationSheet<T extends { id: string }>({
     sheetIcon,
     sheetTitle,
 }: DetailNavigationSheetProps<T>) {
+    const { t } = useTranslation();
     const {
         clearSearchQuery,
         currentId,
@@ -407,7 +409,7 @@ export function DetailNavigationSheet<T extends { id: string }>({
                             {hasClearButton ? (
                                 <InputGroupAddon align="inline-end">
                                     <InputGroupButton
-                                        aria-label="清空搜索"
+                                        aria-label={t('shared.detailNavigation.clearSearch')}
                                         onClick={handleSearchClear}
                                         size="icon-sm"
                                         type="button"
@@ -470,7 +472,7 @@ export function DetailNavigationSheet<T extends { id: string }>({
                     </div>
                 ) : (
                     <div className="text-muted-foreground flex flex-1 items-center justify-center px-4 text-center text-sm">
-                        {trimmedQuery.length > 0 ? `No items match "${trimmedQuery}".` : '没有匹配当前筛选的条目。'}
+                        {trimmedQuery.length > 0 ? `No items match "${trimmedQuery}".` : t('shared.detailNavigation.noMatches')}
                     </div>
                 )}
             </SheetContent>

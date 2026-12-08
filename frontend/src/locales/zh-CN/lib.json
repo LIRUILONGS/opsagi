@@ -1,0 +1,21 @@
+{
+    "lib.clipboard.copied": "已复制到剪贴板",
+    "lib.clipboard.copyFailed": "复制失败",
+    "lib.clipboard.resultSummary": "结果",
+    "lib.clipboard.thinkingSummary": "思考过程",
+    "lib.dashboard.loadFailed": "加载失败",
+    "lib.dashboard.noData": "该时间段没有数据",
+    "lib.dateFormat.monthDayTime": "M月d日 HH:mm",
+    "lib.dateFormat.yearMonthDay": "yyyy年M月d日",
+    "lib.dateFormat.yearMonthDayTime": "yyyy年M月d日 HH:mm",
+    "lib.flowStatus.created": "已创建",
+    "lib.flowStatus.failed": "失败",
+    "lib.flowStatus.finished": "已完成",
+    "lib.flowStatus.running": "运行中",
+    "lib.flowStatus.waiting": "等待中",
+    "lib.oauth.authenticating": "正在认证…",
+    "lib.oauth.closing": "认证完成，正在关闭窗口…",
+    "lib.oauth.directOpen": "认证窗口被直接打开，正在跳转到登录页…",
+    "lib.oauth.openerError": "与父窗口通信出错，几秒后关闭…",
+    "lib.report.noTasks": "该会话暂无可用的任务。"
+}

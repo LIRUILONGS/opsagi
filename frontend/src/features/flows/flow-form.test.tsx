@@ -2,6 +2,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import i18n from '@/lib/i18n';
+
+const submitLabel = i18n.t('flows.form.submit');
+const enforceLabel = i18n.t('flows.capabilityMode.enforce.label');
+
 const { setSelectedProvider, uploadParams } = vi.hoisted(() => ({
     setSelectedProvider: vi.fn(),
     uploadParams: { current: null } as { current: null | { onSuccess: (uploaded: { items: unknown[] }) => void } },
@@ -71,7 +76,7 @@ describe('FlowForm attachments', () => {
         await attachResource();
 
         await user.type(screen.getByRole('textbox'), 'scan it');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
         expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ message: 'scan it', resourceIds: ['7'] });
@@ -93,11 +98,11 @@ describe('FlowForm attachments', () => {
         await attachResource();
 
         await user.type(screen.getByRole('textbox'), 'first');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
         await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
 
         await user.type(screen.getByRole('textbox'), 'second');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
         expect(onSubmit.mock.calls[1]?.[0]).toMatchObject({ message: 'second', resourceIds: [] });
@@ -117,7 +122,7 @@ describe('FlowForm attachments', () => {
         await attachResource();
 
         await user.type(screen.getByRole('textbox'), 'scan it');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
         expect(screen.getByRole('textbox')).toHaveValue('scan it');
@@ -154,7 +159,7 @@ describe('FlowForm attachments', () => {
         );
 
         await user.type(screen.getByRole('textbox'), 'scan it');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
         expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ capabilityMode: 'off' });
@@ -172,8 +177,8 @@ describe('FlowForm attachments', () => {
         );
 
         await user.type(screen.getByRole('textbox'), 'scan it');
-        await user.click(screen.getByRole('button', { name: '强制' }));
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: enforceLabel }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
         expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ capabilityMode: 'enforce' });

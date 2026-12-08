@@ -2,6 +2,8 @@ import { Folder, FolderUp, HardDrive } from 'lucide-react';
 
 import type { FileManagerRootGroup } from '@/components/shared/file-manager';
 
+import i18n from '@/lib/i18n';
+
 export const SEARCH_DEBOUNCE_MS = 300;
 
 export const UPLOADS_PATH_PREFIX = 'uploads';
@@ -9,9 +11,27 @@ export const RESOURCES_PATH_PREFIX = 'resources';
 export const CONTAINER_PATH_PREFIX = 'container';
 
 export const ROOT_GROUPS: FileManagerRootGroup[] = [
-    { defaultOpen: true, icon: FolderUp, id: 'uploads', label: '上传', pathPrefix: UPLOADS_PATH_PREFIX },
-    { defaultOpen: true, icon: Folder, id: 'resources', label: '资源', pathPrefix: RESOURCES_PATH_PREFIX },
-    { defaultOpen: true, icon: HardDrive, id: 'container', label: '容器', pathPrefix: CONTAINER_PATH_PREFIX },
+    {
+        defaultOpen: true,
+        icon: FolderUp,
+        id: 'uploads',
+        label: i18n.t('flows.files.root.uploads'),
+        pathPrefix: UPLOADS_PATH_PREFIX,
+    },
+    {
+        defaultOpen: true,
+        icon: Folder,
+        id: 'resources',
+        label: i18n.t('flows.files.root.resources'),
+        pathPrefix: RESOURCES_PATH_PREFIX,
+    },
+    {
+        defaultOpen: true,
+        icon: HardDrive,
+        id: 'container',
+        label: i18n.t('flows.files.root.container'),
+        pathPrefix: CONTAINER_PATH_PREFIX,
+    },
 ];
 
 export const FLOW_FILES_API_PATH = (flowId: string) => `/flows/${flowId}/files/`;

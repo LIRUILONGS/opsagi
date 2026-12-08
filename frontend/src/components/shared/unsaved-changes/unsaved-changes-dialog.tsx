@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { Save } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -32,8 +33,8 @@ export interface UnsavedChangesDialogProps {
 
 function UnsavedChangesDialog({
     canSave,
-    description = '此页面有未保存的更改，离开前要保存吗？',
-    discardText = '放弃',
+    description,
+    discardText,
     handleCancel,
     handleDiscard,
     handleOpenChange,
@@ -41,9 +42,15 @@ function UnsavedChangesDialog({
     isOpen,
     isSavingFromDialog,
     saveIcon = <Save />,
-    saveText = '保存',
-    title = '未保存的更改',
+    saveText,
+    title,
 }: UnsavedChangesDialogProps) {
+    const { t } = useTranslation();
+    const resolvedDescription = description ?? t('shared.unsavedChanges.description');
+    const resolvedDiscardText = discardText ?? t('shared.unsavedChanges.discard');
+    const resolvedSaveText = saveText ?? t('shared.action.save');
+    const resolvedTitle = title ?? t('shared.unsavedChanges.title');
+
     return (
         <Dialog
             onOpenChange={handleOpenChange}
@@ -63,8 +70,8 @@ function UnsavedChangesDialog({
                 }}
             >
                 <DialogHeader>
-                    <DialogTitle>{title}</DialogTitle>
-                    <DialogDescription>{description}</DialogDescription>
+                    <DialogTitle>{resolvedTitle}</DialogTitle>
+                    <DialogDescription>{resolvedDescription}</DialogDescription>
                 </DialogHeader>
                 <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <Button
@@ -72,14 +79,14 @@ function UnsavedChangesDialog({
                         onClick={handleCancel}
                         variant="outline"
                     >
-                        取消
+                        {t('shared.action.cancel')}
                     </Button>
                     <Button
                         disabled={isSavingFromDialog}
                         onClick={handleDiscard}
                         variant="destructive"
                     >
-                        {discardText}
+                        {resolvedDiscardText}
                     </Button>
                     <Button
                         disabled={isSavingFromDialog || !canSave}
@@ -89,7 +96,7 @@ function UnsavedChangesDialog({
                         variant="default"
                     >
                         {isSavingFromDialog ? <Spinner variant="circle" /> : saveIcon}
-                        {saveText}
+                        {resolvedSaveText}
                     </Button>
                 </DialogFooter>
             </DialogContent>

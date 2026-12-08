@@ -2,6 +2,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 
 import { Ellipsis, LibraryBig, Pencil, PencilLine, Plus, Trash } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -62,6 +63,7 @@ const docTypeSubtype = (k: Knowledge): null | string => {
 
 function Knowledges() {
     const navigate = useNavigate();
+    const { t } = useTranslation();
     const location = useLocation();
     const { deleteKnowledge, error, isLoading, knowledges, refetch, renameKnowledge } = useKnowledges();
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -149,14 +151,14 @@ function Knowledges() {
 
         try {
             await renameKnowledge(editingKnowledgeId, newQuestion);
-            toast.success('已重命名');
+            toast.success(t('knowledges.action.renamed'));
             setEditingKnowledgeId(null);
         } catch {
             // Error already handled in provider with toast
         } finally {
             setIsRenameLoading(false);
         }
-    }, [editingKnowledgeId, knowledges, renameKnowledge]);
+    }, [editingKnowledgeId, knowledges, renameKnowledge, t]);
 
     const handleDelete = async () => {
         if (!deletingKnowledge) {
@@ -209,11 +211,11 @@ function Knowledges() {
             header: ({ column }) => (
                 <DataTableColumnHeader
                     column={column}
-                    title="类型"
+                    title={t('knowledges.column.docType')}
                 />
             ),
             maxSize: 180,
-            meta: { columnMenuLabel: '类型', searchable: true },
+            meta: { columnMenuLabel: t('knowledges.column.docType'), searchable: true },
             minSize: 110,
             size: 130,
         },
@@ -234,7 +236,7 @@ function Knowledges() {
                                 inputRef={editingInputRef}
                                 onCancel={handleKnowledgeRenameCancel}
                                 onSave={handleKnowledgeRenameSave}
-                                placeholder="知识库问题"
+                                placeholder={t('knowledges.field.knowledgeQuestion')}
                             />
                         </div>
                     );
@@ -252,10 +254,10 @@ function Knowledges() {
             header: ({ column }) => (
                 <DataTableColumnHeader
                     column={column}
-                    title="问题"
+                    title={t('knowledges.field.question')}
                 />
             ),
-            meta: { columnMenuLabel: '问题', searchable: true },
+            meta: { columnMenuLabel: t('knowledges.field.question'), searchable: true },
             minSize: 180,
             size: 280,
         },
@@ -285,12 +287,12 @@ function Knowledges() {
             enableSorting: false,
             header: () => (
                 <span className="text-muted-foreground inline-flex w-full items-center justify-end text-sm font-medium">
-                    标记
+                    {t('knowledges.column.flags')}
                 </span>
             ),
             id: 'flags',
             maxSize: 200,
-            meta: { columnMenuLabel: '标记' },
+            meta: { columnMenuLabel: t('knowledges.column.flags') },
             minSize: 110,
             size: 150,
         },
@@ -303,7 +305,7 @@ function Knowledges() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="打开菜单"
+                                    aria-label={t('knowledges.action.openMenu')}
                                     className="size-8 p-0"
                                     onClick={(event) => event.stopPropagation()}
                                     variant="ghost"
@@ -318,11 +320,11 @@ function Knowledges() {
                             >
                                 <DropdownMenuItem onClick={() => handleOpen(k.id)}>
                                     <Pencil />
-                                    编辑
+                                    {t('knowledges.action.edit')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => handleKnowledgeRenameStart(k)}>
                                     <PencilLine />
-                                    重命名
+                                    {t('knowledges.action.rename')}
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
@@ -337,7 +339,7 @@ function Knowledges() {
                                     ) : (
                                         <>
                                             <Trash />
-                                            删除
+                                            {t('knowledges.action.delete')}
                                         </>
                                     )}
                                 </DropdownMenuItem>
@@ -360,11 +362,11 @@ function Knowledges() {
         <>
             <ContextMenuItem onClick={() => handleOpen(k.id)}>
                 <Pencil />
-                编辑
+                {t('knowledges.action.edit')}
             </ContextMenuItem>
             <ContextMenuItem onClick={() => handleKnowledgeRenameStart(k)}>
                 <PencilLine />
-                重命名
+                {t('knowledges.action.rename')}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -372,7 +374,7 @@ function Knowledges() {
                 onClick={() => handleDeleteDialogOpen(k)}
             >
                 <Trash />
-                {deletingIds.has(k.id) ? '正在删除…' : '删除'}
+                {deletingIds.has(k.id) ? t('knowledges.action.deleting') : t('knowledges.action.delete')}
             </ContextMenuItem>
         </>
     );
@@ -380,21 +382,23 @@ function Knowledges() {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<LibraryBig className="size-4 shrink-0" />}>知识库</AppHeaderTitle>
+                <AppHeaderTitle icon={<LibraryBig className="size-4 shrink-0" />}>
+                    {t('knowledges.title')}
+                </AppHeaderTitle>
             </AppHeaderContent>
             <AppHeaderActions>
                 <InputSearch
-                    ariaLabel="搜索知识文档"
+                    ariaLabel={t('knowledges.action.search')}
                     // Mod+K, not Mod+F — Mod+F collides with the browser's native find-in-page.
                     hotkey="k"
                     maxWidth={220}
                     onSearchChange={handleSemanticQueryChange}
-                    placeholder="语义搜索…"
+                    placeholder={t('knowledges.action.semanticSearch')}
                     searchQuery={semanticQuery}
                 />
                 <AppHeaderAction
                     icon={<Plus />}
-                    label="新建知识"
+                    label={t('knowledges.action.new')}
                     onClick={() => navigate(routes.newKnowledge)}
                     variant="secondary"
                 />
@@ -408,8 +412,8 @@ function Knowledges() {
                 {pageHeader}
                 <div className="flex flex-1 flex-col gap-4 p-4">
                     <LoadingState
-                        description="正在读取知识库"
-                        title="加载中…"
+                        description={t('knowledges.loading.description')}
+                        title={t('knowledges.loading.title')}
                     />
                 </div>
             </>
@@ -425,7 +429,7 @@ function Knowledges() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="知识库加载失败"
+                        title={t('knowledges.error.listLoadFailed')}
                     />
                 </div>
             </>
@@ -442,8 +446,8 @@ function Knowledges() {
                             <EmptyMedia variant="icon">
                                 <LibraryBig />
                             </EmptyMedia>
-                            <EmptyTitle>还没有知识文档</EmptyTitle>
-                            <EmptyDescription>创建第一个知识文档，充实向量库</EmptyDescription>
+                            <EmptyTitle>{t('knowledges.empty.title')}</EmptyTitle>
+                            <EmptyDescription>{t('knowledges.empty.description')}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button
@@ -451,7 +455,7 @@ function Knowledges() {
                                 variant="secondary"
                             >
                                 <Plus />
-                                新建知识
+                                {t('knowledges.action.new')}
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -467,10 +471,10 @@ function Knowledges() {
                 <DataTable
                     columns={columns}
                     data={knowledges}
-                    empty={{ entityName: '知识文档' }}
-                    filterPlaceholder="筛选知识文档…"
+                    empty={{ entityName: t('knowledges.entity') }}
+                    filterPlaceholder={t('knowledges.filter.placeholder')}
                     filterValue={filter}
-                    label="知识文档"
+                    label={t('knowledges.entity')}
                     onFilterChange={setFilter}
                     onRowClick={(k) => {
                         if (editingKnowledgeId !== k.id) {
@@ -481,13 +485,13 @@ function Knowledges() {
                 />
 
                 <ConfirmationDialog
-                    cancelText="取消"
-                    confirmText="删除"
+                    cancelText={t('knowledges.action.cancel')}
+                    confirmText={t('knowledges.action.delete')}
                     handleConfirm={handleDelete}
                     handleOpenChange={setIsDeleteDialogOpen}
                     isOpen={isDeleteDialogOpen}
                     itemName={deletingKnowledge?.question}
-                    itemType="知识文档"
+                    itemType={t('knowledges.entity')}
                 />
             </div>
         </>

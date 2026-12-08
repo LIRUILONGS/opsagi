@@ -2,6 +2,7 @@ import { useMutation } from '@apollo/client/react';
 import { Save } from 'lucide-react';
 import { type ComponentProps, useCallback, useState } from 'react';
 import { type Control, type FieldPath, type SubmitHandler, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -19,6 +20,7 @@ import { Form } from '@/components/ui/form';
 import { AnonymizeTextDocument, KnowledgeAnswerType, KnowledgeDocType, KnowledgeGuideType } from '@/graphql/types';
 import { useAppForm } from '@/hooks/use-app-form';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
+import i18n from '@/lib/i18n';
 import { Log } from '@/lib/log';
 import { useUser } from '@/providers/user-provider';
 
@@ -50,12 +52,12 @@ const optionalTrimmed = (max: number, label: string) =>
 export const formSchema = z
     .object({
         answerType: z.nativeEnum(KnowledgeAnswerType).optional(),
-        codeLang: optionalTrimmed(KNOWLEDGE_LIMITS.codeLang, '代码语言'),
+        codeLang: optionalTrimmed(KNOWLEDGE_LIMITS.codeLang, i18n.t('knowledges.field.codeLang')),
         // The body is a document: it is sent as it was written, the line break it ends with included, and the
         // limit counts all of it, as the endpoint does.
         content: z
             .string()
-            .refine((value) => value.trim() !== '', { message: '请输入内容' })
+            .refine((value) => value.trim() !== '', { message: i18n.t('knowledges.validation.contentRequired') })
             .refine(withinLimit(KNOWLEDGE_LIMITS.content), {
                 message: `Content must be ${KNOWLEDGE_LIMITS.content} characters or fewer`,
             }),
@@ -65,7 +67,7 @@ export const formSchema = z
         question: z
             .string()
             .trim()
-            .min(1, { message: '请输入问题' })
+            .min(1, { message: i18n.t('knowledges.validation.questionRequired') })
             .refine(withinLimit(KNOWLEDGE_LIMITS.question), {
                 message: `Question must be ${KNOWLEDGE_LIMITS.question} characters or fewer`,
             }),
@@ -73,9 +75,18 @@ export const formSchema = z
     .superRefine((value, ctx) => {
         const requiredByDocType: Partial<Record<KnowledgeDocType, { field: FieldPath<FormValues>; message: string }>> =
             {
-                [KnowledgeDocType.Answer]: { field: 'answerType', message: '请选择答案类型' },
-                [KnowledgeDocType.Code]: { field: 'codeLang', message: '请选择代码语言' },
-                [KnowledgeDocType.Guide]: { field: 'guideType', message: '请选择指导类型' },
+                [KnowledgeDocType.Answer]: {
+                    field: 'answerType',
+                    message: i18n.t('knowledges.validation.answerTypeRequired'),
+                },
+                [KnowledgeDocType.Code]: {
+                    field: 'codeLang',
+                    message: i18n.t('knowledges.validation.codeLangRequired'),
+                },
+                [KnowledgeDocType.Guide]: {
+                    field: 'guideType',
+                    message: i18n.t('knowledges.validation.guideTypeRequired'),
+                },
             };
 
         const rule = requiredByDocType[value.docType];
@@ -189,6 +200,7 @@ interface KnowledgeFormProps {
 
 export function KnowledgeForm({ initialValues, isNew, knowledge, onSubmit }: KnowledgeFormProps) {
     const navigate = useNavigate();
+    const { t } = useTranslation();
     const { isDesktop } = useBreakpoint();
     const [isSaving, setIsSaving] = useState(false);
     const [isAnonymizing, setIsAnonymizing] = useState(false);
@@ -245,7 +257,7 @@ export function KnowledgeForm({ initialValues, isNew, knowledge, onSubmit }: Kno
 
                 return result;
             } catch (error) {
-                Log.error('保存知识文档失败', error);
+                Log.error('Failed to save knowledge document', error);
 
                 return null;
             }
@@ -323,7 +335,7 @@ export function KnowledgeForm({ initialValues, isNew, knowledge, onSubmit }: Kno
         <AppHeaderAction
             disabled={!canSubmit}
             icon={<Save aria-hidden="true" />}
-            label={isNew ? '创建' : '保存'}
+            label={isNew ? t('knowledges.action.create') : t('knowledges.action.save')}
             loading={isSaving}
             type="submit"
         />
@@ -343,26 +355,26 @@ export function KnowledgeForm({ initialValues, isNew, knowledge, onSubmit }: Kno
             const anonymizedContent = data?.anonymizeText;
 
             if (anonymizedContent == null) {
-                toast.error('匿名化未返回结果');
+                toast.error(t('knowledges.anonymize.noResult'));
 
                 return;
             }
 
             if (anonymizedContent === currentContent) {
-                toast.info('未检测到敏感数据');
+                toast.info(t('knowledges.anonymize.noneDetected'));
 
                 return;
             }
 
             form.setValue('content', anonymizedContent, { shouldDirty: true });
-            toast.success('内容已匿名化');
+            toast.success(t('knowledges.anonymize.success'));
         } catch (error) {
-            Log.error('内容匿名化失败', error);
-            toast.error(error instanceof Error ? error.message : '内容匿名化失败');
+            Log.error('Failed to anonymize content', error);
+            toast.error(error instanceof Error ? error.message : t('knowledges.anonymize.failed'));
         } finally {
             setIsAnonymizing(false);
         }
-    }, [anonymizeMutation, form]);
+    }, [anonymizeMutation, form, t]);
 
     return (
         <>

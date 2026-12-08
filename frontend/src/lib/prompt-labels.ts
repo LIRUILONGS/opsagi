@@ -1,27 +1,32 @@
+import i18n from '@/lib/i18n';
 import { formatPromptId } from '@/lib/route-titles/format-prompt-id';
 
-const PROMPT_LABELS: Record<string, string> = {
-    assistant: '助手',
-    changeAnalyst: '变更分析员',
-    chooseDockerImage: '选择 Docker 镜像',
-    chooseUserLanguage: '选择用户语言',
-    collectToolCallId: '收集工具调用 ID',
-    commander: '事故指挥',
-    detectToolCallIdPattern: '识别工具调用 ID 格式',
-    generator: '诊断规划器',
-    getExecutionLogs: '获取执行日志',
-    getFlowDescription: '生成会话描述',
-    getFullExecutionContext: '获取完整执行上下文',
-    getShortExecutionContext: '获取简要执行上下文',
-    getTaskDescription: '生成任务描述',
-    logAnalyst: '日志分析员',
-    metricsAnalyst: '指标分析员',
-    refiner: '计划修订器',
-    reflector: '反思员',
-    reporter: '事故报告员',
-    summarizer: '摘要员',
-    toolCallFixer: '工具调用修复',
-    triage: '分诊员',
+const PROMPT_LABEL_KEYS: Record<string, string> = {
+    assistant: 'misc.promptLabel.assistant',
+    changeAnalyst: 'misc.promptLabel.changeAnalyst',
+    chooseDockerImage: 'misc.promptLabel.chooseDockerImage',
+    chooseUserLanguage: 'misc.promptLabel.chooseUserLanguage',
+    collectToolCallId: 'misc.promptLabel.collectToolCallId',
+    commander: 'misc.promptLabel.commander',
+    detectToolCallIdPattern: 'misc.promptLabel.detectToolCallIdPattern',
+    generator: 'misc.promptLabel.generator',
+    getExecutionLogs: 'misc.promptLabel.getExecutionLogs',
+    getFlowDescription: 'misc.promptLabel.getFlowDescription',
+    getFullExecutionContext: 'misc.promptLabel.getFullExecutionContext',
+    getShortExecutionContext: 'misc.promptLabel.getShortExecutionContext',
+    getTaskDescription: 'misc.promptLabel.getTaskDescription',
+    logAnalyst: 'misc.promptLabel.logAnalyst',
+    metricsAnalyst: 'misc.promptLabel.metricsAnalyst',
+    refiner: 'misc.promptLabel.refiner',
+    reflector: 'misc.promptLabel.reflector',
+    reporter: 'misc.promptLabel.reporter',
+    summarizer: 'misc.promptLabel.summarizer',
+    toolCallFixer: 'misc.promptLabel.toolCallFixer',
+    triage: 'misc.promptLabel.triage',
 };
 
-export const formatPromptLabel = (key: string): string => PROMPT_LABELS[key] ?? formatPromptId(key);
+export const formatPromptLabel = (key: string): string => {
+    const labelKey = PROMPT_LABEL_KEYS[key];
+
+    return labelKey ? i18n.t(labelKey) : formatPromptId(key);
+};

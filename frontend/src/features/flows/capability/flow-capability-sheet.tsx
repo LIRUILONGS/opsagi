@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@apollo/client/react';
 import { ChevronDown, ChevronRight, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type {
     CapabilityDecisionFragmentFragment,
@@ -25,21 +26,22 @@ import {
     FlowCapabilityRequestsDocument,
     StatusType,
 } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useFlow } from '@/providers/flow-provider';
 
 import { formatAgentType } from '../agents/agent-labels';
 
-const modeHints: Record<CapabilityMode, string> = {
-    [CapabilityMode.Enforce]: '租约外的调用被拦下，并把拦截原因交回给模型。',
-    [CapabilityMode.Off]: '租约关闭：不签发、不检查、不记录，取证工具与未开启时完全一致。',
-    [CapabilityMode.Shadow]: '只记录不拦截：越界的调用照常执行，在这里记为“将被拦截”。',
+const modeHintKeys: Record<CapabilityMode, string> = {
+    [CapabilityMode.Enforce]: 'flows.ops.modeHint.enforce',
+    [CapabilityMode.Off]: 'flows.ops.modeHint.off',
+    [CapabilityMode.Shadow]: 'flows.ops.modeHint.shadow',
 };
 
-const verdictLabels: Record<CapabilityVerdict, string> = {
-    [CapabilityVerdict.Allow]: '放行',
-    [CapabilityVerdict.Deny]: '拦截',
-    [CapabilityVerdict.WouldDeny]: '将被拦截',
+const verdictKeys: Record<CapabilityVerdict, string> = {
+    [CapabilityVerdict.Allow]: 'flows.ops.verdict.allow',
+    [CapabilityVerdict.Deny]: 'flows.ops.verdict.deny',
+    [CapabilityVerdict.WouldDeny]: 'flows.ops.verdict.wouldDeny',
 };
 
 const verdictStyles: Record<CapabilityVerdict, string> = {
@@ -48,11 +50,11 @@ const verdictStyles: Record<CapabilityVerdict, string> = {
     [CapabilityVerdict.WouldDeny]: 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400',
 };
 
-const filters: { label: string; value?: CapabilityVerdict }[] = [
-    { label: '全部' },
-    { label: '拦截', value: CapabilityVerdict.Deny },
-    { label: '将被拦截', value: CapabilityVerdict.WouldDeny },
-    { label: '放行', value: CapabilityVerdict.Allow },
+const filters: { key: string; value?: CapabilityVerdict }[] = [
+    { key: 'flows.ops.filter.all' },
+    { key: 'flows.ops.verdict.deny', value: CapabilityVerdict.Deny },
+    { key: 'flows.ops.verdict.wouldDeny', value: CapabilityVerdict.WouldDeny },
+    { key: 'flows.ops.verdict.allow', value: CapabilityVerdict.Allow },
 ];
 
 interface FlowCapabilitySheetProps {
@@ -74,14 +76,19 @@ const requestTitle = (request: CapabilityRequestFragmentFragment): string =>
     request.command ? `${request.tool} · ${request.command}` : request.tool;
 
 const scopeSummary = (lease: CapabilityLeaseFragmentFragment): string => {
-    const parts = [`主机 ${lease.targets.join('、') || '无'}`, `工具 ${lease.tools.length} 个`];
+    const parts = [
+        i18n.t('flows.ops.scope.hosts', {
+            hosts: lease.targets.join('、') || i18n.t('flows.ops.scope.none'),
+        }),
+        i18n.t('flows.ops.scope.tools', { count: lease.tools.length }),
+    ];
 
     if (lease.actions.length > 0) {
-        parts.push(`写操作 ${lease.actions.join('、')}`);
+        parts.push(i18n.t('flows.ops.scope.actions', { actions: lease.actions.join('、') }));
     }
 
     if (lease.shapes.length > 0) {
-        parts.push(`形状 ${lease.shapes.join('、')}`);
+        parts.push(i18n.t('flows.ops.scope.shapes', { shapes: lease.shapes.join('、') }));
     }
 
     return parts.join(' · ');
@@ -97,17 +104,18 @@ const expiresIn = (value: string): string => {
     const minutes = Math.round((parsed - Date.now()) / 60_000);
 
     if (minutes <= 0) {
-        return '已过期';
+        return i18n.t('flows.ops.expires.expired');
     }
 
     if (minutes < 60) {
-        return `${minutes} 分钟后到期`;
+        return i18n.t('flows.ops.expires.minutes', { count: minutes });
     }
 
-    return `${Math.round(minutes / 60)} 小时后到期`;
+    return i18n.t('flows.ops.expires.hours', { count: Math.round(minutes / 60) });
 };
 
 function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetProps) {
+    const { t } = useTranslation();
     const { flowId, flowStatus } = useFlow();
     const [verdict, setVerdict] = useState<CapabilityVerdict | undefined>();
     const [deciding, setDeciding] = useState<string | undefined>();
@@ -180,15 +188,17 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                 <SheetHeader>
                     <SheetTitle className="flex items-center gap-2">
                         <ShieldCheck className="size-4" />
-                        能力租约
+                        {t('flows.ops.title')}
                     </SheetTitle>
-                    <SheetDescription>{modeHints[mode]}</SheetDescription>
+                    <SheetDescription>{t(modeHintKeys[mode])}</SheetDescription>
                 </SheetHeader>
 
                 {pending.length > 0 && (
                     <section className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5">
                         <div className="flex items-center justify-between">
-                            <span className="text-xs font-medium">待批准（{pending.length}）</span>
+                            <span className="text-xs font-medium">
+                                {t('flows.ops.pending.title', { count: pending.length })}
+                            </span>
                         </div>
                         <ul className="flex flex-col gap-2">
                             {pending.map((request) => (
@@ -204,7 +214,9 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                     <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                         <span>{formatAgentType(request.role)}</span>
                                         {request.target && <span className="font-mono">{request.target}</span>}
-                                        {request.subtaskId && <span>子任务 #{request.subtaskId}</span>}
+                                        {request.subtaskId && (
+                                            <span>{t('flows.ops.subtask', { id: request.subtaskId })}</span>
+                                        )}
                                     </div>
                                     {request.reason && (
                                         <p className="mt-1 leading-relaxed break-words">{request.reason}</p>
@@ -216,14 +228,16 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                             size="sm"
                                             variant="ghost"
                                         >
-                                            拒绝
+                                            {t('flows.ops.action.reject')}
                                         </Button>
                                         <Button
                                             disabled={!!deciding}
                                             onClick={() => decideRequest(request, true)}
                                             size="sm"
                                         >
-                                            {deciding === request.id ? '提交中…' : '批准 4 小时'}
+                                            {deciding === request.id
+                                                ? t('flows.ops.action.submitting')
+                                                : t('flows.ops.action.approve')}
                                         </Button>
                                     </div>
                                 </li>
@@ -238,8 +252,10 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                     defaultValue="decisions"
                 >
                     <TabsList className="self-start">
-                        <TabsTrigger value="decisions">判定（{decisions.length}）</TabsTrigger>
-                        <TabsTrigger value="leases">租约（{leases.length}）</TabsTrigger>
+                        <TabsTrigger value="decisions">
+                            {t('flows.ops.tab.decisions', { count: decisions.length })}
+                        </TabsTrigger>
+                        <TabsTrigger value="leases">{t('flows.ops.tab.leases', { count: leases.length })}</TabsTrigger>
                     </TabsList>
 
                     <TabsContent
@@ -255,11 +271,11 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                             ? 'border-primary bg-primary/10 text-primary'
                                             : 'text-muted-foreground hover:bg-muted',
                                     )}
-                                    key={filter.label}
+                                    key={filter.key}
                                     onClick={() => setVerdict(filter.value)}
                                     type="button"
                                 >
-                                    {filter.label}
+                                    {t(filter.key)}
                                 </button>
                             ))}
                         </div>
@@ -274,11 +290,11 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                     <EmptyMedia variant="icon">
                                         <ShieldCheck />
                                     </EmptyMedia>
-                                    <EmptyTitle>这个会话还没有判定记录</EmptyTitle>
+                                    <EmptyTitle>{t('flows.ops.empty.decisionsTitle')}</EmptyTitle>
                                     <EmptyDescription>
                                         {mode === CapabilityMode.Off
-                                            ? '租约关闭时不写任何记录。'
-                                            : '待下一次子任务调用取证工具后出现。'}
+                                            ? t('flows.ops.empty.decisionsOff')
+                                            : t('flows.ops.empty.decisionsPending')}
                                     </EmptyDescription>
                                 </EmptyHeader>
                             </Empty>
@@ -298,7 +314,7 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                                     )}
                                                     variant="outline"
                                                 >
-                                                    {verdictLabels[decision.verdict]}
+                                                    {t(verdictKeys[decision.verdict])}
                                                 </Badge>
                                                 <span className="min-w-0 flex-1 truncate font-mono">
                                                     {decisionTitle(decision)}
@@ -312,7 +328,9 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                                 {decision.target && (
                                                     <span className="font-mono">{decision.target}</span>
                                                 )}
-                                                {decision.subtaskId && <span>子任务 #{decision.subtaskId}</span>}
+                                                {decision.subtaskId && (
+                                                    <span>{t('flows.ops.subtask', { id: decision.subtaskId })}</span>
+                                                )}
                                             </div>
                                             {decision.reason && (
                                                 <p className="mt-1 leading-relaxed break-words">{decision.reason}</p>
@@ -334,8 +352,8 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
                                     <EmptyMedia variant="icon">
                                         <ShieldCheck />
                                     </EmptyMedia>
-                                    <EmptyTitle>还没有签发租约</EmptyTitle>
-                                    <EmptyDescription>子任务开始时签发一张，关闭租约的会话不会签发。</EmptyDescription>
+                                    <EmptyTitle>{t('flows.ops.empty.leasesTitle')}</EmptyTitle>
+                                    <EmptyDescription>{t('flows.ops.empty.leasesDescription')}</EmptyDescription>
                                 </EmptyHeader>
                             </Empty>
                         ) : (
@@ -358,6 +376,7 @@ function FlowCapabilitySheet({ mode, onOpenChange, open }: FlowCapabilitySheetPr
 }
 
 function LeaseRow({ lease }: { lease: CapabilityLeaseFragmentFragment }) {
+    const { t } = useTranslation();
     const [expanded, setExpanded] = useState(false);
 
     const limits = useMemo(() => new Map(lease.budgets.map((budget) => [budget.tool, budget.limit])), [lease.budgets]);
@@ -379,7 +398,7 @@ function LeaseRow({ lease }: { lease: CapabilityLeaseFragmentFragment }) {
                     <ChevronRight className="size-3.5 shrink-0" />
                 )}
                 <span className="min-w-0 flex-1 truncate">
-                    <span className="font-mono">子任务 #{lease.subtaskId}</span>
+                    <span className="font-mono">{t('flows.ops.subtask', { id: lease.subtaskId })}</span>
                     <span className="text-muted-foreground"> · {formatAgentType(lease.role)}</span>
                 </span>
                 <span className="text-muted-foreground shrink-0">{formatTime(lease.createdAt)}</span>
@@ -396,7 +415,9 @@ function LeaseRow({ lease }: { lease: CapabilityLeaseFragmentFragment }) {
             {expanded && (
                 <div className="mt-2 flex flex-col gap-1.5">
                     <p className="leading-relaxed break-words">{scopeSummary(lease)}</p>
-                    <p className="font-mono leading-relaxed break-words">{lease.commands.join('、') || '无命令'}</p>
+                    <p className="font-mono leading-relaxed break-words">
+                        {lease.commands.join('、') || t('flows.ops.commands.none')}
+                    </p>
                     {lines.length > 0 && (
                         <div className="flex flex-col gap-0.5">
                             {lines.map((line) => {

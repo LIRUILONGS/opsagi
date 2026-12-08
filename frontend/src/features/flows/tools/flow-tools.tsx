@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronDown, ListFilter, Search, Wrench, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -26,6 +27,7 @@ const searchFormSchema = z.object({
 });
 
 function FlowTools() {
+    const { t } = useTranslation();
     const { flowData, flowId } = useFlow();
 
     const logs = useMemo(() => flowData?.searchLogs ?? [], [flowData?.searchLogs]);
@@ -152,13 +154,13 @@ function FlowTools() {
                                         <InputGroupInput
                                             {...field}
                                             autoComplete="off"
-                                            placeholder="搜索工具调用…"
+                                            placeholder={t('flows.ops.tools.searchPlaceholder')}
                                             type="text"
                                         />
                                         {field.value && (
                                             <InputGroupAddon align="inline-end">
                                                 <InputGroupButton
-                                                    aria-label="清空工具搜索"
+                                                    aria-label={t('flows.ops.tools.clearSearch')}
                                                     onClick={() => {
                                                         form.reset({ search: '' });
                                                         setDebouncedSearchValue('');
@@ -208,7 +210,7 @@ function FlowTools() {
 
                     {!isScrolledToBottom && (
                         <Button
-                            aria-label="跳到最新工具调用"
+                            aria-label={t('flows.ops.tools.jumpToLatest')}
                             className="absolute right-4 bottom-4 z-10 shadow-md hover:shadow-lg"
                             onClick={() => scrollToEnd()}
                             size="icon-sm"
@@ -228,8 +230,8 @@ function FlowTools() {
                         <EmptyMedia variant="icon">
                             <ListFilter />
                         </EmptyMedia>
-                        <EmptyTitle>没有匹配的工具调用</EmptyTitle>
-                        <EmptyDescription>换个搜索词或筛选条件试试</EmptyDescription>
+                        <EmptyTitle>{t('flows.ops.tools.noMatchTitle')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.ops.empty.tryDifferent')}</EmptyDescription>
                     </EmptyHeader>
                     <EmptyContent>
                         <Button
@@ -237,7 +239,7 @@ function FlowTools() {
                             variant="outline"
                         >
                             <X />
-                            重置筛选
+                            {t('flows.ops.action.resetFilters')}
                         </Button>
                     </EmptyContent>
                 </Empty>
@@ -247,8 +249,8 @@ function FlowTools() {
                         <EmptyMedia variant="icon">
                             <Wrench />
                         </EmptyMedia>
-                        <EmptyTitle>还没有工具调用</EmptyTitle>
-                        <EmptyDescription>Agent 执行搜索时，搜索日志会显示在这里</EmptyDescription>
+                        <EmptyTitle>{t('flows.ops.tools.emptyTitle')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.ops.tools.emptyDescription')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             )}

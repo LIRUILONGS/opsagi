@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Check, ChevronDown, List, ListOrdered, ListTodo } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -11,6 +12,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import i18n from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 import { returnFocusToEditor } from './markdown-editor-focus';
@@ -24,9 +26,9 @@ interface ListOption {
 }
 
 const OPTIONS: ListOption[] = [
-    { icon: List, label: '无序列表', value: 'bullet' },
-    { icon: ListOrdered, label: '有序列表', value: 'ordered' },
-    { icon: ListTodo, label: '任务列表', value: 'task' },
+    { icon: List, label: i18n.t('shared.markdownEditor.bulletList'), value: 'bullet' },
+    { icon: ListOrdered, label: i18n.t('shared.markdownEditor.orderedList'), value: 'ordered' },
+    { icon: ListTodo, label: i18n.t('shared.markdownEditor.taskList'), value: 'task' },
 ];
 
 interface ListMenuProps {
@@ -37,6 +39,7 @@ interface ListMenuProps {
 }
 
 export function ListMenu({ activeType, disabled, editor, isInTableCell }: ListMenuProps) {
+    const { t } = useTranslation();
     const active = OPTIONS.find((option) => option.value === activeType);
     // The bullet-list icon doubles as the resting affordance, so the active background — not the glyph — is what
     // distinguishes "in a bullet list" from "no list".
@@ -48,7 +51,9 @@ export function ListMenu({ activeType, disabled, editor, isInTableCell }: ListMe
                 <TooltipTrigger asChild>
                     <DropdownMenuTrigger asChild>
                         <Button
-                            aria-label={`列表：${active?.label ?? '无'}`}
+                            aria-label={t('shared.markdownEditor.listLabel', {
+                                type: active?.label ?? t('shared.markdownEditor.none'),
+                            })}
                             className={cn('gap-0.5 px-1.5', active && 'bg-accent text-accent-foreground')}
                             data-toolbar-item=""
                             disabled={disabled}
@@ -61,7 +66,7 @@ export function ListMenu({ activeType, disabled, editor, isInTableCell }: ListMe
                         </Button>
                     </DropdownMenuTrigger>
                 </TooltipTrigger>
-                <TooltipContent>列表</TooltipContent>
+                <TooltipContent>{t('shared.markdownEditor.list')}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent
                 align="start"

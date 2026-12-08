@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { UserResourceFragmentFragment } from '@/graphql/types';
 
 import { api, getApiErrorMessage, unwrapApiResponse } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 import { validateUploadBatch } from '@/lib/upload-validation';
 
 import {
@@ -64,15 +65,20 @@ interface UseResourcesUploadResult {
 const UPLOAD_OVERWRITE_HINT = 'Resource already exists — please rename or remove the existing entry';
 
 const buildUploadSuccessMessage = (uploadedCount: number, dir?: string) => {
-    const target = dir ? `到 /${dir}` : '到资源库';
-
     if (uploadedCount === 1) {
-        return { description: `已上传${target}`, title: '文件已上传' };
+        return {
+            description: dir
+                ? i18n.t('resources.upload.successDescriptionSingleToDir', { dir })
+                : i18n.t('resources.upload.successDescriptionSingleToRoot'),
+            title: i18n.t('resources.upload.successTitleSingle'),
+        };
     }
 
     return {
-        description: `已上传 ${uploadedCount} 个文件${target}`,
-        title: `已上传 ${uploadedCount} 个文件`,
+        description: dir
+            ? i18n.t('resources.upload.successDescriptionMultiToDir', { count: uploadedCount, dir })
+            : i18n.t('resources.upload.successDescriptionMultiToRoot', { count: uploadedCount }),
+        title: i18n.t('resources.upload.successTitleMulti', { count: uploadedCount }),
     };
 };
 
@@ -127,7 +133,7 @@ export function useResourcesUpload({ defaultDir, onSuccess }: UseResourcesUpload
             });
 
             if (validationError) {
-                toast.error('上传失败', { description: validationError });
+                toast.error(i18n.t('resources.upload.failedTitle'), { description: validationError });
 
                 return null;
             }
@@ -168,11 +174,11 @@ export function useResourcesUpload({ defaultDir, onSuccess }: UseResourcesUpload
 
                 return data;
             } catch (error) {
-                const description = getApiErrorMessage(error, '上传文件失败', {
+                const description = getApiErrorMessage(error, i18n.t('resources.upload.failedDescription'), {
                     409: UPLOAD_OVERWRITE_HINT,
                 });
 
-                toast.error('上传失败', { description });
+                toast.error(i18n.t('resources.upload.failedTitle'), { description });
 
                 return null;
             } finally {

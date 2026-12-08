@@ -1,5 +1,6 @@
 import { Ellipsis, X } from 'lucide-react';
 import { type ComponentType, useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import ConfirmationDialog from '@/components/shared/confirmation-dialog';
 import { Button } from '@/components/ui/button';
@@ -65,6 +66,7 @@ export function FileManagerBulkActionsBar({
     selectedCount,
     selectionTotalBytes,
 }: FileManagerBulkActionsBarProps) {
+    const { t } = useTranslation();
     const [pendingAction, setPendingAction] = useState<FileManagerBulkAction | null>(null);
 
     const dedupedFiles = useMemo(() => {
@@ -135,11 +137,12 @@ export function FileManagerBulkActionsBar({
 
     const pluralize = labels.pluralizeItems ?? formatItemCount;
     const countLabel = pluralize(affectedCount);
-    const baseSelectedText = labels.selectedLabel?.(affectedCount) ?? `${affectedCount} 项已选择`;
+    const baseSelectedText =
+        labels.selectedLabel?.(affectedCount) ?? t('shared.fileManager.selectedCount', { count: affectedCount });
     const sizeSuffix = (labels.formatSelectionSize ?? formatFileSize)(selectionTotalBytes);
     const selectedText = sizeSuffix ? `${baseSelectedText} · ${sizeSuffix}` : baseSelectedText;
-    const cancelText = labels.bulkCancel ?? '取消';
-    const moreActionsText = labels.bulkMoreActions ?? '更多操作';
+    const cancelText = labels.bulkCancel ?? t('shared.action.cancel');
+    const moreActionsText = labels.bulkMoreActions ?? t('shared.action.moreActions');
 
     return (
         <>

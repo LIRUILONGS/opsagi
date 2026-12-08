@@ -1,3 +1,6 @@
+/* eslint-disable local/no-hardcoded-cjk -- a language is named in itself; translating
+   "日本語" or "简体中文" into the current language is exactly what the switcher must not do. */
+
 // The five languages the interface ships in. The source of truth is zh-CN: every key is
 // authored there first and translated into the other four, so a missing key surfaces as a
 // visible Chinese sentence rather than an identifier.

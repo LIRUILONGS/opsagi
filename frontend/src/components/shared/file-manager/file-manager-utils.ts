@@ -14,6 +14,8 @@ import {
     isValid,
 } from 'date-fns';
 
+import i18n from '@/lib/i18n';
+
 import type {
     FileManagerInternalNode,
     FileManagerRootGroup,
@@ -63,30 +65,30 @@ export const formatModifiedRelative = (modifiedAt?: Date | string): string => {
     const years = differenceInYears(now, date);
 
     if (seconds < 60 || !minutes) {
-        return '刚刚';
+        return i18n.t('shared.fileManager.timeJustNow');
     }
 
     if (minutes < 60 || !hours) {
-        return `${minutes} 分钟前`;
+        return i18n.t('shared.fileManager.minutesAgo', { count: minutes });
     }
 
     if (hours < 24 || !days) {
-        return `${hours} 小时前`;
+        return i18n.t('shared.fileManager.hoursAgo', { count: hours });
     }
 
     if (days < 7 || !weeks) {
-        return `${days} 天前`;
+        return i18n.t('shared.fileManager.daysAgo', { count: days });
     }
 
     if (weeks < 4 || !months) {
-        return `${weeks} 周前`;
+        return i18n.t('shared.fileManager.weeksAgo', { count: weeks });
     }
 
     if (months < 12 || !years) {
-        return `${months} 个月前`;
+        return i18n.t('shared.fileManager.monthsAgo', { count: months });
     }
 
-    return `${years} 年前`;
+    return i18n.t('shared.fileManager.yearsAgo', { count: years });
 };
 
 /**
@@ -96,12 +98,11 @@ export const formatModifiedRelative = (modifiedAt?: Date | string): string => {
  *
  * The output is contextual, mirroring `lib/utils/format.ts#formatDate`:
  *   - same day            → `HH:mm` (e.g. `14:32`)
- *   - same calendar year  → `d MMM, HH:mm` (e.g. `15 Apr, 14:32`)
- *   - any other year      → `d MMM yyyy, HH:mm` (e.g. `15 Apr 2024, 14:32`)
+ *   - same calendar year  → the translated pattern (e.g. `12月9日 14:32` / `Dec 9, 14:32`)
+ *   - any other year      → the translated pattern (e.g. `2024年12月9日 14:32` / `Dec 9, 2024, 14:32`)
  *
- * Locale is forced to `en-US` so day/month tokens stay stable regardless of
- * the user's browser locale (matches the rest of the FileManager UI strings,
- * which are English-only by default).
+ * `format()` itself runs under date-fns' `en-US` default, so only the translated
+ * pattern controls the layout; a month-name token would still render in English.
  */
 export const formatModifiedAbsolute = (modifiedAt?: Date | string): string => {
     if (!modifiedAt) {
@@ -119,10 +120,10 @@ export const formatModifiedAbsolute = (modifiedAt?: Date | string): string => {
     }
 
     if (isThisYear(date)) {
-        return format(date, 'M月d日 HH:mm');
+        return format(date, i18n.t('shared.fileManager.dateFormatThisYear'));
     }
 
-    return format(date, 'yyyy年M月d日 HH:mm');
+    return format(date, i18n.t('shared.fileManager.dateFormatOtherYear'));
 };
 
 /** Strip trailing slashes from a `pathPrefix`. Empty / `'/'` collapse to `''`. */
@@ -595,7 +596,7 @@ export const collectSubtreePaths = (node: FileManagerInternalNode): string[] => 
     return result;
 };
 
-export const pluralizeItems = (count: number): string => (count === 1 ? '项' : '项');
+export const pluralizeItems = (count: number): string => i18n.t('shared.fileManager.itemUnit', { count });
 
 export const formatItemCount = (count: number): string => `${count} ${pluralizeItems(count)}`;
 

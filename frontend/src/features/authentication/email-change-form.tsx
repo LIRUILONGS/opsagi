@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import * as z from 'zod';
 
@@ -9,24 +10,25 @@ import { Input } from '@/components/ui/input';
 import { InputPassword } from '@/components/ui/input-password';
 import { useAppForm } from '@/hooks/use-app-form';
 import { api, resolveApiErrorMessage } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 import { useUser } from '@/providers/user-provider';
 
 const emailChangeFormSchema = z.object({
-    currentPassword: z.string().min(1, { message: '请输入当前密码' }),
+    currentPassword: z.string().min(1, { message: i18n.t('auth.field.currentPasswordPlaceholder') }),
     newEmail: z
         .string()
         .trim()
         .toLowerCase()
-        .min(1, { message: '请输入邮箱' })
-        .email({ message: '邮箱格式不正确' })
-        .max(50, { message: '邮箱不能超过 50 个字符' }),
+        .min(1, { message: i18n.t('auth.email.required') })
+        .email({ message: i18n.t('auth.email.invalid') })
+        .max(50, { message: i18n.t('auth.email.maxLength', { max: 50 }) }),
 });
 
 const ERROR_BY_CODE: Record<string, string> = {
-    'Users.ChangeEmailCurrentUser.EmailAlreadyExists': '该邮箱已被使用',
-    'Users.ChangeEmailCurrentUser.InvalidCurrentPassword': '当前密码不正确',
-    'Users.ChangeEmailCurrentUser.InvalidEmail': '新邮箱不符合要求',
-    'Users.NotFound': '用户不存在',
+    'Users.ChangeEmailCurrentUser.EmailAlreadyExists': i18n.t('auth.email.taken'),
+    'Users.ChangeEmailCurrentUser.InvalidCurrentPassword': i18n.t('auth.error.invalidCurrentPassword'),
+    'Users.ChangeEmailCurrentUser.InvalidEmail': i18n.t('auth.email.invalidNew'),
+    'Users.NotFound': i18n.t('auth.error.userNotFound'),
 };
 
 interface EmailChangeFormProps {
@@ -37,6 +39,7 @@ interface EmailChangeFormProps {
 type EmailChangeFormValues = z.infer<typeof emailChangeFormSchema>;
 
 export function EmailChangeForm({ onCancel, onSuccess }: EmailChangeFormProps) {
+    const { t } = useTranslation();
     const [error, setError] = useState<null | string>(null);
     const { patchUser, refreshAuthInfo } = useUser();
 
@@ -58,14 +61,14 @@ export function EmailChangeForm({ onCancel, onSuccess }: EmailChangeFormProps) {
             });
 
             form.reset();
-            toast.success('邮箱已更新');
+            toast.success(t('auth.email.success'));
 
             patchUser({ mail: values.newEmail });
             await refreshAuthInfo();
 
             onSuccess?.();
         } catch (err: unknown) {
-            setError(resolveApiErrorMessage(err, ERROR_BY_CODE, '更新邮箱失败'));
+            setError(resolveApiErrorMessage(err, ERROR_BY_CODE, t('auth.email.failed')));
         }
     };
 
@@ -83,11 +86,11 @@ export function EmailChangeForm({ onCancel, onSuccess }: EmailChangeFormProps) {
                     name="currentPassword"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>当前密码</FormLabel>
+                            <FormLabel>{t('auth.field.currentPassword')}</FormLabel>
                             <FormControl>
                                 <InputPassword
                                     {...field}
-                                    placeholder="请输入当前密码"
+                                    placeholder={t('auth.field.currentPasswordPlaceholder')}
                                 />
                             </FormControl>
                             <FormMessage />
@@ -100,11 +103,11 @@ export function EmailChangeForm({ onCancel, onSuccess }: EmailChangeFormProps) {
                     name="newEmail"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>新邮箱</FormLabel>
+                            <FormLabel>{t('auth.email.newLabel')}</FormLabel>
                             <FormControl>
                                 <Input
                                     {...field}
-                                    placeholder="请输入新的邮箱地址"
+                                    placeholder={t('auth.email.newPlaceholder')}
                                     type="email"
                                 />
                             </FormControl>
@@ -123,11 +126,11 @@ export function EmailChangeForm({ onCancel, onSuccess }: EmailChangeFormProps) {
                             type="button"
                             variant="outline"
                         >
-                            取消
+                            {t('auth.action.cancel')}
                         </Button>
                     )}
                     <FormSubmitButton size="sm">
-                        <span>更新邮箱</span>
+                        <span>{t('auth.email.update')}</span>
                     </FormSubmitButton>
                 </div>
             </form>

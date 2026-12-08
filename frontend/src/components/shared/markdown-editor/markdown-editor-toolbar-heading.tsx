@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Check, ChevronDown, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -11,6 +12,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import i18n from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 import { returnFocusToEditor } from './markdown-editor-focus';
@@ -28,13 +30,13 @@ interface HeadingOption {
 }
 
 const OPTIONS: HeadingOption[] = [
-    { icon: Heading1, label: '标题 1', value: 1 },
-    { icon: Heading2, label: '标题 2', value: 2 },
-    { icon: Heading3, label: '标题 3', value: 3 },
-    { icon: Heading4, label: '标题 4', value: 4 },
-    { icon: Heading5, label: '标题 5', value: 5 },
-    { icon: Heading6, label: '标题 6', value: 6 },
-    { icon: Type, iconClassName: 'scale-[0.75]', label: '文本', value: 'paragraph' },
+    { icon: Heading1, label: i18n.t('shared.markdownEditor.heading1'), value: 1 },
+    { icon: Heading2, label: i18n.t('shared.markdownEditor.heading2'), value: 2 },
+    { icon: Heading3, label: i18n.t('shared.markdownEditor.heading3'), value: 3 },
+    { icon: Heading4, label: i18n.t('shared.markdownEditor.heading4'), value: 4 },
+    { icon: Heading5, label: i18n.t('shared.markdownEditor.heading5'), value: 5 },
+    { icon: Heading6, label: i18n.t('shared.markdownEditor.heading6'), value: 6 },
+    { icon: Type, iconClassName: 'scale-[0.75]', label: i18n.t('shared.markdownEditor.paragraph'), value: 'paragraph' },
 ];
 
 interface HeadingMenuProps {
@@ -49,6 +51,7 @@ const isSelectedIn = (activeLevel: 0 | HeadingLevel, value: HeadingOption['value
     value === 'paragraph' ? activeLevel === 0 : value === activeLevel;
 
 export function HeadingMenu({ activeLevel, disabled, editor, isInTableCell }: HeadingMenuProps) {
+    const { t } = useTranslation();
     const active = OPTIONS.find((option) => isSelectedIn(activeLevel, option.value)) ?? OPTIONS[0];
     const ActiveIcon = active?.icon ?? Type;
 
@@ -58,7 +61,9 @@ export function HeadingMenu({ activeLevel, disabled, editor, isInTableCell }: He
                 <TooltipTrigger asChild>
                     <DropdownMenuTrigger asChild>
                         <Button
-                            aria-label={`文本样式：${active?.label ?? '文本'}`}
+                            aria-label={t('shared.markdownEditor.textStyleLabel', {
+                                style: active?.label ?? t('shared.markdownEditor.paragraph'),
+                            })}
                             className="gap-0.5 px-1.5"
                             data-toolbar-item=""
                             disabled={disabled}
@@ -71,7 +76,7 @@ export function HeadingMenu({ activeLevel, disabled, editor, isInTableCell }: He
                         </Button>
                     </DropdownMenuTrigger>
                 </TooltipTrigger>
-                <TooltipContent>文本样式</TooltipContent>
+                <TooltipContent>{t('shared.markdownEditor.textStyle')}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent
                 align="start"

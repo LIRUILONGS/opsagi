@@ -2,6 +2,7 @@ import { useQuery } from '@apollo/client/react';
 import { format } from 'date-fns';
 import { ChevronRight, Clock, Wrench } from 'lucide-react';
 import { memo, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
 
 import type { FlowFragmentFragment, UsageStatsPeriod } from '@/graphql/types';
@@ -62,6 +63,7 @@ type FlowExecution = {
 };
 
 export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
+    const { t } = useTranslation();
     const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
 
     const {
@@ -154,12 +156,12 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
     return (
         <div className="flex flex-col gap-6">
             <ChartCard
-                description="每天新建的会话、任务与子任务"
+                description={t('dashboard.analytics.flows.description')}
                 empty={isSeriesEmpty(flowsChartData)}
                 error={!!flowsByPeriodError && !flowsByPeriodData}
                 height={320}
                 loading={flowsByPeriodLoading && !flowsByPeriodData}
-                title="会话活动趋势"
+                title={t('dashboard.analytics.flows.title')}
             >
                 <BarChart
                     data={flowsChartData}
@@ -214,11 +216,11 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
 
             <div className="grid gap-6 lg:grid-cols-2">
                 <ChartCard
-                    description="每天的工具调用次数"
+                    description={t('dashboard.analytics.toolcalls.description')}
                     empty={isSeriesEmpty(toolcallsChartData)}
                     error={!!toolcallsByPeriodError && !toolcallsByPeriodData}
                     loading={toolcallsByPeriodLoading && !toolcallsByPeriodData}
-                    title="工具调用趋势"
+                    title={t('dashboard.analytics.toolcalls.title')}
                 >
                     <BarChart
                         data={toolcallsChartData}
@@ -253,18 +255,18 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
                         <Bar
                             dataKey="count"
                             fill={CHART_COLORS.bar1}
-                            name="工具调用"
+                            name={t('dashboard.toolcalls')}
                             radius={[4, 4, 0, 0]}
                         />
                     </BarChart>
                 </ChartCard>
 
                 <ChartCard
-                    description="每天处理的输入与输出 Token"
+                    description={t('dashboard.analytics.tokens.description')}
                     empty={isSeriesEmpty(usageChartData)}
                     error={!!usageByPeriodError && !usageByPeriodData}
                     loading={usageByPeriodLoading && !usageByPeriodData}
-                    title="Token 用量趋势"
+                    title={t('dashboard.analytics.tokens.title')}
                 >
                     <AreaChart
                         data={usageChartData}
@@ -301,7 +303,7 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
                             dataKey="tokensIn"
                             fill={CHART_COLORS.area1}
                             fillOpacity={0.3}
-                            name="输入 Token"
+                            name={t('dashboard.tokensIn')}
                             stroke={CHART_COLORS.area1}
                             type="monotone"
                         />
@@ -309,7 +311,7 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
                             dataKey="tokensOut"
                             fill={CHART_COLORS.area2}
                             fillOpacity={0.3}
-                            name="输出 Token"
+                            name={t('dashboard.tokensOut')}
                             stroke={CHART_COLORS.area2}
                             type="monotone"
                         />
@@ -318,12 +320,12 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
             </div>
 
             <ChartCard
-                description="每天的模型花费。使用本地模型时可能接近零，这是正常的。"
+                description={t('dashboard.analytics.cost.description')}
                 empty={isSeriesEmpty(usageChartData)}
                 error={!!usageByPeriodError && !usageByPeriodData}
                 height={240}
                 loading={usageByPeriodLoading && !usageByPeriodData}
-                title="费用趋势"
+                title={t('dashboard.analytics.cost.title')}
             >
                 <AreaChart
                     data={usageChartData}
@@ -360,7 +362,7 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
                         dataKey="costIn"
                         fill={CHART_COLORS.area1}
                         fillOpacity={0.3}
-                        name="输入成本"
+                        name={t('dashboard.costIn')}
                         stroke={CHART_COLORS.area1}
                         type="monotone"
                     />
@@ -368,7 +370,7 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
                         dataKey="costOut"
                         fill={CHART_COLORS.area3}
                         fillOpacity={0.3}
-                        name="输出成本"
+                        name={t('dashboard.costOut')}
                         stroke={CHART_COLORS.area3}
                         type="monotone"
                     />
@@ -377,8 +379,8 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>会话执行明细</CardTitle>
-                    <CardDescription>每个会话的执行时长与工具调用明细</CardDescription>
+                    <CardTitle>{t('dashboard.analytics.execution.title')}</CardTitle>
+                    <CardDescription>{t('dashboard.analytics.execution.description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {executionStatsLoading && !executionStatsData ? (
@@ -391,7 +393,9 @@ export function DashboardAnalytics({ period }: { period: UsageStatsPeriod }) {
                     ) : executionStatsError && !executionStatsData ? (
                         <DashboardError className="py-8" />
                     ) : !deferredExecutionStats.length ? (
-                        <p className="text-muted-foreground py-8 text-center text-sm">该时间段暂无会话执行</p>
+                        <p className="text-muted-foreground py-8 text-center text-sm">
+                            {t('dashboard.analytics.execution.empty')}
+                        </p>
                     ) : (
                         <div
                             className={cn(

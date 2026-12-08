@@ -1,0 +1,21 @@
+{
+    "lib.clipboard.copied": "Copied to clipboard",
+    "lib.clipboard.copyFailed": "Copy failed",
+    "lib.clipboard.resultSummary": "Result",
+    "lib.clipboard.thinkingSummary": "Thinking",
+    "lib.dashboard.loadFailed": "Failed to load",
+    "lib.dashboard.noData": "No data in this period",
+    "lib.dateFormat.monthDayTime": "MMM d HH:mm",
+    "lib.dateFormat.yearMonthDay": "MMM d, yyyy",
+    "lib.dateFormat.yearMonthDayTime": "MMM d, yyyy HH:mm",
+    "lib.flowStatus.created": "Created",
+    "lib.flowStatus.failed": "Failed",
+    "lib.flowStatus.finished": "Finished",
+    "lib.flowStatus.running": "Running",
+    "lib.flowStatus.waiting": "Waiting",
+    "lib.oauth.authenticating": "Authenticating…",
+    "lib.oauth.closing": "Authentication complete. Closing this window…",
+    "lib.oauth.directOpen": "This window was opened directly. Redirecting to the sign-in page…",
+    "lib.oauth.openerError": "Could not reach the parent window. Closing in a few seconds…",
+    "lib.report.noTasks": "No tasks available for this flow."
+}

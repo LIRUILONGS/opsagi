@@ -1,5 +1,6 @@
 import { Copy } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import type { FileNode } from '@/components/shared/file-manager';
 import type { OverwriteConflict } from '@/components/shared/overwrite';
@@ -104,6 +105,7 @@ export function ResourcesCopyDialog({ files, onClose }: ResourcesCopyDialogProps
 }
 
 function ResourcesCopyDialogForm({ files, onClose }: ResourcesCopyDialogFormProps) {
+    const { t } = useTranslation();
     const { copy, isCopying } = useResourcesCopy();
     const { resources } = useResources();
     const isMulti = files.length > 1;
@@ -152,8 +154,14 @@ function ResourcesCopyDialogForm({ files, onClose }: ResourcesCopyDialogFormProp
     // Convention: stay enabled until the first submit, then reflect validity (so an invalid submit surfaces
     // errors instead of a silently-dead button). Mirrors FormSubmitButton's requireValid gate.
     const isSubmitDisabled = form.formState.isSubmitted && !form.formState.isValid;
-    const titleText = isMulti ? `复制 ${files.length} 项` : files[0].isDir ? '复制目录' : '复制资源';
-    const overwriteCtaLabel = isMulti ? `覆盖复制 ${files.length} 项` : '覆盖复制';
+    const titleText = isMulti
+        ? t('resources.copyDialog.titleMulti', { count: files.length })
+        : files[0].isDir
+          ? t('resources.copyDialog.titleDir')
+          : t('resources.copyDialog.titleFile');
+    const overwriteCtaLabel = isMulti
+        ? t('resources.copyDialog.overwriteMulti', { count: files.length })
+        : t('resources.copyDialog.overwriteSingle');
 
     return (
         <>
@@ -165,11 +173,13 @@ function ResourcesCopyDialogForm({ files, onClose }: ResourcesCopyDialogFormProp
                     </DialogTitle>
                     <DialogDescription>
                         {isMulti ? (
-                            <>把所选项目复制到目标目录。</>
+                            <>{t('resources.copyDialog.descriptionMulti')}</>
                         ) : (
-                            <>
-                                把 <code>{files[0].path}</code> 复制到新的路径。
-                            </>
+                            <Trans
+                                components={{ code: <code /> }}
+                                i18nKey="resources.copyDialog.descriptionSingle"
+                                values={{ path: files[0].path }}
+                            />
                         )}
                     </DialogDescription>
                 </DialogHeader>
@@ -185,22 +195,26 @@ function ResourcesCopyDialogForm({ files, onClose }: ResourcesCopyDialogFormProp
                             name="destination"
                             render={({ field }) => (
                                 <FormItem>
-                                    <FormLabel>{isMulti ? '目标目录' : '目标路径'}</FormLabel>
+                                    <FormLabel>
+                                        {isMulti
+                                            ? t('resources.copyDialog.destinationMulti')
+                                            : t('resources.copyDialog.destinationSingle')}
+                                    </FormLabel>
                                     <FormControl>
                                         <Input
                                             {...field}
                                             autoComplete="off"
                                             autoFocus
                                             disabled={isCopying}
-                                            placeholder={isMulti ? '留空表示复制到资源库根目录' : undefined}
+                                            placeholder={
+                                                isMulti ? t('resources.copyDialog.placeholderMulti') : undefined
+                                            }
                                         />
                                     </FormControl>
                                     <FormDescription>
-                                        {isMulti ? (
-                                            <>资源库内的相对目录。留空表示根目录。每项保留其现有文件名。</>
-                                        ) : (
-                                            <>资源库内的相对路径。</>
-                                        )}
+                                        {isMulti
+                                            ? t('resources.dialog.descriptionDirMulti')
+                                            : t('resources.copyDialog.descriptionDirSingle')}
                                     </FormDescription>
                                     <FormMessage />
                                 </FormItem>
@@ -214,7 +228,7 @@ function ResourcesCopyDialogForm({ files, onClose }: ResourcesCopyDialogFormProp
                                 type="button"
                                 variant="outline"
                             >
-                                取消
+                                {t('resources.common.cancel')}
                             </Button>
                             <OverwriteButtons
                                 isDisabled={isSubmitDisabled}
@@ -224,7 +238,7 @@ function ResourcesCopyDialogForm({ files, onClose }: ResourcesCopyDialogFormProp
                                 }}
                                 overwriteLabel={overwriteCtaLabel}
                                 primaryIcon={Copy}
-                                primaryLabel="复制"
+                                primaryLabel={t('resources.copyDialog.primary')}
                                 primaryType="submit"
                             />
                         </div>

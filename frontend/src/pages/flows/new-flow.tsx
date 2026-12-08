@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { AppHeader, AppHeaderContent, AppHeaderTitle } from '@/components/layouts/app/app-header';
@@ -10,6 +11,7 @@ import { useFlows } from '@/providers/flows-provider';
 import { useProviders } from '@/providers/providers-provider';
 
 function NewFlow() {
+    const { t } = useTranslation();
     const navigate = useNavigate();
 
     const { selectedProvider } = useProviders();
@@ -44,15 +46,15 @@ function NewFlow() {
         <>
             <AppHeader>
                 <AppHeaderContent>
-                    <AppHeaderTitle>新建会话</AppHeaderTitle>
+                    <AppHeaderTitle>{t('flows.newSession')}</AppHeaderTitle>
                 </AppHeaderContent>
             </AppHeader>
             <div className="flex min-h-[calc(100dvh-3rem)] items-center justify-center p-4">
                 <Card className="w-full max-w-2xl">
                     <CardContent className="flex flex-col gap-4 pt-6">
                         <div className="flex flex-col gap-2 text-center">
-                            <h2 className="text-2xl font-semibold">新建会话</h2>
-                            <p className="text-muted-foreground">描述要诊断的故障，或要优化的服务</p>
+                            <h2 className="text-2xl font-semibold">{t('flows.newSession')}</h2>
+                            <p className="text-muted-foreground">{t('flows.new.subtitle')}</p>
                         </div>
                         <Tabs
                             onValueChange={(value) => setFlowType(value as 'assistant' | 'automation')}
@@ -63,13 +65,13 @@ function NewFlow() {
                                     disabled={isLoading}
                                     value="automation"
                                 >
-                                    自动化
+                                    {t('flows.tabs.automation')}
                                 </TabsTrigger>
                                 <TabsTrigger
                                     disabled={isLoading}
                                     value="assistant"
                                 >
-                                    助手
+                                    {t('flows.tabs.assistant')}
                                 </TabsTrigger>
                             </TabsList>
                         </Tabs>
@@ -82,9 +84,9 @@ function NewFlow() {
                             placeholder={
                                 !isLoading
                                     ? flowType === 'automation'
-                                        ? '描述要诊断的故障，或要优化的服务…'
-                                        : '需要我帮你做什么？'
-                                    : '正在创建会话…'
+                                        ? t('flows.form.placeholder')
+                                        : t('flows.form.assistantPlaceholder')
+                                    : t('flows.form.creating')
                             }
                         />
                     </CardContent>

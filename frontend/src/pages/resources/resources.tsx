@@ -1,5 +1,6 @@
 import { ColumnsSettings, Copy, FileSymlink, Folder, FolderPlus, FolderUp, Search, Upload, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { OverwriteConflict } from '@/components/shared/overwrite';
@@ -30,7 +31,6 @@ import {
     type FileNode,
     formatModifiedAbsolute,
     formatModifiedRelative,
-    pluralizeItems,
 } from '@/components/shared/file-manager';
 import { OverwriteDialog, useOverwrite } from '@/components/shared/overwrite';
 import { Button } from '@/components/ui/button';
@@ -66,6 +66,7 @@ import { saveViewOptions } from '@/lib/view-options-storage';
 import { useResources } from '@/providers/resources-provider';
 
 function Resources() {
+    const { t } = useTranslation();
     const { error, isInitialLoading, refetch, resources } = useResources();
     const search = useResourcesSearch();
 
@@ -182,35 +183,41 @@ function Resources() {
         [dndMoveAction],
     );
 
-    const handleCopyPath = useCallback(async (file: FileNode) => {
-        const wasCopied = await copyToClipboard(file.path);
+    const handleCopyPath = useCallback(
+        async (file: FileNode) => {
+            const wasCopied = await copyToClipboard(file.path);
 
-        if (wasCopied) {
-            toast.success('路径已复制');
+            if (wasCopied) {
+                toast.success(t('resources.pathCopied'));
 
-            return;
-        }
+                return;
+            }
 
-        toast.error('复制路径失败');
-    }, []);
+            toast.error(t('resources.copyPathFailed'));
+        },
+        [t],
+    );
 
     // Join the selected paths with `\n` so the result pastes as a clean
     // newline-separated list into the agent chat, a shell command, or notes.
-    const handleBulkCopyPaths = useCallback(async (paths: string[]) => {
-        if (paths.length === 0) {
-            return;
-        }
+    const handleBulkCopyPaths = useCallback(
+        async (paths: string[]) => {
+            if (paths.length === 0) {
+                return;
+            }
 
-        const wasCopied = await copyToClipboard(paths.join('\n'));
+            const wasCopied = await copyToClipboard(paths.join('\n'));
 
-        if (wasCopied) {
-            toast.success(`${paths.length} ${pluralizeItems(paths.length)}已复制到剪贴板`);
+            if (wasCopied) {
+                toast.success(t('resources.bulkCopyPathsSuccess', { count: paths.length }));
 
-            return;
-        }
+                return;
+            }
 
-        toast.error('复制路径失败');
-    }, []);
+            toast.error(t('resources.copyPathFailed'));
+        },
+        [t],
+    );
 
     /**
      * "Open" gesture — fires on double-click or Enter for a file row.
@@ -266,7 +273,7 @@ function Resources() {
                 appliesToFiles: false,
                 icon: FolderPlus,
                 id: 'resources-mkdir-here',
-                label: '新建目录',
+                label: t('resources.action.newFolder'),
                 onSelect: handleMkdirHere,
                 separatorBefore: true,
             },
@@ -275,14 +282,14 @@ function Resources() {
                 appliesToFiles: false,
                 icon: Upload,
                 id: 'resources-upload-here',
-                label: '上传文件',
+                label: t('resources.action.uploadFiles'),
                 onSelect: handleUploadHere,
             },
             {
                 appliesToDirs: true,
                 icon: FileSymlink,
                 id: 'resources-rename',
-                label: '重命名或移动',
+                label: t('resources.action.renameOrMove'),
                 onSelect: (file) => setFilesToMove([file]),
                 separatorBefore: true,
             },
@@ -290,12 +297,12 @@ function Resources() {
                 appliesToDirs: true,
                 icon: Copy,
                 id: 'resources-copy',
-                label: '复制到…',
+                label: t('resources.action.copyTo'),
                 onSelect: (file) => setFilesToCopy([file]),
             },
             deleteAction(deletion.requestDelete),
         ],
-        [deletion.requestDelete, handleCopyPath, handleMkdirHere, handleUploadHere],
+        [deletion.requestDelete, handleCopyPath, handleMkdirHere, handleUploadHere, t],
     );
 
     // Bulk-action set, rendered in the bulk-actions bar when at least one row
@@ -320,17 +327,17 @@ function Resources() {
             {
                 icon: FolderPlus,
                 id: 'resources-empty-mkdir',
-                label: '新建目录',
+                label: t('resources.action.newFolder'),
                 onSelect: () => setIsMkdirOpen(true),
             },
             {
                 icon: Upload,
                 id: 'resources-empty-upload',
-                label: '上传文件',
+                label: t('resources.action.uploadFiles'),
                 onSelect: upload.openFilePicker,
             },
         ],
-        [upload.openFilePicker],
+        [t, upload.openFilePicker],
     );
 
     const handleDeleteDialogOpenChange = useCallback(
@@ -345,21 +352,23 @@ function Resources() {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<Folder className="size-4 shrink-0" />}>资源</AppHeaderTitle>
+                <AppHeaderTitle icon={<Folder className="size-4 shrink-0" />}>{t('resources.title')}</AppHeaderTitle>
             </AppHeaderContent>
             <AppHeaderActions>
                 <AppHeaderAction
                     disabled={upload.isUploading}
                     icon={<FolderPlus />}
-                    label="新建文件夹"
+                    label={t('resources.action.newFolderButton')}
                     onClick={() => setIsMkdirOpen(true)}
                     variant="outline"
                 />
                 <AppHeaderAction
-                    aria-label={upload.isUploading ? '正在上传…' : '上传文件'}
+                    aria-label={
+                        upload.isUploading ? t('resources.action.uploading') : t('resources.action.uploadFiles')
+                    }
                     disabled={upload.isUploading}
                     icon={upload.isUploading ? <Spinner variant="circle" /> : <Upload />}
-                    label={upload.isUploading ? '正在上传…' : '上传文件'}
+                    label={upload.isUploading ? t('resources.action.uploading') : t('resources.action.uploadFiles')}
                     onClick={upload.openFilePicker}
                     variant="secondary"
                 />
@@ -371,13 +380,13 @@ function Resources() {
 
     const noResourcesState = (
         <FileDropZone
-            actionLabel="上传文件"
-            description="上传文档，OpsAGI 的智能体在会话中可以引用它们。也可以直接把文件拖到面板里。"
-            hint="单个文件最大 300 MB · 每次上传最大 2 GB"
+            actionLabel={t('resources.action.uploadFiles')}
+            description={t('resources.empty.description')}
+            hint={t('resources.empty.hint')}
             isDragging={isDragging}
             isUploading={upload.isUploading}
             onBrowse={upload.openFilePicker}
-            title="还没有资源"
+            title={t('resources.empty.title')}
         />
     );
 
@@ -387,9 +396,13 @@ function Resources() {
                 <EmptyMedia variant="icon">
                     <Search />
                 </EmptyMedia>
-                <EmptyTitle>没有匹配</EmptyTitle>
+                <EmptyTitle>{t('resources.noMatches.title')}</EmptyTitle>
                 <EmptyDescription>
-                    没有匹配的资源 <code>{search.debouncedQuery.trim()}</code>，换个搜索词试试。
+                    <Trans
+                        components={{ code: <code /> }}
+                        i18nKey="resources.noMatches.description"
+                        values={{ query: search.debouncedQuery.trim() }}
+                    />
                 </EmptyDescription>
             </EmptyHeader>
         </Empty>
@@ -404,7 +417,7 @@ function Resources() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="资源加载失败"
+                        title={t('resources.loadFailed')}
                     />
                 </div>
             </>
@@ -433,7 +446,7 @@ function Resources() {
                     <div className="bg-primary/10 border-primary pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-lg border-2 border-dashed">
                         <div className="text-link flex flex-col items-center gap-2">
                             <FolderUp className="size-8" />
-                            <span className="text-sm font-medium">拖拽文件到此上传</span>
+                            <span className="text-sm font-medium">{t('resources.dragOverlay.dropHint')}</span>
                         </div>
                     </div>
                 )}
@@ -441,17 +454,17 @@ function Resources() {
                 <div className="flex items-center gap-2">
                     <InputGroup className="max-w-sm flex-1">
                         <InputGroupInput
-                            aria-label="搜索资源"
+                            aria-label={t('resources.search.label')}
                             autoComplete="off"
                             onChange={(event) => search.setQuery(event.target.value)}
-                            placeholder="搜索资源…"
+                            placeholder={t('resources.search.placeholder')}
                             type="text"
                             value={search.rawQuery}
                         />
                         {search.rawQuery ? (
                             <InputGroupAddon align="inline-end">
                                 <InputGroupButton
-                                    aria-label="清空资源搜索"
+                                    aria-label={t('resources.search.clear')}
                                     onClick={search.resetSearch}
                                     type="button"
                                 >
@@ -463,7 +476,7 @@ function Resources() {
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button
-                                aria-label="列设置"
+                                aria-label={t('resources.columns.label')}
                                 className="ml-auto"
                                 size="icon"
                                 variant="outline"
@@ -477,14 +490,14 @@ function Resources() {
                                 onCheckedChange={() => toggleViewOption('isSizeVisible')}
                                 onSelect={(event) => event.preventDefault()}
                             >
-                                大小
+                                {t('resources.columns.size')}
                             </DropdownMenuCheckboxItem>
                             <DropdownMenuCheckboxItem
                                 checked={viewOptions.isModifiedVisible}
                                 onCheckedChange={() => toggleViewOption('isModifiedVisible')}
                                 onSelect={(event) => event.preventDefault()}
                             >
-                                修改时间
+                                {t('resources.columns.modified')}
                             </DropdownMenuCheckboxItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuCheckboxItem
@@ -492,7 +505,7 @@ function Resources() {
                                 onCheckedChange={() => toggleViewOption('isFoldersFirst')}
                                 onSelect={(event) => event.preventDefault()}
                             >
-                                目录优先
+                                {t('resources.columns.foldersFirst')}
                             </DropdownMenuCheckboxItem>
                             <DropdownMenuCheckboxItem
                                 checked={viewOptions.isModifiedRelative}
@@ -500,7 +513,7 @@ function Resources() {
                                 onCheckedChange={() => toggleViewOption('isModifiedRelative')}
                                 onSelect={(event) => event.preventDefault()}
                             >
-                                相对时间
+                                {t('resources.columns.relativeTime')}
                             </DropdownMenuCheckboxItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -549,13 +562,17 @@ function Resources() {
                 />
 
                 <ConfirmationDialog
-                    confirmText="删除"
+                    confirmText={t('resources.common.delete')}
                     handleConfirm={deletion.confirmDelete}
                     handleOpenChange={handleDeleteDialogOpenChange}
                     isOpen={!!deletion.fileToDelete}
                     itemName={deletion.fileToDelete?.name}
-                    itemType={deletion.fileToDelete?.isDir ? '目录' : '资源'}
-                    title={deletion.fileToDelete?.isDir ? '删除目录' : '删除资源'}
+                    itemType={
+                        deletion.fileToDelete?.isDir ? t('resources.common.directory') : t('resources.common.resource')
+                    }
+                    title={
+                        deletion.fileToDelete?.isDir ? t('resources.delete.titleDir') : t('resources.delete.titleFile')
+                    }
                 />
             </div>
         </>

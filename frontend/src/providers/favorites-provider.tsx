@@ -9,6 +9,7 @@ import {
     useMemo,
     useOptimistic,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import {
@@ -39,6 +40,7 @@ const FavoritesContext = createContext<FavoritesContextValue | undefined>(undefi
 const FAVORITES_STORAGE_KEY = 'favorites';
 
 export function FavoritesProvider({ children }: FavoritesProviderProps) {
+    const { t } = useTranslation();
     const { authInfo, isAuthenticated } = useUser();
 
     const shouldFetchPreferences = Boolean(authInfo && authInfo.type !== 'guest' && isAuthenticated());
@@ -149,15 +151,15 @@ export function FavoritesProvider({ children }: FavoritesProviderProps) {
                         variables: { flowId: id },
                     });
                 } catch (error) {
-                    const errorMessage = error instanceof Error ? error.message : '收藏失败';
-                    toast.error('收藏失败', {
+                    const errorMessage = error instanceof Error ? error.message : t('providers.favorites.addFailed');
+                    toast.error(t('providers.favorites.addFailed'), {
                         description: errorMessage,
                     });
                     Log.error('Error adding favorite flow:', error);
                 }
             });
         },
-        [addFavoriteFlowMutation, applyOptimisticFavorite],
+        [addFavoriteFlowMutation, applyOptimisticFavorite, t],
     );
 
     const removeFavoriteFlow = useCallback(
@@ -173,15 +175,15 @@ export function FavoritesProvider({ children }: FavoritesProviderProps) {
                         variables: { flowId: id },
                     });
                 } catch (error) {
-                    const errorMessage = error instanceof Error ? error.message : '取消收藏失败';
-                    toast.error('取消收藏失败', {
+                    const errorMessage = error instanceof Error ? error.message : t('providers.favorites.removeFailed');
+                    toast.error(t('providers.favorites.removeFailed'), {
                         description: errorMessage,
                     });
                     Log.error('Error removing favorite flow:', error);
                 }
             });
         },
-        [applyOptimisticFavorite, deleteFavoriteFlowMutation],
+        [applyOptimisticFavorite, deleteFavoriteFlowMutation, t],
     );
 
     const toggleFavoriteFlow = useCallback(

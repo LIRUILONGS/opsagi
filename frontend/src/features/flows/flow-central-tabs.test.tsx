@@ -5,6 +5,11 @@ import userEvent from '@testing-library/user-event';
 import { BrowserRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import i18n from '@/lib/i18n';
+
+const automationTab = i18n.t('flows.tabs.automation');
+const overviewTab = i18n.t('flows.tabs.overview');
+
 vi.mock('@/providers/flow-provider', () => ({
     useFlow: () => ({ flowData: { messageLogs: [{ id: '1' }] }, isLoading: false }),
 }));
@@ -50,11 +55,11 @@ describe('FlowCentralTabs', () => {
         const entriesBefore = window.history.length;
 
         await userEvent.tab();
-        expect(screen.getByRole('tab', { name: '自动化' })).toHaveFocus();
+        expect(screen.getByRole('tab', { name: automationTab })).toHaveFocus();
 
         await userEvent.keyboard('{ArrowRight}{ArrowRight}');
 
-        expect(screen.getByRole('tab', { name: '概览' })).toHaveFocus();
+        expect(screen.getByRole('tab', { name: overviewTab })).toHaveFocus();
         expect(search()).toContain('tab=automation');
         expect(window.history.length).toBe(entriesBefore);
         expect(screen.queryByTestId('panel-dashboard')).not.toBeInTheDocument();

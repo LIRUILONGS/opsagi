@@ -1,5 +1,6 @@
 import { ListCheck, ListTodo } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { SubtaskFragmentFragment } from '@/graphql/types';
 
@@ -15,6 +16,7 @@ interface FlowSubtaskProps {
 }
 
 function FlowSubtask({ searchValue = '', subtask }: FlowSubtaskProps) {
+    const { t } = useTranslation();
     const { description, id, result, status, title } = subtask;
     const [isDetailsVisible, setIsDetailsVisible] = useState(false);
     const hasDetails = description || result;
@@ -75,7 +77,9 @@ function FlowSubtask({ searchValue = '', subtask }: FlowSubtaskProps) {
                             className="cursor-pointer hover:underline"
                             onClick={() => setIsDetailsVisible(!isDetailsVisible)}
                         >
-                            {isDetailsVisible ? '收起详情' : '展开详情'}
+                            {isDetailsVisible
+                                ? t('flows.messages.details.collapse')
+                                : t('flows.messages.details.expand')}
                         </div>
                         {isDetailsVisible && (
                             <div className="mt-4 flex flex-col gap-4">

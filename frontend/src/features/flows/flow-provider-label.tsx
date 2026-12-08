@@ -1,4 +1,5 @@
 import { AlertCircle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { ProviderIcon } from '@/components/icons/provider-icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -12,6 +13,7 @@ interface FlowProviderLabelProps {
 }
 
 export function FlowProviderLabel({ isOwnFlow, provider, providers }: FlowProviderLabelProps) {
+    const { t } = useTranslation();
     const isMissing = isOwnFlow && isProviderMissing(provider, providers);
 
     return (
@@ -33,13 +35,13 @@ export function FlowProviderLabel({ isOwnFlow, provider, providers }: FlowProvid
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <AlertCircle
-                            aria-label="不可用"
+                            aria-label={t('flows.unavailable')}
                             className="text-destructive size-4 shrink-0 cursor-pointer"
                             role="img"
                             tabIndex={0}
                         />
                     </TooltipTrigger>
-                    <TooltipContent>不可用</TooltipContent>
+                    <TooltipContent>{t('flows.unavailable')}</TooltipContent>
                 </Tooltip>
             )}
         </div>

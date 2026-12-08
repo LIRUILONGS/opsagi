@@ -14,6 +14,7 @@ import {
     Undo,
 } from 'lucide-react';
 import { memo, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Separator } from '@/components/ui/separator';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -182,6 +183,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
     disabled,
     editor,
 }: MarkdownEditorToolbarProps) {
+    const { t } = useTranslation();
     // tiptap v3's useEditor does NOT re-render on every transaction, so reading editor.isActive/can() inline
     // would leave the toolbar stale on selection-only moves (click into a bold word → Bold stays unlit).
     // useEditorState re-runs this selector per transaction and re-renders only when a value flips.
@@ -234,7 +236,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
     return (
         <TooltipProvider delayDuration={400}>
             <div
-                aria-label="格式"
+                aria-label={t('shared.markdownEditor.format')}
                 className={cn(
                     'bg-muted/40 order-last flex items-center border-t px-1 py-1',
                     'md:order-first md:border-t-0 md:border-b',
@@ -269,7 +271,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                     >
                         <ToolbarToggle
                             disabled={disabled || !state.canBold}
-                            label="加粗"
+                            label={t('shared.markdownEditor.bold')}
                             onPressedChange={() => editor.chain().focus().toggleBold().run()}
                             pressed={state.isBold}
                             shortcut={shortcutFor('B')}
@@ -278,7 +280,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                         </ToolbarToggle>
                         <ToolbarToggle
                             disabled={disabled || !state.canItalic}
-                            label="斜体"
+                            label={t('shared.markdownEditor.italic')}
                             onPressedChange={() => editor.chain().focus().toggleItalic().run()}
                             pressed={state.isItalic}
                             shortcut={shortcutFor('I')}
@@ -287,7 +289,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                         </ToolbarToggle>
                         <ToolbarToggle
                             disabled={disabled || !state.canStrike}
-                            label="删除线"
+                            label={t('shared.markdownEditor.strikethrough')}
                             onPressedChange={() => editor.chain().focus().toggleStrike().run()}
                             pressed={state.isStrike}
                         >
@@ -295,7 +297,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                         </ToolbarToggle>
                         <ToolbarToggle
                             disabled={disabled || !state.canCode}
-                            label="行内代码"
+                            label={t('shared.markdownEditor.inlineCode')}
                             onPressedChange={() => editor.chain().focus().toggleCode().run()}
                             pressed={state.isCode}
                         >
@@ -344,7 +346,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                     >
                         <ToolbarToggle
                             disabled={disabled || !state.canBlockquote}
-                            label="引用"
+                            label={t('shared.markdownEditor.blockquote')}
                             onPressedChange={() => editor.chain().focus().toggleBlockquote().run()}
                             pressed={state.isBlockquote}
                         >
@@ -352,7 +354,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                         </ToolbarToggle>
                         <ToolbarToggle
                             disabled={disabled || state.isInTableCell}
-                            label="代码块"
+                            label={t('shared.markdownEditor.codeBlock')}
                             onPressedChange={() => editor.chain().focus().toggleCodeBlock().run()}
                             pressed={state.isCodeBlock}
                         >
@@ -364,7 +366,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                         />
                         <ToolbarButton
                             disabled={disabled || state.isInTableCell}
-                            label="分割线"
+                            label={t('shared.markdownEditor.horizontalRule')}
                             onClick={() => editor.chain().focus().setHorizontalRule().run()}
                         >
                             <Minus />
@@ -378,7 +380,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
 
                     <ToolbarButton
                         disabled={disabled}
-                        label="清除格式"
+                        label={t('shared.markdownEditor.clearFormatting')}
                         onClick={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}
                     >
                         <RemoveFormatting />
@@ -396,7 +398,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                 >
                     <ToolbarButton
                         disabled={disabled || !state.canUndo}
-                        label="撤销"
+                        label={t('shared.markdownEditor.undo')}
                         onClick={() => editor.chain().focus().undo().run()}
                         shortcut={shortcutFor('Z')}
                     >
@@ -404,7 +406,7 @@ export const MarkdownEditorToolbar = memo(function MarkdownEditorToolbar({
                     </ToolbarButton>
                     <ToolbarButton
                         disabled={disabled || !state.canRedo}
-                        label="重做"
+                        label={t('shared.markdownEditor.redo')}
                         onClick={() => editor.chain().focus().redo().run()}
                         shortcut={shiftShortcutFor('Z')}
                     >

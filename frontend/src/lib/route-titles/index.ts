@@ -6,6 +6,7 @@ import {
     KnowledgeDocumentDocument,
     SettingsProvidersDocument,
 } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 import { formatPromptLabel } from '@/lib/prompt-labels';
 
 import { apolloTitle } from './apollo-title';
@@ -34,66 +35,74 @@ export type TitleResolver = ((params: RouteParams) => string) | ComponentType<{ 
  * from this registry onto the matching <Route>.
  */
 export const routeTitles = {
-    account: { title: '账户' },
-    apiTokens: { title: 'API 令牌' },
-    credentials: { title: '凭据' },
-    dashboard: { title: '概览' },
+    account: { title: i18n.t('misc.nav.account') },
+    apiTokens: { title: i18n.t('misc.nav.apiTokens') },
+    credentials: { title: i18n.t('misc.nav.credentials') },
+    dashboard: { title: i18n.t('misc.nav.overview') },
     flow: {
         title: apolloTitle({
             document: FlowDocument,
             select: (data, { flowId }) =>
-                data?.flow?.title && flowId ? `会话 #${flowId} — ${data.flow.title}` : '会话',
+                data?.flow?.title && flowId
+                    ? i18n.t('misc.title.sessionWithId', { id: flowId, title: data.flow.title })
+                    : i18n.t('misc.title.session'),
             variables: ({ flowId }) => (flowId ? { id: flowId } : null),
         }),
     },
-    flowReport: { title: '会话报告' },
-    flows: { title: '会话' },
+    flowReport: { title: i18n.t('misc.title.sessionReport') },
+    flows: { title: i18n.t('misc.title.session') },
     knowledge: {
         title: apolloTitle({
             document: KnowledgeDocumentDocument,
             select: (data, { knowledgeId }) =>
-                knowledgeId === 'new' ? '新建知识' : data?.knowledgeDocument?.question || '知识',
+                knowledgeId === 'new'
+                    ? i18n.t('misc.title.newKnowledge')
+                    : data?.knowledgeDocument?.question || i18n.t('misc.title.knowledge'),
             variables: ({ knowledgeId }) => (!knowledgeId || knowledgeId === 'new' ? null : { id: knowledgeId }),
         }),
     },
-    knowledges: { title: '知识库' },
-    login: { title: '登录' },
-    newFlow: { title: '新建会话' },
+    knowledges: { title: i18n.t('misc.title.knowledges') },
+    login: { title: i18n.t('misc.title.login') },
+    newFlow: { title: i18n.t('misc.title.newSession') },
     oauth: { title: 'OAuth' },
     prompt: {
-        title: (params: RouteParams) => (params.promptId ? formatPromptLabel(params.promptId) : '提示词'),
+        title: (params: RouteParams) =>
+            params.promptId ? formatPromptLabel(params.promptId) : i18n.t('misc.title.prompt'),
     },
-    prompts: { title: '提示词模板' },
+    prompts: { title: i18n.t('misc.nav.prompts') },
 
     provider: {
         title: apolloTitle({
             document: SettingsProvidersDocument,
             select: (data, { providerId }) => {
                 if (providerId === 'new') {
-                    return '新建提供商';
+                    return i18n.t('misc.title.newProvider');
                 }
 
                 const provider = data?.settingsProviders.userDefined?.find(
                     (candidate) => String(candidate.id) === providerId,
                 );
 
-                return provider?.name || '提供商';
+                return provider?.name || i18n.t('misc.title.provider');
             },
             variables: ({ providerId }) => (providerId === 'new' ? null : {}),
         }),
     },
 
-    providers: { title: '模型提供商' },
+    providers: { title: i18n.t('misc.nav.providers') },
 
-    resources: { title: '资源' },
+    resources: { title: i18n.t('misc.title.resources') },
 
     template: {
         title: apolloTitle({
             document: FlowTemplateDocument,
-            select: (data, { templateId }) => (templateId === 'new' ? '新建模板' : data?.flowTemplate?.title || '模板'),
+            select: (data, { templateId }) =>
+                templateId === 'new'
+                    ? i18n.t('misc.title.newTemplate')
+                    : data?.flowTemplate?.title || i18n.t('misc.title.template'),
             variables: ({ templateId }) => (!templateId || templateId === 'new' ? null : { templateId }),
         }),
     },
 
-    templates: { title: '模板' },
+    templates: { title: i18n.t('misc.title.template') },
 } as const satisfies Record<string, RouteTitleHandle>;

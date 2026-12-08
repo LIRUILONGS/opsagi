@@ -4,6 +4,7 @@ import { useMutation } from '@apollo/client/react';
 import { Ellipsis, Eye, GitFork, Pause, Pencil, PencilLine, Plus, Star, Trash } from 'lucide-react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -47,31 +48,32 @@ import { useProviders } from '@/providers/providers-provider';
 
 const statusConfig: Record<
     StatusType,
-    { label: string; variant: 'default' | 'destructive' | 'outline' | 'secondary' }
+    { labelKey: string; variant: 'default' | 'destructive' | 'outline' | 'secondary' }
 > = {
     [StatusType.Created]: {
-        label: '已创建',
+        labelKey: 'status.created',
         variant: 'outline',
     },
     [StatusType.Failed]: {
-        label: '失败',
+        labelKey: 'status.failed',
         variant: 'outline',
     },
     [StatusType.Finished]: {
-        label: '已完成',
+        labelKey: 'status.finished',
         variant: 'secondary',
     },
     [StatusType.Running]: {
-        label: '运行中',
+        labelKey: 'status.running',
         variant: 'outline',
     },
     [StatusType.Waiting]: {
-        label: '等待中',
+        labelKey: 'status.waiting',
         variant: 'outline',
     },
 };
 
 function Flows() {
+    const { t } = useTranslation('flows');
     const navigate = useNavigate();
     const location = useLocation();
     const { deleteFlow, finishFlow, flows, flowsError, isLoading, refetch } = useFlows();
@@ -143,14 +145,14 @@ function Flows() {
             });
 
             if (data?.renameFlow === ResultType.Success) {
-                toast.success('已重命名');
+                toast.success(t('flows.renameSuccess'));
                 setEditingFlowId(null);
             }
         } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : '重命名失败';
+            const errorMessage = error instanceof Error ? error.message : t('flows.renameFailed');
             toast.error(errorMessage);
         }
-    }, [editingFlowId, renameFlowMutation]);
+    }, [editingFlowId, renameFlowMutation, t]);
 
     const handleFlowRenameCancel = useCallback(() => {
         setEditingFlowId(null);
@@ -208,7 +210,7 @@ function Flows() {
                                     inputRef={editingInputRef}
                                     onCancel={handleFlowRenameCancel}
                                     onSave={handleFlowRenameSave}
-                                    placeholder="会话标题"
+                                    placeholder={t('flows.titlePlaceholder')}
                                 />
                             </div>
                         );
@@ -220,7 +222,7 @@ function Flows() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="标题"
+                        title={t('flows.column.title')}
                     />
                 ),
                 meta: { searchable: true },
@@ -239,14 +241,14 @@ function Flows() {
                                 className="size-3"
                                 status={status}
                             />
-                            {config.label}
+                            {t(config.labelKey)}
                         </Badge>
                     );
                 },
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="状态"
+                        title={t('flows.column.status')}
                     />
                 ),
                 maxSize: 130,
@@ -271,7 +273,7 @@ function Flows() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="提供商"
+                        title={t('flows.column.provider')}
                     />
                 ),
                 id: 'provider',
@@ -297,7 +299,7 @@ function Flows() {
                     const terminals = flow.terminals || [];
 
                     if (terminals.length === 0) {
-                        return <span className="text-muted-foreground text-sm">无终端</span>;
+                        return <span className="text-muted-foreground text-sm">{t('flows.column.noTerminal')}</span>;
                     }
 
                     const isAnyConnected = terminals.some((t: TerminalFragmentFragment) => t.connected);
@@ -336,7 +338,7 @@ function Flows() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="终端"
+                        title={t('flows.column.terminal')}
                     />
                 ),
                 id: 'terminals',
@@ -361,11 +363,11 @@ function Flows() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="创建时间"
+                        title={t('flows.column.createdAt')}
                     />
                 ),
                 maxSize: 170,
-                meta: { columnMenuLabel: '创建时间' },
+                meta: { columnMenuLabel: t('flows.column.createdAt') },
                 minSize: 128,
                 size: 136,
                 sortingFn: (rowA, rowB) => {
@@ -385,11 +387,11 @@ function Flows() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="更新时间"
+                        title={t('flows.column.updatedAt')}
                     />
                 ),
                 maxSize: 170,
-                meta: { columnMenuLabel: '更新时间' },
+                meta: { columnMenuLabel: t('flows.column.updatedAt') },
                 minSize: 128,
                 size: 136,
                 sortingFn: (rowA, rowB) => {
@@ -408,7 +410,7 @@ function Flows() {
                         <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                             {canToggleFavorite(flow) && (
                                 <Toggle
-                                    aria-label="切换收藏"
+                                    aria-label={t('flows.action.toggleFavorite')}
                                     className="border-none data-[state=on]:bg-transparent data-[state=on]:*:[svg]:fill-yellow-500 data-[state=on]:*:[svg]:stroke-yellow-500"
                                     onClick={async (event) => {
                                         event.stopPropagation();
@@ -424,7 +426,7 @@ function Flows() {
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button
-                                        aria-label="打开菜单"
+                                        aria-label={t('flows.action.openMenu')}
                                         className="size-8 p-0"
                                         onClick={(e) => e.stopPropagation()}
                                         variant="ghost"
@@ -439,11 +441,11 @@ function Flows() {
                                 >
                                     <DropdownMenuItem onClick={() => handleFlowOpen(flow.id)}>
                                         <Eye />
-                                        视图
+                                        {t('flows.action.view')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem onClick={() => handleFlowRenameStart(flow)}>
                                         <PencilLine className="size-3" />
-                                        重命名
+                                        {t('flows.action.rename')}
                                     </DropdownMenuItem>
                                     {isRunning && (
                                         <DropdownMenuItem
@@ -453,12 +455,12 @@ function Flows() {
                                             {finishingFlowIds.has(flow.id) ? (
                                                 <>
                                                     <Spinner variant="circle" />
-                                                    Finishing...
+                                                    {t('flows.action.finishing')}
                                                 </>
                                             ) : (
                                                 <>
                                                     <Pause />
-                                                    结束
+                                                    {t('flows.action.finish')}
                                                 </>
                                             )}
                                         </DropdownMenuItem>
@@ -471,12 +473,12 @@ function Flows() {
                                         {deletingFlowIds.has(flow.id) ? (
                                             <>
                                                 <Spinner variant="circle" />
-                                                Deleting...
+                                                {t('flows.action.deleting')}
                                             </>
                                         ) : (
                                             <>
                                                 <Trash />
-                                                删除
+                                                {t('flows.action.delete')}
                                             </>
                                         )}
                                     </DropdownMenuItem>
@@ -509,6 +511,7 @@ function Flows() {
             handleFlowRenameStart,
             isFavoriteFlow,
             isRenameLoading,
+            t,
             toggleFavoriteFlow,
         ],
     );
@@ -523,18 +526,18 @@ function Flows() {
                         <>
                             <ContextMenuItem onClick={async () => toggleFavoriteFlow(flow.id)}>
                                 <Star />
-                                {isFavoriteFlow(flow.id) ? '取消收藏' : '加入收藏'}
+                                {isFavoriteFlow(flow.id) ? t('flows.action.removeFavorite') : t('flows.action.addFavorite')}
                             </ContextMenuItem>
                             <ContextMenuSeparator />
                         </>
                     )}
                     <ContextMenuItem onClick={() => handleFlowOpen(flow.id)}>
                         <Eye />
-                        视图
+                        {t('flows.action.view')}
                     </ContextMenuItem>
                     <ContextMenuItem onClick={() => handleFlowRenameStart(flow)}>
                         <Pencil />
-                        重命名
+                        {t('flows.action.rename')}
                     </ContextMenuItem>
 
                     {isRunning && (
@@ -543,7 +546,7 @@ function Flows() {
                             onClick={() => handleFlowFinish(flow)}
                         >
                             <Pause />
-                            {finishingFlowIds.has(flow.id) ? 'Finishing...' : 'Finish'}
+                            {finishingFlowIds.has(flow.id) ? t('flows.action.finishing') : t('flows.action.finish')}
                         </ContextMenuItem>
                     )}
                     <ContextMenuSeparator />
@@ -552,7 +555,7 @@ function Flows() {
                         onClick={() => handleFlowDeleteDialogOpen(flow)}
                     >
                         <Trash />
-                        {deletingFlowIds.has(flow.id) ? '正在删除…' : '删除'}
+                        {deletingFlowIds.has(flow.id) ? t('flows.action.deleting') : t('flows.action.delete')}
                     </ContextMenuItem>
                 </>
             );
@@ -566,6 +569,7 @@ function Flows() {
             handleFlowOpen,
             handleFlowRenameStart,
             isFavoriteFlow,
+            t,
             toggleFavoriteFlow,
         ],
     );
@@ -582,12 +586,12 @@ function Flows() {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<GitFork className="size-4 shrink-0" />}>会话</AppHeaderTitle>
+                <AppHeaderTitle icon={<GitFork className="size-4 shrink-0" />}>{t('flows.session')}</AppHeaderTitle>
             </AppHeaderContent>
             <AppHeaderActions>
                 <AppHeaderAction
                     icon={<Plus />}
-                    label="新建会话"
+                    label={t('flows.newSession')}
                     onClick={() => navigate(routes.newFlow)}
                     variant="secondary"
                 />
@@ -601,8 +605,8 @@ function Flows() {
                 {pageHeader}
                 <div className="flex flex-1 flex-col gap-4 p-4">
                     <LoadingState
-                        description="正在读取会话列表"
-                        title="加载中…"
+                        description={t('flows.loading.description')}
+                        title={t('flows.loading.title')}
                     />
                 </div>
             </>
@@ -618,7 +622,7 @@ function Flows() {
                     <ErrorState
                         message={flowsError.message}
                         onRetry={refetch}
-                        title="会话加载失败"
+                        title={t('flows.loadFailed')}
                     />
                 </div>
             </>
@@ -635,8 +639,8 @@ function Flows() {
                             <EmptyMedia variant="icon">
                                 <GitFork />
                             </EmptyMedia>
-                            <EmptyTitle>还没有会话</EmptyTitle>
-                            <EmptyDescription>从新建第一个会话开始</EmptyDescription>
+                            <EmptyTitle>{t('flows.empty.title')}</EmptyTitle>
+                            <EmptyDescription>{t('flows.empty.description')}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button
@@ -644,7 +648,7 @@ function Flows() {
                                 variant="secondary"
                             >
                                 <Plus />
-                                新建会话
+                                {t('flows.newSession')}
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -661,10 +665,10 @@ function Flows() {
                     columns={columns}
                     data={flows}
                     empty={{ entityName: 'flows' }}
-                    filterPlaceholder="筛选会话…"
+                    filterPlaceholder={t('flows.filterPlaceholder')}
                     filterValue={filter}
                     isVirtualized
-                    label="会话"
+                    label={t('flows.session')}
                     onFilterChange={setFilter}
                     onPageChange={handlePageChange}
                     onRowClick={handleRowClick}
@@ -673,13 +677,13 @@ function Flows() {
                 />
 
                 <ConfirmationDialog
-                    cancelText="取消"
-                    confirmText="删除"
+                    cancelText={t('flows.confirm.cancel')}
+                    confirmText={t('flows.action.delete')}
                     handleConfirm={handleFlowDelete}
                     handleOpenChange={setIsDeleteDialogOpen}
                     isOpen={isDeleteDialogOpen}
                     itemName={deletingFlow?.title}
-                    itemType="会话"
+                    itemType={t('flows.session')}
                 />
             </div>
         </>

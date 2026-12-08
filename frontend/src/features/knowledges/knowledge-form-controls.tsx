@@ -1,4 +1,5 @@
 import { type Control, useFormContext, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 
 import type {
     KnowledgeAnswerType as KnowledgeAnswerTypeT,
@@ -26,27 +27,28 @@ import { KNOWLEDGE_LIMITS } from './knowledge-form';
 
 const docTypeValues = [KnowledgeDocType.Answer, KnowledgeDocType.Guide, KnowledgeDocType.Code] as const;
 const guideTypeValues = Object.values(KnowledgeGuideType) as KnowledgeGuideTypeT[];
-const docTypeLabels: Record<KnowledgeDocTypeT, string> = {
-    [KnowledgeDocType.Answer]: '答案',
-    [KnowledgeDocType.Code]: '代码',
-    [KnowledgeDocType.Guide]: '指南',
+// Values are locale keys, resolved with `t` at render so the label follows the active language.
+const docTypeLabelKeys: Record<KnowledgeDocTypeT, string> = {
+    [KnowledgeDocType.Answer]: 'knowledges.label.answer',
+    [KnowledgeDocType.Code]: 'knowledges.label.code',
+    [KnowledgeDocType.Guide]: 'knowledges.label.guide',
 };
 
-const guideTypeLabels: Record<KnowledgeGuideTypeT, string> = {
-    [KnowledgeGuideType.Configure]: '配置',
-    [KnowledgeGuideType.Development]: '开发',
-    [KnowledgeGuideType.Install]: '安装',
-    [KnowledgeGuideType.Other]: '其他',
-    [KnowledgeGuideType.Pentest]: '渗透测试',
-    [KnowledgeGuideType.Use]: '使用',
+const guideTypeLabelKeys: Record<KnowledgeGuideTypeT, string> = {
+    [KnowledgeGuideType.Configure]: 'knowledges.label.configure',
+    [KnowledgeGuideType.Development]: 'knowledges.label.development',
+    [KnowledgeGuideType.Install]: 'knowledges.label.install',
+    [KnowledgeGuideType.Other]: 'knowledges.label.other',
+    [KnowledgeGuideType.Pentest]: 'knowledges.label.pentest',
+    [KnowledgeGuideType.Use]: 'knowledges.label.use',
 };
 
-const answerTypeLabels: Record<KnowledgeAnswerTypeT, string> = {
-    [KnowledgeAnswerType.Code]: '代码',
-    [KnowledgeAnswerType.Guide]: '指南',
-    [KnowledgeAnswerType.Other]: '其他',
-    [KnowledgeAnswerType.Tool]: '工具',
-    [KnowledgeAnswerType.Vulnerability]: '漏洞',
+const answerTypeLabelKeys: Record<KnowledgeAnswerTypeT, string> = {
+    [KnowledgeAnswerType.Code]: 'knowledges.label.code',
+    [KnowledgeAnswerType.Guide]: 'knowledges.label.guide',
+    [KnowledgeAnswerType.Other]: 'knowledges.label.other',
+    [KnowledgeAnswerType.Tool]: 'knowledges.label.tool',
+    [KnowledgeAnswerType.Vulnerability]: 'knowledges.label.vulnerability',
 };
 
 const answerTypeValues = Object.values(KnowledgeAnswerType) as KnowledgeAnswerTypeT[];
@@ -111,21 +113,23 @@ export function KnowledgeContentField({
     isSaving,
     viewMode = 'rich',
 }: KnowledgeContentFieldProps) {
+    const { t } = useTranslation();
+
     return (
         <FormField
             control={control}
             name="content"
             render={({ field }) => (
                 <FormItem className={fillParent ? 'flex min-h-0 flex-1 flex-col' : undefined}>
-                    {hasLabel ? <FormLabel>内容</FormLabel> : null}
+                    {hasLabel ? <FormLabel>{t('knowledges.field.content')}</FormLabel> : null}
                     <FormControl>
                         <MarkdownEditorField
-                            aria-label="内容"
+                            aria-label={t('knowledges.field.content')}
                             disabled={isSaving}
                             mode={viewMode}
                             onBlur={field.onBlur}
                             onChange={field.onChange}
-                            placeholder="知识内容（会被向量化）"
+                            placeholder={t('knowledges.field.contentPlaceholder')}
                             ref={field.ref}
                             value={field.value}
                         />
@@ -141,6 +145,7 @@ export function KnowledgeContentField({
 }
 
 export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaFieldsProps) {
+    const { t } = useTranslation();
     // Targeted subscription: only this component re-renders when docType changes,
     // not the whole form. A full-form `useWatch` re-renders on every editor keystroke.
     const docType = useWatch({ control, name: 'docType' });
@@ -174,7 +179,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                     name="docType"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>文档类型</FormLabel>
+                            <FormLabel>{t('knowledges.field.docType')}</FormLabel>
                             <Select
                                 disabled={isSaving}
                                 onValueChange={(value) =>
@@ -184,16 +189,16 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                             >
                                 <FormControl>
                                     <SelectTrigger>
-                                        <SelectValue placeholder="选择类型" />
+                                        <SelectValue placeholder={t('knowledges.field.docTypePlaceholder')} />
                                     </SelectTrigger>
                                 </FormControl>
                                 <SelectContent>
                                     {docTypeValues.map((value) => (
                                         <SelectItem
-                                            key={docTypeLabels[value]}
+                                            key={value}
                                             value={value}
                                         >
-                                            {value}
+                                            {t(docTypeLabelKeys[value])}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -209,7 +214,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                         name="guideType"
                         render={({ field }) => (
                             <FormItem>
-                                <FormLabel>指南类型</FormLabel>
+                                <FormLabel>{t('knowledges.field.guideType')}</FormLabel>
                                 <Select
                                     disabled={isSaving}
                                     onValueChange={field.onChange}
@@ -217,16 +222,16 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                                 >
                                     <FormControl>
                                         <SelectTrigger>
-                                            <SelectValue placeholder="选择指南类型" />
+                                            <SelectValue placeholder={t('knowledges.field.guideTypePlaceholder')} />
                                         </SelectTrigger>
                                     </FormControl>
                                     <SelectContent>
                                         {guideTypeValues.map((value) => (
                                             <SelectItem
-                                                key={guideTypeLabels[value]}
+                                                key={value}
                                                 value={value}
                                             >
-                                                {value}
+                                                {t(guideTypeLabelKeys[value])}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
@@ -243,7 +248,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                         name="answerType"
                         render={({ field }) => (
                             <FormItem>
-                                <FormLabel>答案类型</FormLabel>
+                                <FormLabel>{t('knowledges.field.answerType')}</FormLabel>
                                 <Select
                                     disabled={isSaving}
                                     onValueChange={field.onChange}
@@ -251,16 +256,16 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                                 >
                                     <FormControl>
                                         <SelectTrigger>
-                                            <SelectValue placeholder="选择答案类型" />
+                                            <SelectValue placeholder={t('knowledges.field.answerTypePlaceholder')} />
                                         </SelectTrigger>
                                     </FormControl>
                                     <SelectContent>
                                         {answerTypeValues.map((value) => (
                                             <SelectItem
-                                                key={answerTypeLabels[value]}
+                                                key={value}
                                                 value={value}
                                             >
-                                                {value}
+                                                {t(answerTypeLabelKeys[value])}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
@@ -277,7 +282,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                         name="codeLang"
                         render={({ field }) => (
                             <FormItem>
-                                <FormLabel>代码语言</FormLabel>
+                                <FormLabel>{t('knowledges.field.codeLang')}</FormLabel>
                                 {/* Backend accepts any string — the dropdown is a UX hint, not a closed enum. */}
                                 <Autocomplete
                                     onValueChange={field.onChange}
@@ -289,12 +294,12 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                                             maxLength={KNOWLEDGE_LIMITS.codeLang}
                                             name={field.name}
                                             onBlur={field.onBlur}
-                                            placeholder="例如 python、go、typescript"
+                                            placeholder={t('knowledges.field.codeLangPlaceholder')}
                                             ref={field.ref}
                                         />
                                     </FormControl>
                                     <AutocompleteContent>
-                                        <AutocompleteEmpty>没有匹配的语言</AutocompleteEmpty>
+                                        <AutocompleteEmpty>{t('knowledges.field.codeLangNoMatch')}</AutocompleteEmpty>
                                         <AutocompleteGroup>
                                             {LANGUAGES.map((lang) => (
                                                 <AutocompleteItem
@@ -319,7 +324,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                 name="question"
                 render={({ field }) => (
                     <FormItem>
-                        <FormLabel>问题</FormLabel>
+                        <FormLabel>{t('knowledges.field.question')}</FormLabel>
                         <FormControl>
                             <InputGroup className="block">
                                 <InputGroupTextareaAutosize
@@ -330,7 +335,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                                     maxLength={KNOWLEDGE_LIMITS.question}
                                     maxRows={6}
                                     minRows={1}
-                                    placeholder="能概括这份文档的标题或问题"
+                                    placeholder={t('knowledges.field.questionPlaceholder')}
                                 />
                             </InputGroup>
                         </FormControl>
@@ -344,7 +349,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                 name="description"
                 render={({ field }) => (
                     <FormItem>
-                        <FormLabel>描述（可选）</FormLabel>
+                        <FormLabel>{t('knowledges.field.description')}</FormLabel>
                         <FormControl>
                             <InputGroup className="block">
                                 <InputGroupTextareaAutosize
@@ -354,7 +359,7 @@ export function KnowledgeMetaFields({ control, isNew, isSaving }: KnowledgeMetaF
                                     maxLength={KNOWLEDGE_LIMITS.description}
                                     maxRows={8}
                                     minRows={1}
-                                    placeholder="可选的简短描述"
+                                    placeholder={t('knowledges.field.descriptionPlaceholder')}
                                 />
                             </InputGroup>
                         </FormControl>

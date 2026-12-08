@@ -1,4 +1,5 @@
 import { memo, type ReactNode, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import Markdown from '@/components/shared/markdown';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
@@ -128,11 +129,11 @@ function text(value: unknown): string | undefined {
     return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
-const VERDICT_LABELS: Record<string, string> = {
-    degraded: '变差',
-    improved: '改善',
-    no_measurable_effect: '无可测效果',
-    unverified: '未重新测量',
+const VERDICT_LABEL_KEYS: Record<string, string> = {
+    degraded: 'flows.messages.conclusion.verdict.degraded',
+    improved: 'flows.messages.conclusion.verdict.improved',
+    no_measurable_effect: 'flows.messages.conclusion.verdict.noMeasurableEffect',
+    unverified: 'flows.messages.conclusion.verdict.unverified',
 };
 
 const VERDICT_VARIANTS: Record<string, BadgeProps['variant']> = {
@@ -151,13 +152,17 @@ interface FlowMessageConclusionProps {
 }
 
 function EvidenceList({ items }: { items: EvidenceItem[] }) {
+    const { t } = useTranslation();
+
     if (!items.length) {
         return null;
     }
 
     return (
         <div className="mt-3">
-            <div className="text-muted-foreground mb-1 text-xs">证据 ({items.length})</div>
+            <div className="text-muted-foreground mb-1 text-xs">
+                {t('flows.messages.conclusion.evidenceCount', { count: items.length })}
+            </div>
             <ol className="flex flex-col gap-2">
                 {items.map((item, index) => (
                     <li
@@ -184,6 +189,7 @@ function EvidenceList({ items }: { items: EvidenceItem[] }) {
 }
 
 function FlowMessageConclusion({ conclusion, footer, raw, searchValue = '' }: FlowMessageConclusionProps) {
+    const { t } = useTranslation();
     const [isRawVisible, setIsRawVisible] = useState(false);
 
     const confidence = useMemo(() => {
@@ -200,22 +206,30 @@ function FlowMessageConclusion({ conclusion, footer, raw, searchValue = '' }: Fl
             data-testid="flow-message-conclusion"
         >
             <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold">{conclusion.kind === 'diagnosis' ? '诊断' : '优化'}</span>
+                <span className="text-sm font-semibold">
+                    {conclusion.kind === 'diagnosis'
+                        ? t('flows.messages.conclusion.kind.diagnosis')
+                        : t('flows.messages.conclusion.kind.optimization')}
+                </span>
                 {conclusion.kind === 'optimization' && (
                     <Badge variant={VERDICT_VARIANTS[conclusion.verdict] ?? 'secondary'}>
-                        {VERDICT_LABELS[conclusion.verdict] ?? conclusion.verdict}
+                        {t(VERDICT_LABEL_KEYS[conclusion.verdict] ?? conclusion.verdict)}
                     </Badge>
                 )}
-                {confidence && <Badge variant="outline">置信度 {confidence}</Badge>}
+                {confidence && (
+                    <Badge variant="outline">{t('flows.messages.conclusion.confidence', { confidence })}</Badge>
+                )}
                 {conclusion.kind === 'diagnosis' && conclusion.needsHuman && (
-                    <Badge variant="orange">需要人工介入</Badge>
+                    <Badge variant="orange">{t('flows.messages.conclusion.needsHuman')}</Badge>
                 )}
                 <button
                     className="text-muted-foreground ml-auto cursor-pointer text-xs hover:underline"
                     onClick={() => setIsRawVisible((previous) => !previous)}
                     type="button"
                 >
-                    {isRawVisible ? '收起报告' : '展开报告'}
+                    {isRawVisible
+                        ? t('flows.messages.conclusion.hideReport')
+                        : t('flows.messages.conclusion.showReport')}
                 </button>
             </div>
 
@@ -231,50 +245,50 @@ function FlowMessageConclusion({ conclusion, footer, raw, searchValue = '' }: Fl
                     {conclusion.kind === 'diagnosis' ? (
                         <>
                             <Row
-                                label="根因"
+                                label={t('flows.messages.conclusion.rootCause')}
                                 value={conclusion.rootCause}
                             />
                             <Row
-                                label="影响面"
+                                label={t('flows.messages.conclusion.blastRadius')}
                                 value={conclusion.blastRadius}
                             />
                             <Row
-                                label="下一步动作"
+                                label={t('flows.messages.conclusion.nextAction')}
                                 value={conclusion.action}
                             />
                             <Row
-                                label="风险"
+                                label={t('flows.messages.conclusion.risk')}
                                 value={conclusion.risk}
                             />
                             <Row
-                                label="回滚"
+                                label={t('flows.messages.conclusion.rollback')}
                                 value={conclusion.rollback}
                             />
                         </>
                     ) : (
                         <>
                             <Row
-                                label="瓶颈"
+                                label={t('flows.messages.conclusion.bottleneck')}
                                 value={conclusion.bottleneck}
                             />
                             <Row
-                                label="基线"
+                                label={t('flows.messages.conclusion.baseline')}
                                 value={conclusion.baseline}
                             />
                             <Row
-                                label="建议"
+                                label={t('flows.messages.conclusion.proposal')}
                                 value={conclusion.proposal}
                             />
                             <Row
-                                label="预期收益"
+                                label={t('flows.messages.conclusion.expectedGain')}
                                 value={conclusion.expectedGain}
                             />
                             <Row
-                                label="实测收益"
-                                value={conclusion.observedGain ?? '未重新测量'}
+                                label={t('flows.messages.conclusion.observedGain')}
+                                value={conclusion.observedGain ?? t('flows.messages.conclusion.verdict.unverified')}
                             />
                             <Row
-                                label="回滚"
+                                label={t('flows.messages.conclusion.rollback')}
                                 value={conclusion.rollback}
                             />
                         </>

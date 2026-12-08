@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 
@@ -12,6 +13,7 @@ import { FormSubmitButton } from '@/components/ui/form-submit-button';
 import { Input } from '@/components/ui/input';
 import { InputPassword } from '@/components/ui/input-password';
 import { useAppForm } from '@/hooks/use-app-form';
+import i18n from '@/lib/i18n';
 import { routes } from '@/lib/routes';
 import { useUser } from '@/providers/user-provider';
 
@@ -21,38 +23,35 @@ const formSchema = z.object({
     mail: z
         .string()
         .min(1, {
-            message: '请填写登录名',
+            message: i18n.t('auth.login.mailRequired'),
         })
         .refine(
             (value) => z.string().email().safeParse(value).success || ['admin', 'demo'].includes(value.toLowerCase()),
             {
-                message: '登录名格式不正确',
+                message: i18n.t('auth.login.mailInvalid'),
             },
         ),
     password: z.string().min(1, {
-        message: '请填写密码',
+        message: i18n.t('auth.login.passwordRequired'),
     }),
 });
-
-const errorMessage = '登录名或密码错误';
-const errorProviderMessage = '认证失败';
 
 interface AuthProviderAction {
     icon: React.ReactNode;
     id: OAuthProvider;
-    name: string;
+    labelKey: string;
 }
 
 const providerActions: AuthProviderAction[] = [
     {
         icon: <Google className="size-5" />,
         id: 'google',
-        name: '使用 Google 登录',
+        labelKey: 'auth.login.oauthGoogle',
     },
     {
         icon: <Github className="size-5" />,
         id: 'github',
-        name: '使用 GitHub 登录',
+        labelKey: 'auth.login.oauthGithub',
     },
 ];
 
@@ -62,6 +61,7 @@ interface LoginFormProps {
 }
 
 function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
+    const { t } = useTranslation();
     const form = useAppForm<z.infer<typeof formSchema>>({
         defaultValues: {
             mail: '',
@@ -82,7 +82,7 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
             const result = await login(values);
 
             if (!result.success) {
-                setError(result.error || errorMessage);
+                setError(result.error || t('auth.login.credentialsInvalid'));
 
                 return;
             }
@@ -95,7 +95,7 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
 
             navigate(returnUrl);
         } catch {
-            setError(errorMessage);
+            setError(t('auth.login.credentialsInvalid'));
         }
     };
 
@@ -107,14 +107,14 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
             const result = await loginWithOAuth(provider);
 
             if (!result.success) {
-                setError(result.error || errorProviderMessage);
+                setError(result.error || t('auth.oauth.failed'));
 
                 return;
             }
 
             navigate(returnUrl);
         } catch (error) {
-            setError(error instanceof Error ? error.message : errorMessage);
+            setError(error instanceof Error ? error.message : t('auth.login.credentialsInvalid'));
         } finally {
             setIsSubmitting(false);
         }
@@ -154,8 +154,8 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
     if (shouldShowPasswordChange) {
         return (
             <div className="mx-auto flex w-[350px] flex-col gap-6">
-                <h1 className="text-center text-3xl font-bold">更新密码</h1>
-                <p className="text-muted-foreground text-center text-sm">继续前需要先修改密码。</p>
+                <h1 className="text-center text-3xl font-bold">{t('auth.password.update')}</h1>
+                <p className="text-muted-foreground text-center text-sm">{t('auth.login.passwordChangeHint')}</p>
                 <PasswordChangeForm
                     layout="vertical"
                     onSkip={handleSkipPasswordChange}
@@ -188,7 +188,7 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
                                         variant="secondary"
                                     >
                                         {provider.icon}
-                                        {provider.name}
+                                        {t(provider.labelKey)}
                                     </Button>
                                 ))}
                         </div>
@@ -198,7 +198,7 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
                                 <div className="w-full border-t border-gray-300" />
                             </div>
                             <div className="relative flex justify-center text-sm">
-                                <span className="bg-background px-2">或</span>
+                                <span className="bg-background px-2">{t('auth.login.or')}</span>
                             </div>
                         </div>
                     </>
@@ -210,12 +210,12 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
                         name="mail"
                         render={({ field }) => (
                             <FormItem>
-                                <FormLabel>登录名</FormLabel>
+                                <FormLabel>{t('auth.login.mailLabel')}</FormLabel>
                                 <FormControl>
                                     <Input
                                         {...field}
                                         autoFocus
-                                        placeholder="请输入邮箱"
+                                        placeholder={t('auth.login.emailPlaceholder')}
                                     />
                                 </FormControl>
                                 <FormMessage />
@@ -228,11 +228,11 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
                         name="password"
                         render={({ field }) => (
                             <FormItem>
-                                <FormLabel>密码</FormLabel>
+                                <FormLabel>{t('auth.login.passwordLabel')}</FormLabel>
                                 <FormControl>
                                     <InputPassword
                                         {...field}
-                                        placeholder="请输入密码"
+                                        placeholder={t('auth.login.passwordPlaceholder')}
                                     />
                                 </FormControl>
                                 <FormMessage />
@@ -241,7 +241,7 @@ function LoginForm({ providers, returnUrl = routes.newFlow }: LoginFormProps) {
                     />
 
                     <FormSubmitButton className="w-full">
-                        <span>登录</span>
+                        <span>{t('auth.login.submit')}</span>
                     </FormSubmitButton>
 
                     {error && <FormMessage>{error}</FormMessage>}

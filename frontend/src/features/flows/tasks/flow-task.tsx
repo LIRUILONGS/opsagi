@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { TaskFragmentFragment } from '@/graphql/types';
 
@@ -6,6 +7,7 @@ import Markdown from '@/components/shared/markdown';
 import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { StatusType } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 import { matchesSearchTerm } from '@/lib/text-filter';
 
 import FlowSubtask from './flow-subtask';
@@ -19,20 +21,21 @@ interface FlowTaskProps {
 const describeMissingSubtasks = (status: StatusType) => {
     switch (status) {
         case StatusType.Failed: {
-            return '任务在创建子任务之前就失败了。';
+            return i18n.t('flows.messages.task.failedBeforeSubtasks');
         }
 
         case StatusType.Finished: {
-            return '任务在创建子任务之前就结束了。';
+            return i18n.t('flows.messages.task.finishedBeforeSubtasks');
         }
 
         default: {
-            return '正在等待创建子任务…';
+            return i18n.t('flows.messages.task.waitingSubtasks');
         }
     }
 };
 
 function FlowTask({ searchValue = '', task }: FlowTaskProps) {
+    const { t } = useTranslation();
     const { id, result, status, subtasks, title } = task;
     const [isDetailsVisible, setIsDetailsVisible] = useState(false);
 
@@ -121,7 +124,9 @@ function FlowTask({ searchValue = '', task }: FlowTaskProps) {
                                 className="cursor-pointer"
                                 onClick={() => setIsDetailsVisible(!isDetailsVisible)}
                             >
-                                {isDetailsVisible ? '收起详情' : '展开详情'}
+                                {isDetailsVisible
+                                    ? t('flows.messages.details.collapse')
+                                    : t('flows.messages.details.expand')}
                             </div>
                             {isDetailsVisible && (
                                 <Card className="mt-4">

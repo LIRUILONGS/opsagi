@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProviderType } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 import { routes } from '@/lib/routes';
 
 const { mutate, navigate } = vi.hoisted(() => ({ mutate: vi.fn(), navigate: vi.fn() }));
@@ -165,7 +166,7 @@ describe('SettingsProvider create-form type guards', () => {
         queryResult.error = new Error('e2e induced refetch failure');
         render(<SettingsProvider />);
 
-        expect(screen.queryByText('提供商配置加载失败')).not.toBeInTheDocument();
+        expect(screen.queryByText(i18n.t('settings.providers.configLoadFailed'))).not.toBeInTheDocument();
         expect(navigate).not.toHaveBeenCalled();
     });
 
@@ -176,7 +177,7 @@ describe('SettingsProvider create-form type guards', () => {
         queryResult.loading = true;
         render(<SettingsProvider />);
 
-        expect(screen.queryByText('加载中…')).not.toBeInTheDocument();
+        expect(screen.queryByText(i18n.t('settings.providers.loading'))).not.toBeInTheDocument();
         expect(navigate).not.toHaveBeenCalled();
     });
 
@@ -264,7 +265,9 @@ describe('SettingsProvider save feedback', () => {
         fireEvent.click(saveButton());
 
         await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
-        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('必须是合法的 JSON 对象'));
+        expect(toast.error).toHaveBeenCalledWith(
+            expect.stringContaining(i18n.t('settings.providers.validation.jsonObject')),
+        );
         expect(mutate).not.toHaveBeenCalled();
     });
 
@@ -303,7 +306,7 @@ describe('SettingsProvider test feedback', () => {
         return controls;
     };
 
-    const blankName = '\u2022 Name: 请输入提供商名称';
+    const blankName = `\u2022 Name: ${i18n.t('settings.providers.validation.providerNameRequired')}`;
 
     it('names the offending field the first time Test is pressed', async () => {
         renderCreateForm();
@@ -399,19 +402,19 @@ describe('SettingsProvider name validation', () => {
     it('refuses a blank name', async () => {
         submitWithName('');
 
-        await expectRefused('请输入提供商名称');
+        await expectRefused(i18n.t('settings.providers.validation.providerNameRequired'));
     });
 
     it('refuses a name that is only whitespace', async () => {
         submitWithName('   ');
 
-        await expectRefused('请输入提供商名称');
+        await expectRefused(i18n.t('settings.providers.validation.providerNameRequired'));
     });
 
     it('refuses a name one character over the 50-character cap', async () => {
         submitWithName('a'.repeat(51));
 
-        await expectRefused('最多允许 50 个字符');
+        await expectRefused(i18n.t('settings.providers.validation.providerNameMax'));
     });
 
     it('saves a name at the 50-character boundary', async () => {
@@ -429,7 +432,7 @@ describe('SettingsProvider name validation', () => {
     it('refuses an astral name one character over the cap', async () => {
         submitWithName('\u{1f512}'.repeat(51));
 
-        await expectRefused('最多允许 50 个字符');
+        await expectRefused(i18n.t('settings.providers.validation.providerNameMax'));
     });
 });
 
@@ -543,7 +546,13 @@ describe('SettingsProvider model catalogue', () => {
     it('offers no custom model for a search made of whitespace', async () => {
         searchModels('   ');
 
-        await waitFor(() => expect(screen.getByText(/没有找到模型/)).toBeInTheDocument());
+        await waitFor(() =>
+            expect(
+                screen.getByText(
+                    i18n.t('settings.providers.noResults', { label: i18n.t('settings.providers.field.model') }),
+                ),
+            ).toBeInTheDocument(),
+        );
         expect(screen.queryByRole('button', { name: /作为自定义模型/ })).not.toBeInTheDocument();
     });
 
@@ -574,8 +583,8 @@ describe('SettingsProvider reasoning effort levels', () => {
         render(<SettingsProvider />);
         openSimpleAgent();
 
-        expect(screen.getByText('推理配置')).toBeInTheDocument();
-        expect(screen.queryByText('推理强度')).toBeNull();
+        expect(screen.getByText(i18n.t('settings.providers.reasoning.title'))).toBeInTheDocument();
+        expect(screen.queryByText(i18n.t('settings.providers.reasoning.effort'))).toBeNull();
     });
 
     it('offers the control when the catalogue declares levels', () => {
@@ -583,7 +592,7 @@ describe('SettingsProvider reasoning effort levels', () => {
         render(<SettingsProvider />);
         openSimpleAgent();
 
-        expect(screen.getByText('推理强度')).toBeInTheDocument();
+        expect(screen.getByText(i18n.t('settings.providers.reasoning.effort'))).toBeInTheDocument();
     });
 });
 
@@ -635,13 +644,17 @@ describe('SettingsProvider reasoning mode against extra body', () => {
     it('explains the mode is overwritten when extra body pins thinking', () => {
         typeExtraBody('{"thinking":{"type":"enabled"}}');
 
-        expect(screen.getByText(/附加请求体设置了 "thinking"/)).toBeInTheDocument();
+        expect(
+            screen.getByText(i18n.t('settings.providers.reasoning.pinnedThinkingHint', { key: 'thinking' })),
+        ).toBeInTheDocument();
     });
 
     it('names the qwen spelling of the same conflict', () => {
         typeExtraBody('{"enable_thinking":true}');
 
-        expect(screen.getByText(/附加请求体设置了 "enable_thinking"/)).toBeInTheDocument();
+        expect(
+            screen.getByText(i18n.t('settings.providers.reasoning.pinnedThinkingHint', { key: 'enable_thinking' })),
+        ).toBeInTheDocument();
     });
 
     it('stays quiet for an extra body that leaves thinking alone', () => {
@@ -831,7 +844,7 @@ describe('SettingsProvider reasoning on the ollama catalogue', () => {
     it('offers a reasoning mode for a model whose door can switch thinking off', () => {
         renderWith('deepseek-r1:8b');
 
-        expect(screen.getByText('推理模式')).toBeInTheDocument();
+        expect(screen.getByText(i18n.t('settings.providers.reasoning.mode'))).toBeInTheDocument();
     });
 
     it('offers no Off for a model that always thinks', async () => {
@@ -840,7 +853,7 @@ describe('SettingsProvider reasoning on the ollama catalogue', () => {
 
         const options = (await screen.findAllByRole('option')).map((option) => option.textContent);
 
-        expect(options).not.toContain('关闭（不推理）');
+        expect(options).not.toContain(i18n.t('settings.providers.reasoning.off'));
     });
 
     it('keeps a saved Off the model can honour', async () => {
@@ -853,7 +866,9 @@ describe('SettingsProvider reasoning on the ollama catalogue', () => {
     it('says so when it resets an Off the model cannot honour', async () => {
         renderWith('gpt-oss:120b', 'off');
 
-        expect(await screen.findByRole('status')).toHaveTextContent(/gpt-oss:120b 无法关闭/);
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.offResetCannotDisable', { model: 'gpt-oss:120b' }),
+        );
         expect(await savedMode()).toBeNull();
     });
 
@@ -894,7 +909,9 @@ describe('SettingsProvider reasoning on the ollama catalogue', () => {
         renderWith('deepseek-r1:8b', 'off');
         await pick('gpt-oss:120b');
 
-        expect(await screen.findByRole('status')).toHaveTextContent(/gpt-oss:120b 无法关闭/);
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.offResetCannotDisable', { model: 'gpt-oss:120b' }),
+        );
 
         await pick('deepseek-r1:8b');
 
@@ -968,17 +985,25 @@ describe('SettingsProvider level refused alongside tools', () => {
     it('offers neither an effort nor a budget to an agent that calls with tools', async () => {
         renderWith({ simple: agent('gpt-5.6-sol') }, /Simple/);
 
-        expect(screen.queryByText('推理强度')).toBeNull();
+        expect(screen.queryByText(i18n.t('settings.providers.reasoning.effort'))).toBeNull();
         expect(screen.queryByLabelText('推理最大 Token')).toBeNull();
-        expect(screen.getByText(/gpt-5.6-sol.*拒绝推理强度或预算/)).toBeInTheDocument();
-        expect(await modeOptions()).toEqual(['未选择', '关闭（不推理）']);
+        expect(
+            screen.getByText(i18n.t('settings.providers.reasoning.levelRefusedHint', { model: 'gpt-5.6-sol' })),
+        ).toBeInTheDocument();
+        expect(await modeOptions()).toEqual([
+            i18n.t('settings.providers.reasoning.notSelected'),
+            i18n.t('settings.providers.reasoning.off'),
+        ]);
     });
 
     it('resets a saved effort the model refuses and says so', async () => {
         renderWith({ simple: agent('gpt-5.6-sol', { effort: 'medium' }) }, /Simple/);
 
         expect(await screen.findByRole('status')).toHaveTextContent(
-            '中，但 gpt-5.6-sol 在带函数工具的请求中拒绝该设置',
+            i18n.t('settings.providers.reasoning.levelDropped', {
+                level: i18n.t('settings.providers.reasoning.effort.medium'),
+                model: 'gpt-5.6-sol',
+            }),
         );
         expect(await savedReasoning('simple')).toEqual({ effort: null, maxTokens: null, mode: null });
     });
@@ -988,7 +1013,9 @@ describe('SettingsProvider level refused alongside tools', () => {
         async (reasoning) => {
             renderWith({ simple: agent('gpt-5.6-sol', reasoning) }, /Simple/);
 
-            expect(await screen.findByRole('status')).toHaveTextContent('推理最大 Token 原本为 2048');
+            expect(await screen.findByRole('status')).toHaveTextContent(
+                i18n.t('settings.providers.reasoning.savedMaxTokens', { maxTokens: 2048 }),
+            );
             expect(await savedReasoning('simple')).toEqual({ effort: null, maxTokens: null, mode: null });
         },
     );
@@ -1017,7 +1044,7 @@ describe('SettingsProvider level refused alongside tools', () => {
 
         const effort = screen.getByRole('combobox', { name: '推理强度' });
 
-        expect(effort).toHaveTextContent('高');
+        expect(effort).toHaveTextContent(i18n.t('settings.providers.reasoning.effort.high'));
 
         fireEvent.keyDown(effort, { key: 'Enter' });
         fireEvent.click(await screen.findByRole('option', { name: '未选择' }));
@@ -1053,9 +1080,12 @@ describe('SettingsProvider level refused alongside tools', () => {
     ])('refuses the effort to %s, whose calls carry tools', async (key, button) => {
         renderWith({ [key]: agent('gpt-5.6-sol', { effort: 'medium' }), simple: agent('gpt-e2e') }, button);
 
-        expect(screen.queryByText('推理强度')).toBeNull();
+        expect(screen.queryByText(i18n.t('settings.providers.reasoning.effort'))).toBeNull();
         expect(await screen.findByRole('status')).toHaveTextContent(
-            '中，但 gpt-5.6-sol 在带函数工具的请求中拒绝该设置',
+            i18n.t('settings.providers.reasoning.levelDropped', {
+                level: i18n.t('settings.providers.reasoning.effort.medium'),
+                model: 'gpt-5.6-sol',
+            }),
         );
         expect(await savedReasoning(key)).toEqual({ effort: null, maxTokens: null, mode: null });
     });
@@ -1067,7 +1097,7 @@ describe('SettingsProvider level refused alongside tools', () => {
     ])('leaves the effort to %s, whose calls carry no tools', async (key, button) => {
         renderWith({ [key]: agent('gpt-5.6-sol', { effort: 'medium' }), simple: agent('gpt-e2e') }, button);
 
-        expect(screen.getByText('推理强度')).toBeInTheDocument();
+        expect(screen.getByText(i18n.t('settings.providers.reasoning.effort'))).toBeInTheDocument();
         expect(screen.queryByRole('status')).toBeNull();
         expect((await savedReasoning(key)).effort).toBe('medium');
     });
@@ -1095,7 +1125,9 @@ describe('SettingsProvider reasoning on a model that does not reason', () => {
 
     it('offers no reasoning budget and says why', () => {
         expect(screen.queryByLabelText('推理最大 Token')).toBeNull();
-        expect(screen.getByText('llama3.1:8b 不支持推理，因此没有推理相关设置。')).toBeInTheDocument();
+        expect(
+            screen.getByText(i18n.t('settings.providers.reasoning.nonReasoningNoSettings', { model: 'llama3.1:8b' })),
+        ).toBeInTheDocument();
     });
 
     it('keeps the budget for a model whose catalogue entry says nothing about reasoning', async () => {
@@ -1103,7 +1135,11 @@ describe('SettingsProvider reasoning on a model that does not reason', () => {
         fireEvent.click(await screen.findByRole('option', { name: /qwen3:8b/ }));
 
         expect(await screen.findByLabelText('推理最大 Token')).toBeInTheDocument();
-        expect(screen.queryByText(/不支持推理/)).toBeNull();
+        expect(
+            screen.queryByText(
+                new RegExp(i18n.t('settings.providers.reasoning.nonReasoningNoSettings', { model: '.*' })),
+            ),
+        ).toBeNull();
     });
 });
 
@@ -1127,8 +1163,10 @@ describe('SettingsProvider saved effort on a model that does not reason', () => 
         render(<SettingsProvider />);
         fireEvent.click(screen.getByRole('button', { name: /Simple/ }));
 
-        expect(screen.getByText('llama3.1:8b 不支持推理，因此没有推理相关设置。')).toBeInTheDocument();
-        expect(screen.queryByText('推理强度')).toBeNull();
+        expect(
+            screen.getByText(i18n.t('settings.providers.reasoning.nonReasoningNoSettings', { model: 'llama3.1:8b' })),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(i18n.t('settings.providers.reasoning.effort'))).toBeNull();
     });
 });
 
@@ -1219,7 +1257,9 @@ describe('SettingsProvider Off reset on a model that does not reason', () => {
     it('gives the model not reasoning as the reason', async () => {
         const notice = await screen.findByRole('status');
 
-        expect(notice).toHaveTextContent('llama3.1:8b 不支持推理，因此“推理模式=关闭”已被重置。');
+        expect(notice).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.offResetNonReasoning', { model: 'llama3.1:8b' }),
+        );
         expect(notice).not.toHaveTextContent('无法关闭');
     });
 
@@ -1227,7 +1267,9 @@ describe('SettingsProvider Off reset on a model that does not reason', () => {
         fireEvent.click(screen.getByRole('button', { name: /打开模型列表/i }));
         fireEvent.click(await screen.findByRole('option', { name: /gpt-oss:120b/ }));
 
-        expect(await screen.findByRole('status')).toHaveTextContent('gpt-oss:120b 无法关闭推理');
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.offResetCannotDisable', { model: 'gpt-oss:120b' }),
+        );
     });
 });
 
@@ -1319,7 +1361,10 @@ describe('SettingsProvider reasoning budget follows the mode', () => {
         fireEvent.click(screen.getByRole('button', { name: /打开模型列表/i }));
         fireEvent.click(await screen.findByRole('option', { name: /gpt-oss:120b/ }));
 
-        expect((await openModes()).map((option) => option.textContent)).toEqual(['未选择', '预算']);
+        expect((await openModes()).map((option) => option.textContent)).toEqual([
+            i18n.t('settings.providers.reasoning.notSelected'),
+            i18n.t('settings.providers.reasoning.budget'),
+        ]);
     });
 });
 
@@ -1359,7 +1404,7 @@ describe('SettingsProvider budget saved without a mode', () => {
     it('opens as Budget, the mode the server runs it in', () => {
         renderWith({ maxTokens: 2048 });
 
-        expect(modeSelect()).toHaveTextContent('预算');
+        expect(modeSelect()).toHaveTextContent(i18n.t('settings.providers.reasoning.budget'));
         expect(screen.getByLabelText('推理最大 Token')).toBeEnabled();
         expect(screen.getByLabelText('推理最大 Token')).toHaveValue(2048);
     });
@@ -1372,7 +1417,7 @@ describe('SettingsProvider budget saved without a mode', () => {
         fireEvent.change(field(), { target: { value: '' } });
 
         expect(field()).toBeEnabled();
-        expect(modeSelect()).toHaveTextContent('预算');
+        expect(modeSelect()).toHaveTextContent(i18n.t('settings.providers.reasoning.budget'));
 
         fireEvent.change(field(), { target: { value: '4096' } });
         fireEvent.click(screen.getByRole('button', { name: '创建' }));
@@ -1387,7 +1432,7 @@ describe('SettingsProvider budget saved without a mode', () => {
     it('opens as Not selected when an effort rides along, since the effort wins', () => {
         renderWith({ effort: 'low', maxTokens: 2048 });
 
-        expect(modeSelect()).toHaveTextContent('未选择');
+        expect(modeSelect()).toHaveTextContent(i18n.t('settings.providers.reasoning.notSelected'));
     });
 
     const pick = async (combobox: string, option: string) => {
@@ -1409,7 +1454,7 @@ describe('SettingsProvider budget saved without a mode', () => {
         renderWith({ maxTokens: 2048 });
         await pick('推理强度', '高');
 
-        expect(modeSelect()).toHaveTextContent('未选择');
+        expect(modeSelect()).toHaveTextContent(i18n.t('settings.providers.reasoning.notSelected'));
         expect(await created()).toEqual({ effort: 'high', maxTokens: null, mode: null });
     });
 
@@ -1418,15 +1463,21 @@ describe('SettingsProvider budget saved without a mode', () => {
         await pick('推理模式', '预算');
         fireEvent.change(screen.getByLabelText('推理最大 Token'), { target: { value: '4096' } });
 
-        expect(screen.getByRole('combobox', { name: '推理强度' })).toHaveTextContent('未选择');
+        expect(screen.getByRole('combobox', { name: '推理强度' })).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.notSelected'),
+        );
         expect(await created()).toEqual({ effort: null, maxTokens: 4096, mode: 'budget' });
     });
 
     it('shows no effort beside a saved Budget', async () => {
         renderWith({ effort: 'high', maxTokens: 2048, mode: 'budget' });
 
-        expect(modeSelect()).toHaveTextContent('预算');
-        await waitFor(() => expect(screen.getByRole('combobox', { name: '推理强度' })).toHaveTextContent('未选择'));
+        expect(modeSelect()).toHaveTextContent(i18n.t('settings.providers.reasoning.budget'));
+        await waitFor(() =>
+            expect(screen.getByRole('combobox', { name: '推理强度' })).toHaveTextContent(
+                i18n.t('settings.providers.reasoning.notSelected'),
+            ),
+        );
     });
 
     it('goes to the wire without a budget once switched to Not selected', async () => {
@@ -1487,8 +1538,8 @@ describe('SettingsProvider reasoning on an adaptive-only model', () => {
         fireEvent.keyDown(screen.getByRole('combobox', { name: '推理模式' }), { key: 'Enter' });
 
         expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
-            '自适应',
-            '关闭（不推理）',
+            i18n.t('settings.providers.reasoning.adaptive'),
+            i18n.t('settings.providers.reasoning.off'),
         ]);
     });
 
@@ -1497,13 +1548,17 @@ describe('SettingsProvider reasoning on an adaptive-only model', () => {
 
         expect(screen.queryByLabelText('推理最大 Token')).toBeNull();
         expect(screen.getByRole('combobox', { name: '推理模式' })).toBeDisabled();
-        expect(screen.getByRole('combobox', { name: '推理模式' })).toHaveTextContent('自适应');
+        expect(screen.getByRole('combobox', { name: '推理模式' })).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.adaptive'),
+        );
     });
 
     it('does not turn a saved budget into Budget mode', async () => {
         renderWith(false, { maxTokens: 2048 });
 
-        expect(screen.getByRole('combobox', { name: '推理模式' })).toHaveTextContent('自适应');
+        expect(screen.getByRole('combobox', { name: '推理模式' })).toHaveTextContent(
+            i18n.t('settings.providers.reasoning.adaptive'),
+        );
 
         fireEvent.click(screen.getByRole('button', { name: '创建' }));
 
@@ -1615,8 +1670,8 @@ describe('SettingsProvider budget on a model that takes none', () => {
         fireEvent.keyDown(screen.getByRole('combobox', { name: '推理模式' }), { key: 'Enter' });
 
         expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
-            '未选择',
-            '关闭（不推理）',
+            i18n.t('settings.providers.reasoning.notSelected'),
+            i18n.t('settings.providers.reasoning.off'),
         ]);
     });
 
@@ -1626,7 +1681,10 @@ describe('SettingsProvider budget on a model that takes none', () => {
             renderWith(reasoning);
 
             expect(await screen.findByRole('status')).toHaveTextContent(
-                '推理最大 Token 原本为 2048，但 glm-5-turbo 不接受该值',
+                i18n.t('settings.providers.reasoning.maxTokensDropped', {
+                    maxTokens: 2048,
+                    model: 'glm-5-turbo',
+                }),
             );
             expect(await created()).toEqual({ effort: null, maxTokens: null, mode: null });
         },

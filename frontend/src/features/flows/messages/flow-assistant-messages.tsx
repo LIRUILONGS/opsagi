@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Check, ChevronDown, ListFilter, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -55,6 +56,7 @@ function AssistantsDropdown({
     providers,
     selectedAssistantId,
 }: AssistantsDropdownProps) {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [currentAssistant, setCurrentAssistant] = useState<AssistantFragmentFragment | null>(null);
@@ -121,7 +123,11 @@ function AssistantsDropdown({
 
                 <div className="flex flex-1 items-center gap-2 overflow-hidden">
                     <span className="truncate text-sm">{assistant.title}</span>
-                    {!isValid && <span className="text-destructive shrink-0 text-xs">（不可用）</span>}
+                    {!isValid && (
+                        <span className="text-destructive shrink-0 text-xs">
+                            {t('flows.messages.assistant.unavailable')}
+                        </span>
+                    )}
                 </div>
 
                 <Check
@@ -157,7 +163,7 @@ function AssistantsDropdown({
             >
                 <PopoverTrigger asChild>
                     <Button
-                        aria-label="选择助手"
+                        aria-label={t('flows.messages.assistant.select')}
                         className="px-2"
                         disabled={isAssistantCreating}
                         variant="outline"
@@ -175,7 +181,7 @@ function AssistantsDropdown({
                             </>
                         ) : (
                             <span className="bg-muted text-muted-foreground flex h-5 shrink-0 items-center justify-center rounded px-1 text-xs font-medium">
-                                新建
+                                {t('flows.messages.assistant.new')}
                             </span>
                         )}
                         <ChevronDown className="opacity-50" />
@@ -186,9 +192,9 @@ function AssistantsDropdown({
                     className="w-[400px] p-0"
                 >
                     <Command>
-                        <CommandInput placeholder="搜索助手…" />
+                        <CommandInput placeholder={t('flows.messages.assistant.searchPlaceholder')} />
                         <CommandList>
-                            <CommandEmpty>没有助手。</CommandEmpty>
+                            <CommandEmpty>{t('flows.messages.assistant.none')}</CommandEmpty>
 
                             {!isDisabled && (
                                 <CommandGroup>
@@ -201,7 +207,7 @@ function AssistantsDropdown({
                                         value="create-new-assistant"
                                     >
                                         <Plus />
-                                        新建助手
+                                        {t('flows.messages.assistant.create')}
                                     </CommandItem>
                                 </CommandGroup>
                             )}
@@ -235,14 +241,14 @@ function AssistantsDropdown({
             </Popover>
 
             <ConfirmationDialog
-                cancelText="取消"
-                confirmText="删除"
+                cancelText={t('flows.messages.assistant.cancel')}
+                confirmText={t('flows.messages.assistant.delete')}
                 handleConfirm={handleConfirmDelete}
                 handleOpenChange={setDeleteDialogOpen}
                 isOpen={deleteDialogOpen}
                 itemName={currentAssistant?.title}
-                itemType="助手"
-                title="删除助手"
+                itemType={t('flows.messages.assistant.itemType')}
+                title={t('flows.messages.assistant.deleteTitle')}
             />
         </>
     );
@@ -253,6 +259,7 @@ const searchFormSchema = z.object({
 });
 
 function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
+    const { t } = useTranslation();
     const { providers, selectedProvider } = useProviders();
 
     const {
@@ -409,40 +416,40 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
 
     const placeholder = useMemo(() => {
         if (!flowId) {
-            return '选择会话…';
+            return t('flows.messages.assistant.selectSessionPlaceholder');
         }
 
         if (isAssistantCreating) {
-            return '正在创建助手…';
+            return t('flows.messages.assistant.creating');
         }
 
         if (!selectedAssistant?.status) {
-            return '输入消息以创建新助手…';
+            return t('flows.messages.assistant.createPlaceholder');
         }
 
         switch (selectedAssistant.status) {
             case StatusType.Created: {
-                return '助手正在启动…';
+                return t('flows.messages.assistant.starting');
             }
 
             case StatusType.Failed:
             case StatusType.Finished: {
-                return '该助手会话已结束，新建一个助手即可继续。';
+                return t('flows.messages.assistant.ended');
             }
 
             case StatusType.Running: {
-                return '助手正在运行…点击「停止」可中断';
+                return t('flows.messages.assistant.running');
             }
 
             case StatusType.Waiting: {
-                return '继续对话…';
+                return t('flows.messages.assistant.continueConversation');
             }
 
             default: {
-                return '输入消息…';
+                return t('flows.messages.assistant.inputPlaceholder');
             }
         }
-    }, [flowId, isAssistantCreating, selectedAssistant?.status]);
+    }, [flowId, isAssistantCreating, selectedAssistant?.status, t]);
 
     const assistantStatus = selectedAssistant?.status;
     const isFormDisabled =
@@ -483,13 +490,13 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                                                 {...field}
                                                 autoComplete="off"
                                                 disabled={isAssistantCreating}
-                                                placeholder="搜索消息…"
+                                                placeholder={t('flows.messages.search.messagesPlaceholder')}
                                                 type="text"
                                             />
                                             {field.value && (
                                                 <InputGroupAddon align="inline-end">
                                                     <InputGroupButton
-                                                        aria-label="清空消息搜索"
+                                                        aria-label={t('flows.messages.search.clearMessages')}
                                                         disabled={isAssistantCreating}
                                                         onClick={() => {
                                                             form.reset({ search: '' });
@@ -517,8 +524,8 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                         <EmptyMedia variant="icon">
                             <Spinner variant="circle" />
                         </EmptyMedia>
-                        <EmptyTitle>正在创建助手…</EmptyTitle>
-                        <EmptyDescription>正在准备你的新助手</EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.assistant.creating')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.assistant.preparing')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             ) : selectedAssistantId ? (
@@ -540,7 +547,7 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
 
                         {!isScrolledToBottom && (
                             <Button
-                                aria-label="跳到最后一条"
+                                aria-label={t('flows.messages.message.jumpToLatest')}
                                 className="absolute right-4 bottom-4 z-10 shadow-md hover:shadow-lg"
                                 onClick={() => scrollToEnd()}
                                 size="icon-sm"
@@ -560,8 +567,8 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                             <EmptyMedia variant="icon">
                                 <ListFilter />
                             </EmptyMedia>
-                            <EmptyTitle>没有消息</EmptyTitle>
-                            <EmptyDescription>换个搜索词或筛选条件试试</EmptyDescription>
+                            <EmptyTitle>{t('flows.messages.message.none')}</EmptyTitle>
+                            <EmptyDescription>{t('flows.messages.search.noMatchDescription')}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button
@@ -569,7 +576,7 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                                 variant="outline"
                             >
                                 <X />
-                                重置筛选
+                                {t('flows.messages.search.resetFilters')}
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -579,8 +586,8 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                             <EmptyMedia variant="icon">
                                 <Plus />
                             </EmptyMedia>
-                            <EmptyTitle>没有消息</EmptyTitle>
-                            <EmptyDescription>这个助手还没有消息</EmptyDescription>
+                            <EmptyTitle>{t('flows.messages.message.none')}</EmptyTitle>
+                            <EmptyDescription>{t('flows.messages.assistant.emptyMessages')}</EmptyDescription>
                         </EmptyHeader>
                     </Empty>
                 )
@@ -590,8 +597,8 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                         <EmptyMedia variant="icon">
                             <Plus />
                         </EmptyMedia>
-                        <EmptyTitle>新建助手</EmptyTitle>
-                        <EmptyDescription>在下方输入消息即可创建助手…</EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.assistant.create')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.assistant.createHint')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             )}

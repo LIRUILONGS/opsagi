@@ -3,6 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import i18n from '@/lib/i18n';
+
+const submitLabel = i18n.t('flows.form.submit');
+
 const { createFlow } = vi.hoisted(() => ({ createFlow: vi.fn() }));
 
 vi.mock('@/components/layouts/app/app-header', () => {
@@ -69,7 +73,7 @@ describe('NewFlow', () => {
         renderPage();
 
         await user.type(screen.getByRole('textbox'), 'scan 10.0.0.5');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         await waitFor(() => expect(createFlow).toHaveBeenCalledOnce());
         await waitFor(() => expect(screen.getByRole('textbox')).not.toBeDisabled());
@@ -83,7 +87,7 @@ describe('NewFlow', () => {
         renderPage();
 
         await user.type(screen.getByRole('textbox'), 'scan 10.0.0.5');
-        await user.click(screen.getByRole('button', { name: '提交' }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
 
         expect(await screen.findByText('flow page')).toBeInTheDocument();
     });

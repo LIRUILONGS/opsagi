@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { skipToken, useQuery } from '@apollo/client/react';
 import { ChevronDown, Ellipsis, FileSymlink, FileText, LayoutTemplate, Pencil, Save, Trash } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -41,6 +42,7 @@ import { FlowTemplateDocument } from '@/graphql/types';
 import { useAppForm } from '@/hooks/use-app-form';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { isNotFoundError } from '@/lib/errors';
+import i18n from '@/lib/i18n';
 import { routes } from '@/lib/routes';
 import { cn } from '@/lib/utils';
 import { type Template, type TemplatePreset, useTemplates } from '@/providers/templates-provider';
@@ -54,22 +56,20 @@ export const formSchema = z.object({
     // limit counts all of it, as the mutation does.
     text: z
         .string()
-        .refine((value) => value.trim() !== '', { message: '请输入正文' })
+        .refine((value) => value.trim() !== '', { error: () => i18n.t('templates.form.textRequired') })
         .refine((value) => [...value].length <= MAX_TEMPLATE_TEXT_LENGTH, {
-            message: `正文不能超过 ${MAX_TEMPLATE_TEXT_LENGTH} 个字符`,
+            error: () => i18n.t('templates.form.textTooLong', { count: MAX_TEMPLATE_TEXT_LENGTH }),
         }),
     title: z
         .string()
         .trim()
-        .min(1, { message: '请输入标题' })
+        .min(1, { error: () => i18n.t('templates.form.titleRequired') })
         .refine((value) => [...value].length <= MAX_TEMPLATE_TITLE_LENGTH, {
-            message: `标题不能超过 ${MAX_TEMPLATE_TITLE_LENGTH} 个字符`,
+            error: () => i18n.t('templates.form.titleTooLong', { count: MAX_TEMPLATE_TITLE_LENGTH }),
         }),
 });
 
 type FormValues = z.infer<typeof formSchema>;
-
-const PRESETS_TITLE = '内置模板';
 
 const renderTemplateItem = (item: Template, isCurrent: boolean): ReactNode => (
     <span className={cn('min-w-0 flex-1 truncate', isCurrent && 'font-medium')}>{item.title}</span>
@@ -93,6 +93,7 @@ function Template() {
 function TemplateForm({ templateId }: { templateId?: string }) {
     const navigate = useNavigate();
     const { createTemplate, deleteTemplate, presets, updateTemplate } = useTemplates();
+    const { t } = useTranslation();
 
     const { isDesktop, isMobile } = useBreakpoint();
     const isNew = templateId === 'new';
@@ -173,14 +174,14 @@ function TemplateForm({ templateId }: { templateId?: string }) {
             // Send the server's current `text`, not the form's, so renaming the title never persists the
             // user's unsaved body edits — those stay dirty in the form (kept by `keepDirtyValues`) until they save.
             await updateTemplate(templateId, { text: template.text, title: newTitle });
-            toast.success('已重命名');
+            toast.success(t('templates.toast.renamed'));
             handleTemplateRenameCancel();
         } catch {
             // Error already handled in provider with toast
         } finally {
             setIsRenaming(false);
         }
-    }, [editingInputRef, handleTemplateRenameCancel, templateId, templateData?.flowTemplate, updateTemplate]);
+    }, [editingInputRef, handleTemplateRenameCancel, t, templateId, templateData?.flowTemplate, updateTemplate]);
 
     const handleTemplateDelete = useCallback(async () => {
         if (!templateId) {
@@ -296,7 +297,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                                         inputRef={editingInputRef}
                                         onCancel={handleTemplateRenameCancel}
                                         onSave={handleTemplateRenameSave}
-                                        placeholder="模板标题"
+                                        placeholder={t('templates.titlePlaceholder')}
                                     />
                                 ) : hasTemplate ? (
                                     <Tooltip>
@@ -305,14 +306,14 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                                                 className="max-w-64 min-w-0 cursor-text truncate select-none"
                                                 onDoubleClick={handleTemplateRenameStart}
                                             >
-                                                {templateName ?? '模板'}
+                                                {templateName ?? t('templates.title')}
                                             </BreadcrumbPage>
                                         </TooltipTrigger>
-                                        <TooltipContent>双击重命名</TooltipContent>
+                                        <TooltipContent>{t('templates.renameTooltip')}</TooltipContent>
                                     </Tooltip>
                                 ) : (
                                     <BreadcrumbPage className="min-w-0 truncate">
-                                        {isNew ? '新建模板' : (templateName ?? '模板')}
+                                        {isNew ? t('templates.newTemplate') : (templateName ?? t('templates.title'))}
                                     </BreadcrumbPage>
                                 )}
                             </BreadcrumbItem>
@@ -333,14 +334,14 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                             disabled={isTemplatePending || (!isNew && !hasUnsavedChanges)}
                             form="template-form"
                             icon={<Save />}
-                            label={isNew ? '创建' : '保存'}
+                            label={isNew ? t('templates.action.create') : t('templates.action.save')}
                             loading={isSaving}
                             type="submit"
                         />
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="模板操作"
+                                    aria-label={t('templates.templateActions')}
                                     className="size-8 p-0"
                                     variant="ghost"
                                 >
@@ -361,7 +362,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                                                     onSelect={(event) => event.preventDefault()}
                                                 >
                                                     <FileText />
-                                                    模板
+                                                    {t('templates.title')}
                                                     <div className="-my-1.5 -mr-2 ml-auto flex items-center">
                                                         <DetailNavigationButtons<Template>
                                                             controller={templateNav}
@@ -378,7 +379,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                                             onClick={handleTemplateRenameStart}
                                         >
                                             <Pencil />
-                                            重命名
+                                            {t('templates.action.rename')}
                                         </DropdownMenuItem>
                                         <DropdownMenuSeparator />
                                     </>
@@ -387,12 +388,12 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                                     className="cursor-default gap-4 hover:bg-transparent focus:bg-transparent"
                                     onSelect={(event) => event.preventDefault()}
                                 >
-                                    视图
+                                    {t('templates.action.view')}
                                     <EditorViewModeToggle
                                         className="-my-1.5 -mr-2 ml-auto"
                                         mode={viewMode}
                                         onModeChange={setViewMode}
-                                        rawTooltip="编辑模板源码"
+                                        rawTooltip={t('templates.editor.sourceTooltip')}
                                     />
                                 </DropdownMenuItem>
                                 {!isNew && (
@@ -405,12 +406,12 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                                             {isDeleting ? (
                                                 <>
                                                     <Spinner variant="circle" />
-                                                    删除中…
+                                                    {t('templates.action.deleting')}
                                                 </>
                                             ) : (
                                                 <>
                                                     <Trash />
-                                                    删除
+                                                    {t('templates.action.delete')}
                                                 </>
                                             )}
                                         </DropdownMenuItem>
@@ -498,7 +499,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
         <div className="bg-card overflow-hidden rounded-lg border">
             <div className="border-b px-4 py-3">
                 <h4 className="flex items-center gap-2 text-sm font-medium">
-                    {PRESETS_TITLE}
+                    {t('templates.presets.title')}
                     <Badge
                         className="ml-auto font-normal tabular-nums"
                         variant="secondary"
@@ -506,7 +507,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                         {presets.length}
                     </Badge>
                 </h4>
-                <p className="text-muted-foreground mt-1 text-xs">点击预设填入表单，展开可预览内容。</p>
+                <p className="text-muted-foreground mt-1 text-xs">{t('templates.presets.description')}</p>
             </div>
             {presetsList()}
         </div>
@@ -522,7 +523,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                     variant="secondary"
                 >
                     <LayoutTemplate />
-                    {PRESETS_TITLE}
+                    {t('templates.presets.title')}
                     <Badge
                         className="ml-auto h-5 font-normal tabular-nums"
                         variant="outline"
@@ -542,8 +543,10 @@ function TemplateForm({ templateId }: { templateId?: string }) {
 
     const introBlock = (
         <div className="flex flex-col gap-2 text-center">
-            <h2 className="text-2xl font-semibold">{isNew ? '新建模板' : '编辑模板'}</h2>
-            <p className="text-muted-foreground">填写标题与内容，或从预设开始。</p>
+            <h2 className="text-2xl font-semibold">
+                {isNew ? t('templates.newTemplate') : t('templates.editTemplate')}
+            </h2>
+            <p className="text-muted-foreground">{t('templates.intro.description')}</p>
         </div>
     );
 
@@ -553,12 +556,12 @@ function TemplateForm({ templateId }: { templateId?: string }) {
             name="title"
             render={({ field }) => (
                 <FormItem>
-                    <FormLabel>标题</FormLabel>
+                    <FormLabel>{t('templates.field.title')}</FormLabel>
                     <FormControl>
                         <Input
                             autoFocus={isNew}
                             disabled={isSaving}
-                            placeholder="这个模板的简短名称"
+                            placeholder={t('templates.field.titlePlaceholder')}
                             {...field}
                         />
                     </FormControl>
@@ -576,12 +579,12 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                 <FormItem className="flex min-h-0 flex-1 flex-col">
                     <FormControl>
                         <MarkdownEditorField
-                            aria-label="模板内容"
+                            aria-label={t('templates.editor.ariaLabel')}
                             disabled={isSaving}
                             mode={viewMode}
                             onBlur={field.onBlur}
                             onChange={field.onChange}
-                            placeholder="描述任务，或从预设开始"
+                            placeholder={t('templates.editor.placeholder')}
                             ref={field.ref}
                             value={field.value}
                         />
@@ -613,7 +616,7 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                     <ErrorState
                         message={templateLoadError.message}
                         onRetry={() => refetchTemplate()}
-                        title="模板加载失败"
+                        title={t('templates.loadFailed')}
                     />
                 </div>
             </div>
@@ -627,9 +630,11 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                 <div className="flex flex-1 items-center justify-center p-4">
                     <Card className="w-full max-w-2xl">
                         <CardContent className="flex flex-col items-center gap-4 pt-6 text-center">
-                            <h2 className="text-xl font-semibold">模板不存在</h2>
-                            <p className="text-muted-foreground">找不到你要的模板。</p>
-                            <Button onClick={() => navigate(routes.templates)}>返回模板列表</Button>
+                            <h2 className="text-xl font-semibold">{t('templates.notFound.title')}</h2>
+                            <p className="text-muted-foreground">{t('templates.notFound.description')}</p>
+                            <Button onClick={() => navigate(routes.templates)}>
+                                {t('templates.notFound.backToList')}
+                            </Button>
                         </CardContent>
                     </Card>
                 </div>
@@ -670,9 +675,9 @@ function TemplateForm({ templateId }: { templateId?: string }) {
             </Form>
             <ConfirmationDialog
                 confirmIcon={<FileSymlink />}
-                confirmText="替换"
+                confirmText={t('templates.action.replace')}
                 confirmVariant="default"
-                description="当前表单已有内容，确定用所选预设替换吗？"
+                description={t('templates.dialog.replaceDescription')}
                 handleConfirm={handleConfirmReplacePreset}
                 handleOpenChange={(open) => {
                     if (!open) {
@@ -682,16 +687,16 @@ function TemplateForm({ templateId }: { templateId?: string }) {
                     setIsReplaceConfirmOpen(open);
                 }}
                 isOpen={isReplaceConfirmOpen}
-                title="替换内容？"
+                title={t('templates.dialog.replaceTitle')}
             />
             <ConfirmationDialog
-                cancelText="取消"
-                confirmText="删除"
+                cancelText={t('templates.action.cancel')}
+                confirmText={t('templates.action.delete')}
                 handleConfirm={handleTemplateDelete}
                 handleOpenChange={setIsDeleteDialogOpen}
                 isOpen={isDeleteDialogOpen}
                 itemName={templateName ?? undefined}
-                itemType="模板"
+                itemType={t('templates.title')}
             />
             <UnsavedChangesDialog
                 canSave={isValid}

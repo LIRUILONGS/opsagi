@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import FlowDashboard from '@/features/flows/dashboard/flow-dashboard';
@@ -6,6 +8,7 @@ import FlowAutomationMessages from '@/features/flows/messages/flow-automation-me
 import { useFlowTabDetection } from '@/hooks/use-flow-tab-detection';
 
 function FlowCentralTabs() {
+    const { t } = useTranslation();
     const { handleTabChange, resolvedTab } = useFlowTabDetection();
 
     return (
@@ -18,9 +21,9 @@ function FlowCentralTabs() {
             <div className="max-w-full">
                 <ScrollArea className="w-full pb-3">
                     <TabsList className="flex w-fit">
-                        <TabsTrigger value="automation">自动化</TabsTrigger>
-                        <TabsTrigger value="assistant">助手</TabsTrigger>
-                        <TabsTrigger value="dashboard">概览</TabsTrigger>
+                        <TabsTrigger value="automation">{t('flows.tabs.automation')}</TabsTrigger>
+                        <TabsTrigger value="assistant">{t('flows.tabs.assistant')}</TabsTrigger>
+                        <TabsTrigger value="dashboard">{t('flows.tabs.overview')}</TabsTrigger>
                     </TabsList>
                     <ScrollBar orientation="horizontal" />
                 </ScrollArea>

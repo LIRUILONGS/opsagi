@@ -25,6 +25,7 @@ import {
     useFormState,
     useWatch,
 } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -84,16 +85,15 @@ import {
 import { useAppForm } from '@/hooks/use-app-form';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { composeRefs } from '@/lib/compose-refs';
+import i18n from '@/lib/i18n';
 import { formatPromptLabel } from '@/lib/prompt-labels';
 
-const VARIABLES_TITLE = '可用变量';
-
 const systemFormSchema = z.object({
-    template: z.string().min(1, '系统提示词模板不能为空'),
+    template: z.string().min(1, { error: () => i18n.t('settings.prompts.systemPromptRequired') }),
 });
 
 const humanFormSchema = z.object({
-    template: z.string().min(1, '用户提示词模板不能为空'),
+    template: z.string().min(1, { error: () => i18n.t('settings.prompts.humanPromptRequired') }),
 });
 
 interface FormMarkdownItemProps<T extends FieldValues> {
@@ -301,6 +301,7 @@ function SettingsPrompt() {
 
 function SettingsPromptEditor({ promptId }: { promptId?: string }) {
     const { isDesktop } = useBreakpoint();
+    const { t } = useTranslation();
 
     const { data, error, loading, refetch } = useQuery(SettingsPromptsDocument);
     const [createPrompt, { loading: isCreateLoading }] = useMutation(CreatePromptDocument);
@@ -358,7 +359,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             setResetDialogOpen(false);
         } catch (error) {
             console.error('Reset error:', error);
-            setSubmitError(error instanceof Error ? error.message : '重置时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.prompts.resetError'));
             setResetDialogOpen(false);
         }
     };
@@ -402,7 +403,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             setValidationDialogOpen(true);
         } catch (error) {
             console.error('Validation error:', error);
-            setSubmitError(error instanceof Error ? error.message : '校验时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.prompts.validateError'));
         }
     };
 
@@ -570,7 +571,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             return true;
         } catch (error) {
             console.error('Submit error:', error);
-            setSubmitError(error instanceof Error ? error.message : '保存时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.prompts.saveError'));
 
             return false;
         }
@@ -595,7 +596,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             const humanPromptType = agentData.human?.type;
 
             if (!humanPromptType) {
-                setSubmitError('找不到用户提示词类型');
+                setSubmitError(t('settings.prompts.humanPromptTypeMissing'));
 
                 return false;
             }
@@ -621,7 +622,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             return true;
         } catch (error) {
             console.error('Submit error:', error);
-            setSubmitError(error instanceof Error ? error.message : '保存时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.prompts.saveError'));
 
             return false;
         }
@@ -671,14 +672,14 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>编辑提示词</AppHeaderTitle>
+                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>{t('settings.prompts.editTitle')}</AppHeaderTitle>
             </AppHeaderContent>
             {promptInfo && (
                 <AppHeaderActions>
                     <AppHeaderAction
                         disabled={isLoading}
                         icon={isValidateLoading ? <Spinner variant="circle" /> : <CheckCircle />}
-                        label={isValidateLoading ? '校验中…' : '校验'}
+                        label={isValidateLoading ? t('settings.prompts.validating') : t('settings.prompts.validate')}
                         onClick={handleValidate}
                         type="button"
                         variant="outline"
@@ -686,14 +687,14 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     <AppHeaderAction
                         form={activeFormId}
                         icon={<Save />}
-                        label="保存"
+                        label={t('settings.prompts.save')}
                         loading={isLoading}
                         type="submit"
                     />
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button
-                                aria-label="提示词操作"
+                                aria-label={t('settings.prompts.promptActions')}
                                 className="size-8 p-0"
                                 type="button"
                                 variant="ghost"
@@ -709,14 +710,14 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                                 <>
                                     <DropdownMenuItem onClick={() => setIsDiffDialogOpen(true)}>
                                         <FileDiff />
-                                        差异
+                                        {t('settings.prompts.diff')}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                         disabled={isLoading}
                                         onClick={handleReset}
                                     >
                                         {isDeleteLoading ? <Spinner variant="circle" /> : <RotateCcw />}
-                                        {isDeleteLoading ? '正在重置…' : '重置'}
+                                        {isDeleteLoading ? t('settings.prompts.resetting') : t('settings.prompts.reset')}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                 </>
@@ -725,12 +726,12 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                                 className="cursor-default gap-4 hover:bg-transparent focus:bg-transparent"
                                 onSelect={(event) => event.preventDefault()}
                             >
-                                视图
+                                {t('settings.prompts.view')}
                                 <EditorViewModeToggle
                                     className="-my-1.5 -mr-2 ml-auto"
                                     mode={viewMode}
                                     onModeChange={setViewMode}
-                                    rawTooltip="编辑原始提示词模板"
+                                    rawTooltip={t('settings.prompts.rawTooltip')}
                                 />
                             </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -746,8 +747,8 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                 {pageHeader}
                 <div className="flex flex-1 items-center justify-center p-4">
                     <LoadingState
-                        description="正在获取提示词信息，请稍候"
-                        title="正在加载提示词…"
+                        description={t('settings.prompts.loadingPromptDescription')}
+                        title={t('settings.prompts.loadingTitle')}
                     />
                 </div>
             </>
@@ -762,7 +763,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="加载提示词失败"
+                        title={t('settings.prompts.loadFailed')}
                     />
                 </div>
             </>
@@ -779,8 +780,8 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                             <EmptyMedia>
                                 <AlertCircle className="text-destructive size-12" />
                             </EmptyMedia>
-                            <EmptyTitle>找不到该提示词</EmptyTitle>
-                            <EmptyDescription>{`找不到提示词「${promptId}」，或该提示词不支持编辑。`}</EmptyDescription>
+                            <EmptyTitle>{t('settings.prompts.notFoundTitle')}</EmptyTitle>
+                            <EmptyDescription>{t('settings.prompts.notFoundDescription', { name: promptId })}</EmptyDescription>
                         </EmptyHeader>
                     </Empty>
                 </div>
@@ -794,9 +795,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
     const promptPanel = (
         <>
             <div className="flex flex-col gap-2 text-center">
-                <h2 className="text-2xl font-semibold">编辑提示词</h2>
+                <h2 className="text-2xl font-semibold">{t('settings.prompts.editTitle')}</h2>
                 <p className="text-muted-foreground">
-                    {promptInfo.type === 'agent' ? '自定义该 Agent 使用的提示词模板' : '自定义该工具使用的提示词模板'}
+                    {promptInfo.type === 'agent' ? t('settings.prompts.customizeAgentTemplate') : t('settings.prompts.customizeToolTemplate')}
                 </p>
             </div>
 
@@ -810,7 +811,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     {promptInfo.displayName}
                 </h3>
                 <p className="text-muted-foreground text-sm">
-                    {promptInfo.type === 'agent' ? '配置该 AI Agent 的提示词' : '配置该工具的提示词'}
+                    {promptInfo.type === 'agent' ? t('settings.prompts.configureAgentPrompt') : t('settings.prompts.configureToolPrompt')}
                 </p>
             </div>
 
@@ -820,7 +821,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     value="system"
                 >
                     <Code className="size-4" />
-                    系统提示词
+                    {t('settings.prompts.systemPrompt')}
                 </TabsTrigger>
                 <TabsTrigger
                     className="xl:dark:data-[state=active]:bg-card flex-1"
@@ -828,7 +829,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     value="human"
                 >
                     <User className="size-4" />
-                    用户提示词
+                    {t('settings.prompts.userPrompt')}
                 </TabsTrigger>
             </TabsList>
 
@@ -842,7 +843,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
         </>
     );
 
-    const systemPlaceholder = promptInfo.type === 'tool' ? '输入工具提示词模板…' : '输入系统提示词模板…';
+    const systemPlaceholder = promptInfo.type === 'tool' ? t('settings.prompts.toolPlaceholder') : t('settings.prompts.systemPlaceholder');
 
     const promptEditor = (
         <>
@@ -858,7 +859,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                         onSubmit={systemForm.handleSubmit(handleSystemSubmit)}
                     >
                         <FormMarkdownItem
-                            aria-label="系统提示词模板"
+                            aria-label={t('settings.prompts.systemPromptTemplate')}
                             control={systemForm.control}
                             disabled={isLoading}
                             editorRef={editorRef}
@@ -883,13 +884,13 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                             onSubmit={humanForm.handleSubmit(handleHumanSubmit)}
                         >
                             <FormMarkdownItem
-                                aria-label="用户提示词模板"
+                                aria-label={t('settings.prompts.userPromptTemplate')}
                                 control={humanForm.control}
                                 disabled={isLoading}
                                 editorRef={editorRef}
                                 mode={viewMode}
                                 name="template"
-                                placeholder="输入用户提示词模板…"
+                                placeholder={t('settings.prompts.humanPlaceholder')}
                             />
                         </form>
                     </Form>
@@ -920,18 +921,18 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             </Tabs>
 
             <ConfirmationDialog
-                cancelText="取消"
+                cancelText={t('settings.prompts.cancel')}
                 cancelVariant="outline"
                 confirmIcon={<RotateCcw />}
-                confirmText="重置"
+                confirmText={t('settings.prompts.reset')}
                 confirmVariant="destructive"
-                description="确定要把该提示词还原为默认值吗？此操作无法撤销。"
+                description={t('settings.prompts.resetPromptDescription')}
                 handleConfirm={handleConfirmReset}
                 handleOpenChange={setResetDialogOpen}
                 isOpen={resetDialogOpen}
-                itemName={activeTab === 'system' ? '系统提示词' : '用户提示词'}
-                itemType="模板"
-                title="重置提示词"
+                itemName={activeTab === 'system' ? t('settings.prompts.systemPrompt') : t('settings.prompts.userPrompt')}
+                itemType={t('settings.prompts.template')}
+                title={t('settings.prompts.resetPromptTitle')}
             />
 
             <UnsavedChangesDialog
@@ -952,10 +953,10 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2">
                             <AlertCircle className="size-5" />
-                            校验结果
+                            {t('settings.prompts.validationResult')}
                         </DialogTitle>
                         <DialogDescription>
-                            该{activeTab === 'system' ? '系统' : '用户'}提示词模板的校验结果。
+                            {activeTab === 'system' ? t('settings.prompts.validationDescriptionSystem') : t('settings.prompts.validationDescriptionHuman')}
                         </DialogDescription>
                     </DialogHeader>
 
@@ -968,19 +969,19 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                                     <XCircle className="size-4 text-red-500!" />
                                 )}
                                 <AlertTitle>
-                                    {validationResult.result === 'success' ? '模板有效' : '校验失败'}
+                                    {validationResult.result === 'success' ? t('settings.prompts.templateValid') : t('settings.prompts.validationFailed')}
                                 </AlertTitle>
                                 <AlertDescription>
                                     <div className="whitespace-pre-line">
                                         {validationResult.message}
                                         {validationResult.details && (
                                             <div className="mt-2">
-                                                <strong>详情：</strong> {validationResult.details}
+                                                <strong>{t('settings.prompts.detailsLabel')}</strong> {validationResult.details}
                                             </div>
                                         )}
                                         {validationResult.line && (
                                             <div className="mt-1">
-                                                <strong>行号：</strong> {validationResult.line}
+                                                <strong>{t('settings.prompts.lineLabel')}</strong> {validationResult.line}
                                             </div>
                                         )}
                                     </div>
@@ -988,7 +989,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                             </Alert>
 
                             <div className="flex justify-end">
-                                <Button onClick={() => setValidationDialogOpen(false)}>关闭</Button>
+                                <Button onClick={() => setValidationDialogOpen(false)}>{t('settings.prompts.close')}</Button>
                             </div>
                         </div>
                     )}
@@ -1003,9 +1004,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2">
                             <FileDiff className="size-5" />
-                            差异
+                            {t('settings.prompts.diff')}
                         </DialogTitle>
-                        <DialogDescription>当前值与默认模板的差异。</DialogDescription>
+                        <DialogDescription>{t('settings.prompts.diffDescription')}</DialogDescription>
                     </DialogHeader>
                     <div className="max-h-[70vh] overflow-auto">
                         <DiffContent
@@ -1022,6 +1023,7 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
 
 function Variables({ currentTemplate, onVariableClick, variables }: VariablesProps) {
     const { isDesktop } = useBreakpoint();
+    const { t } = useTranslation();
 
     if (variables.length === 0) {
         return null;
@@ -1040,7 +1042,7 @@ function Variables({ currentTemplate, onVariableClick, variables }: VariablesPro
             <div className="bg-card overflow-hidden rounded-lg border">
                 <div className="border-b px-4 py-3">
                     <h4 className="flex items-center gap-2 text-sm font-medium">
-                        {VARIABLES_TITLE}
+                        {t('settings.prompts.variablesTitle')}
                         <Badge
                             className="ml-auto font-normal tabular-nums"
                             variant="secondary"
@@ -1048,7 +1050,7 @@ function Variables({ currentTemplate, onVariableClick, variables }: VariablesPro
                             {variables.length}
                         </Badge>
                     </h4>
-                    <p className="text-muted-foreground mt-1 text-xs">点击插入到光标处，或循环跳转到已有引用。</p>
+                    <p className="text-muted-foreground mt-1 text-xs">{t('settings.prompts.variablesHint')}</p>
                 </div>
                 <div className="bg-background">{content}</div>
             </div>
@@ -1064,7 +1066,7 @@ function Variables({ currentTemplate, onVariableClick, variables }: VariablesPro
                     variant="secondary"
                 >
                     <Braces />
-                    {VARIABLES_TITLE}
+                    {t('settings.prompts.variablesTitle')}
                     <Badge
                         className="ml-auto h-5 font-normal tabular-nums"
                         variant="outline"
@@ -1084,6 +1086,8 @@ function Variables({ currentTemplate, onVariableClick, variables }: VariablesPro
 }
 
 function VariablesContent({ currentTemplate, onVariableClick, variables }: VariablesContentProps) {
+    const { t } = useTranslation();
+
     // Computed here, not in the parent, so the narrow-width popover only runs the
     // per-variable RegExp sweep while it's open and mounted.
     const counts = useMemo(() => countVariableUses(currentTemplate, variables), [currentTemplate, variables]);
@@ -1093,7 +1097,9 @@ function VariablesContent({ currentTemplate, onVariableClick, variables }: Varia
             {variables.map((variable) => {
                 const count = counts[variable] ?? 0;
                 const isUsed = count > 0;
-                const action = isUsed ? `跳到模板中的下一个 {{.${variable}}}` : `在光标处插入 {{.${variable}}}`;
+                const action = isUsed
+                    ? t('settings.prompts.jumpToNextVariable', { variable: `{{.${variable}}}` })
+                    : t('settings.prompts.insertVariable', { variable: `{{.${variable}}}` });
 
                 return (
                     // className stays on Badge: Slot only concatenates, so `font-normal` would race

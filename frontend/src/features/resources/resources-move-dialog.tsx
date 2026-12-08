@@ -1,5 +1,6 @@
 import { FolderInput } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import type { FileNode } from '@/components/shared/file-manager';
 import type { OverwriteConflict } from '@/components/shared/overwrite';
@@ -92,6 +93,7 @@ export function ResourcesMoveDialog({ files, onClose }: ResourcesMoveDialogProps
 }
 
 function ResourcesMoveDialogForm({ files, onClose }: ResourcesMoveDialogFormProps) {
+    const { t } = useTranslation();
     const { isMoving, move } = useResourcesMove();
     const { resources } = useResources();
     const isMulti = files.length > 1;
@@ -148,8 +150,14 @@ function ResourcesMoveDialogForm({ files, onClose }: ResourcesMoveDialogFormProp
     // Convention: stay enabled until the first submit, then reflect validity (so an invalid submit surfaces
     // errors instead of a silently-dead button). Mirrors FormSubmitButton's requireValid gate.
     const isSubmitDisabled = form.formState.isSubmitted && !form.formState.isValid;
-    const titleText = isMulti ? `移动 ${files.length} 项` : files[0].isDir ? '移动目录' : '重命名或移动资源';
-    const overwriteCtaLabel = isMulti ? `覆盖移动 ${files.length} 项` : '覆盖移动';
+    const titleText = isMulti
+        ? t('resources.moveDialog.titleMulti', { count: files.length })
+        : files[0].isDir
+          ? t('resources.moveDialog.titleDir')
+          : t('resources.moveDialog.titleFile');
+    const overwriteCtaLabel = isMulti
+        ? t('resources.moveDialog.overwriteMulti', { count: files.length })
+        : t('resources.moveDialog.overwriteSingle');
 
     return (
         <>
@@ -161,11 +169,13 @@ function ResourcesMoveDialogForm({ files, onClose }: ResourcesMoveDialogFormProp
                     </DialogTitle>
                     <DialogDescription>
                         {isMulti ? (
-                            <>把所选项目移动到目标目录。</>
+                            <>{t('resources.moveDialog.descriptionMulti')}</>
                         ) : (
-                            <>
-                                修改 <code>{files[0].path}</code> 的路径。
-                            </>
+                            <Trans
+                                components={{ code: <code /> }}
+                                i18nKey="resources.moveDialog.descriptionSingle"
+                                values={{ path: files[0].path }}
+                            />
                         )}
                     </DialogDescription>
                 </DialogHeader>
@@ -181,23 +191,30 @@ function ResourcesMoveDialogForm({ files, onClose }: ResourcesMoveDialogFormProp
                             name="destination"
                             render={({ field }) => (
                                 <FormItem>
-                                    <FormLabel>{isMulti ? '目标目录' : '新路径'}</FormLabel>
+                                    <FormLabel>
+                                        {isMulti
+                                            ? t('resources.moveDialog.destinationMulti')
+                                            : t('resources.moveDialog.destinationSingle')}
+                                    </FormLabel>
                                     <FormControl>
                                         <Input
                                             {...field}
                                             autoComplete="off"
                                             autoFocus
                                             disabled={isMoving}
-                                            placeholder={isMulti ? '留空表示移动到资源库根目录' : undefined}
+                                            placeholder={
+                                                isMulti ? t('resources.moveDialog.placeholderMulti') : undefined
+                                            }
                                         />
                                     </FormControl>
                                     <FormDescription>
                                         {isMulti ? (
-                                            <>资源库内的相对目录。留空表示根目录。每项保留其现有文件名。</>
+                                            <>{t('resources.dialog.descriptionDirMulti')}</>
                                         ) : (
-                                            <>
-                                                资源库内的相对路径。以 <code>/</code> 结尾表示移动到该目录下。
-                                            </>
+                                            <Trans
+                                                components={{ code: <code /> }}
+                                                i18nKey="resources.moveDialog.descriptionDirSingle"
+                                            />
                                         )}
                                     </FormDescription>
                                     <FormMessage />
@@ -212,7 +229,7 @@ function ResourcesMoveDialogForm({ files, onClose }: ResourcesMoveDialogFormProp
                                 type="button"
                                 variant="outline"
                             >
-                                取消
+                                {t('resources.common.cancel')}
                             </Button>
                             <OverwriteButtons
                                 isDisabled={isSubmitDisabled}
@@ -222,7 +239,7 @@ function ResourcesMoveDialogForm({ files, onClose }: ResourcesMoveDialogFormProp
                                 }}
                                 overwriteLabel={overwriteCtaLabel}
                                 primaryIcon={FolderInput}
-                                primaryLabel="移动"
+                                primaryLabel={t('resources.moveDialog.primary')}
                                 primaryType="submit"
                             />
                         </div>

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { ArrowLeft, FileText, Key, KeyRound, Plug, Settings as SettingsIcon, User } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { NavLink, useLocation } from 'react-router-dom';
 
 import { VersionPanel } from '@/components/shared/version-panel';
@@ -23,7 +24,7 @@ interface MenuItem {
     icon?: ReactNode;
     id: string;
     path: string;
-    title: string;
+    titleKey: string;
 }
 
 interface SettingsSidebarMenuItemProps {
@@ -35,35 +36,36 @@ const menuItems: readonly MenuItem[] = [
         icon: <User className="size-4" />,
         id: 'account',
         path: routes.settings.account,
-        title: '账户',
+        titleKey: 'misc.nav.account',
     },
     {
         icon: <Plug className="size-4" />,
         id: 'providers',
         path: routes.settings.providers,
-        title: '模型提供商',
+        titleKey: 'misc.nav.providers',
     },
     {
         icon: <FileText className="size-4" />,
         id: 'prompts',
         path: routes.settings.prompts,
-        title: '提示词模板',
+        titleKey: 'misc.nav.prompts',
     },
     {
         icon: <Key className="size-4" />,
         id: 'api-tokens',
         path: routes.settings.apiTokens,
-        title: 'API 令牌',
+        titleKey: 'misc.nav.apiTokens',
     },
     {
         icon: <KeyRound className="size-4" />,
         id: 'credentials',
         path: routes.settings.credentials,
-        title: '凭据',
+        titleKey: 'misc.nav.credentials',
     },
 ] as const;
 
 export function SettingsSidebar() {
+    const { t } = useTranslation();
     const location = useLocation();
     const [returnUrl] = useState(() =>
         getSafeReturnUrl((location.state as null | { from?: string })?.from ?? null, routes.flows),
@@ -81,7 +83,7 @@ export function SettingsSidebar() {
                                     strokeWidth={4 / 3}
                                 />
                             }
-                            title="设置"
+                            title={t('misc.nav.settings')}
                         />
                     </SidebarMenuItem>
                 </SidebarMenu>
@@ -104,7 +106,7 @@ export function SettingsSidebar() {
                 <SidebarMenuButton asChild>
                     <NavLink to={returnUrl}>
                         <ArrowLeft />
-                        返回应用
+                        {t('misc.nav.backToApp')}
                     </NavLink>
                 </SidebarMenuButton>
             </SidebarFooter>
@@ -113,6 +115,7 @@ export function SettingsSidebar() {
 }
 
 function SettingsSidebarMenuItem({ item }: SettingsSidebarMenuItemProps) {
+    const { t } = useTranslation();
     const location = useLocation();
     const isActive = location.pathname.startsWith(item.path);
 
@@ -124,7 +127,7 @@ function SettingsSidebarMenuItem({ item }: SettingsSidebarMenuItemProps) {
             >
                 <NavLink to={item.path}>
                     {item.icon}
-                    {item.title}
+                    {t(item.titleKey)}
                 </NavLink>
             </SidebarMenuButton>
         </SidebarMenuItem>

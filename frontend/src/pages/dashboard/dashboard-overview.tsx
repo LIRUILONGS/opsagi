@@ -1,5 +1,6 @@
 import { useQuery } from '@apollo/client/react';
 import { Activity, CircleDollarSign, Cpu, GitFork } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import type { UsageStatsFragmentFragment } from '@/graphql/types';
 
@@ -19,6 +20,7 @@ import {
 import { formatCost, formatDuration, formatNumber, formatTokenCount } from '@/lib/utils/format';
 
 export function DashboardOverview() {
+    const { t } = useTranslation();
     const {
         data: usageTotalData,
         error: usageTotalError,
@@ -87,7 +89,7 @@ export function DashboardOverview() {
                     error={!!flowsTotalError && !flowsTotalData}
                     icon={<GitFork className="text-muted-foreground size-4" />}
                     loading={flowsTotalLoading && !flowsTotalData}
-                    title="会话总数"
+                    title={t('dashboard.overview.flows.title')}
                     value={flowsTotal ? formatNumber(flowsTotal.totalFlowsCount) : '0'}
                 />
                 <MetricCard
@@ -95,31 +97,31 @@ export function DashboardOverview() {
                     error={!!toolcallsTotalError && !toolcallsTotalData}
                     icon={<Activity className="text-muted-foreground size-4" />}
                     loading={toolcallsTotalLoading && !toolcallsTotalData}
-                    title="工具调用"
+                    title={t('dashboard.toolcalls')}
                     value={toolcallsTotal ? formatNumber(toolcallsTotal.totalCount) : '0'}
                 />
                 <MetricCard
-                    description="处理的输入 + 输出 Token"
+                    description={t('dashboard.overview.tokens.description')}
                     error={!!usageTotalError && !usageTotalData}
                     icon={<Cpu className="text-muted-foreground size-4" />}
                     loading={usageTotalLoading && !usageTotalData}
-                    title="Token 总数"
+                    title={t('dashboard.overview.tokens.title')}
                     value={formatTokenCount(totalTokens)}
                 />
                 <MetricCard
-                    description="所有提供商的模型花费总计"
+                    description={t('dashboard.overview.cost.description')}
                     error={!!usageTotalError && !usageTotalData}
                     icon={<CircleDollarSign className="text-muted-foreground size-4" />}
                     loading={usageTotalLoading && !usageTotalData}
-                    title="总成本"
+                    title={t('dashboard.totalCost')}
                     value={formatCost(totalCost)}
                 />
             </div>
 
             <Card>
                 <CardHeader>
-                    <CardTitle>各提供商用量</CardTitle>
-                    <CardDescription>按提供商分组的 Token 用量与费用</CardDescription>
+                    <CardTitle>{t('dashboard.providerUsage.title')}</CardTitle>
+                    <CardDescription>{t('dashboard.providerUsage.description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {usageByProviderLoading && !usageByProviderData ? (
@@ -128,7 +130,7 @@ export function DashboardOverview() {
                         <ErrorTable />
                     ) : (
                         <UsageStatsTable
-                            label="各提供商用量"
+                            label={t('dashboard.providerUsage.title')}
                             rows={providerRows}
                         />
                     )}
@@ -137,8 +139,8 @@ export function DashboardOverview() {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>各模型用量</CardTitle>
-                    <CardDescription>按模型分组的 Token 用量与费用</CardDescription>
+                    <CardTitle>{t('dashboard.modelUsage.title')}</CardTitle>
+                    <CardDescription>{t('dashboard.modelUsage.description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {usageByModelLoading && !usageByModelData ? (
@@ -147,7 +149,7 @@ export function DashboardOverview() {
                         <ErrorTable />
                     ) : (
                         <UsageStatsTable
-                            label="各模型用量"
+                            label={t('dashboard.modelUsage.title')}
                             rows={modelRows}
                         />
                     )}
@@ -156,8 +158,8 @@ export function DashboardOverview() {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>各智能体用量</CardTitle>
-                    <CardDescription>按智能体类型分组的 Token 用量与费用</CardDescription>
+                    <CardTitle>{t('dashboard.agentUsage.title')}</CardTitle>
+                    <CardDescription>{t('dashboard.agentUsage.description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {usageByAgentTypeLoading && !usageByAgentTypeData ? (
@@ -166,7 +168,7 @@ export function DashboardOverview() {
                         <ErrorTable />
                     ) : (
                         <UsageStatsTable
-                            label="各智能体用量"
+                            label={t('dashboard.agentUsage.title')}
                             rows={agentTypeRows}
                         />
                     )}
@@ -175,8 +177,8 @@ export function DashboardOverview() {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>各工具调用次数</CardTitle>
-                    <CardDescription>各工具函数的执行统计</CardDescription>
+                    <CardTitle>{t('dashboard.toolUsage.title')}</CardTitle>
+                    <CardDescription>{t('dashboard.toolUsage.description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {toolcallsByFunctionLoading && !toolcallsByFunctionData ? (
@@ -184,14 +186,22 @@ export function DashboardOverview() {
                     ) : toolcallsByFunctionError && !toolcallsByFunctionData ? (
                         <ErrorTable />
                     ) : (
-                        <Table aria-label="各工具调用次数">
+                        <Table aria-label={t('dashboard.toolUsage.title')}>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead className="whitespace-nowrap">函数</TableHead>
-                                    <TableHead className="whitespace-nowrap">类型</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">次数</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">总耗时</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">平均耗时</TableHead>
+                                    <TableHead className="whitespace-nowrap">
+                                        {t('dashboard.table.function')}
+                                    </TableHead>
+                                    <TableHead className="whitespace-nowrap">{t('dashboard.table.type')}</TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.count')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.totalDuration')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.avgDuration')}
+                                    </TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -200,7 +210,7 @@ export function DashboardOverview() {
                                         <TableCell className="font-medium">{item.functionName}</TableCell>
                                         <TableCell>
                                             <Badge variant={item.isAgent ? 'secondary' : 'outline'}>
-                                                {item.isAgent ? '智能体' : '工具'}
+                                                {item.isAgent ? t('dashboard.agent') : t('dashboard.tool')}
                                             </Badge>
                                         </TableCell>
                                         <TableCell className="text-right">{formatNumber(item.totalCount)}</TableCell>
@@ -232,18 +242,20 @@ function UsageStatsTable({
     label: string;
     rows: Array<{ label: string; stats: UsageStatsFragmentFragment }>;
 }) {
+    const { t } = useTranslation();
+
     return (
         <Table aria-label={label}>
             <TableHeader>
                 <TableRow>
-                    <TableHead className="whitespace-nowrap">名称</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">输入 Token</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">输出 Token</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">缓存读取</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">缓存写入</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">输入费用</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">输出费用</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">总成本</TableHead>
+                    <TableHead className="whitespace-nowrap">{t('dashboard.table.name')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.tokensIn')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.tokensOut')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.table.cacheRead')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.table.cacheWrite')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.table.costIn')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.table.costOut')}</TableHead>
+                    <TableHead className="text-right whitespace-nowrap">{t('dashboard.totalCost')}</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>

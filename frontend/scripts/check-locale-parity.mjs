@@ -65,17 +65,21 @@ for (const code of localeDirs().sort()) {
 
         if (missing.length > 0) {
             console.error(`FAIL ${code}/${namespace}: missing ${missing.length} key(s)`);
+
             for (const key of missing.slice(0, 20)) {
                 console.error(`  - ${key}`);
             }
+
             failures += missing.length;
         }
 
         if (extra.length > 0) {
             console.error(`FAIL ${code}/${namespace}: ${extra.length} key(s) the source does not have`);
+
             for (const key of extra.slice(0, 20)) {
                 console.error(`  + ${key}`);
             }
+
             failures += extra.length;
         }
     }

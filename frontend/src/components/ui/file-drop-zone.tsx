@@ -1,4 +1,5 @@
 import { UploadCloudIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -30,15 +31,17 @@ export interface FileDropZoneProps {
  * `useResourcesUpload().openFilePicker`).
  */
 export function FileDropZone({
-    actionLabel = '浏览文件',
+    actionLabel,
     className,
-    description = '或点击按钮从本机选择文件',
+    description,
     hint,
     isDragging = false,
     isUploading = false,
     onBrowse,
-    title = '将文件拖到这里',
+    title,
 }: FileDropZoneProps) {
+    const { t } = useTranslation();
+
     return (
         <div
             className={cn(
@@ -56,8 +59,12 @@ export function FileDropZone({
                     isDragging && 'text-foreground scale-110',
                 )}
             />
-            <span className="text-sm font-medium">{isDragging ? '把文件拖到这里' : title}</span>
-            <span className="text-muted-foreground mt-1 max-w-md text-xs">{description}</span>
+            <span className="text-sm font-medium">
+                {isDragging ? t('ui.fileDropZone.dragActive') : (title ?? t('ui.fileDropZone.title'))}
+            </span>
+            <span className="text-muted-foreground mt-1 max-w-md text-xs">
+                {description ?? t('ui.fileDropZone.description')}
+            </span>
             <Button
                 className="mt-4 h-7 text-xs"
                 disabled={isUploading}
@@ -65,7 +72,7 @@ export function FileDropZone({
                 size="sm"
                 variant="outline"
             >
-                {actionLabel}
+                {actionLabel ?? t('ui.fileDropZone.browse')}
             </Button>
             {hint && <span className="text-muted-foreground mt-3 text-xs">{hint}</span>}
         </div>

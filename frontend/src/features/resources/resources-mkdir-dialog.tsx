@@ -1,5 +1,6 @@
 import { FolderPlus } from 'lucide-react';
 import { useEffect } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -48,6 +49,7 @@ export function ResourcesMkdirDialog({ defaultParentPath = '', isOpen, onClose }
 }
 
 function ResourcesMkdirDialogForm({ defaultParentPath, onClose }: ResourcesMkdirDialogFormProps) {
+    const { t } = useTranslation();
     const { isCreating, mkdir } = useResourcesMkdir();
 
     const form = useAppForm<ResourcesMkdirFormValues>({
@@ -72,9 +74,9 @@ function ResourcesMkdirDialogForm({ defaultParentPath, onClose }: ResourcesMkdir
             <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                     <FolderPlus className="size-4" />
-                    新建目录
+                    {t('resources.mkdirDialog.title')}
                 </DialogTitle>
-                <DialogDescription>在资源库中创建虚拟目录。已有的父目录会被自动复用。</DialogDescription>
+                <DialogDescription>{t('resources.mkdirDialog.description')}</DialogDescription>
             </DialogHeader>
 
             <Form {...form}>
@@ -88,7 +90,7 @@ function ResourcesMkdirDialogForm({ defaultParentPath, onClose }: ResourcesMkdir
                         name="path"
                         render={({ field }) => (
                             <FormItem>
-                                <FormLabel>路径</FormLabel>
+                                <FormLabel>{t('resources.mkdirDialog.pathLabel')}</FormLabel>
                                 <FormControl>
                                     <Input
                                         {...field}
@@ -99,7 +101,10 @@ function ResourcesMkdirDialogForm({ defaultParentPath, onClose }: ResourcesMkdir
                                     />
                                 </FormControl>
                                 <FormDescription>
-                                    相对路径。用 <code>/</code> 嵌套子目录。
+                                    <Trans
+                                        components={{ code: <code /> }}
+                                        i18nKey="resources.mkdirDialog.descriptionPath"
+                                    />
                                 </FormDescription>
                                 <FormMessage />
                             </FormItem>
@@ -113,9 +118,9 @@ function ResourcesMkdirDialogForm({ defaultParentPath, onClose }: ResourcesMkdir
                             type="button"
                             variant="outline"
                         >
-                            取消
+                            {t('resources.common.cancel')}
                         </Button>
-                        <FormSubmitButton icon={<FolderPlus />}>创建</FormSubmitButton>
+                        <FormSubmitButton icon={<FolderPlus />}>{t('resources.mkdirDialog.submit')}</FormSubmitButton>
                     </div>
                 </form>
             </Form>

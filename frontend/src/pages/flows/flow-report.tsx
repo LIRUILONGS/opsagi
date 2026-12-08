@@ -1,5 +1,6 @@
 import { skipToken, useQuery } from '@apollo/client/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useParams, useSearchParams } from 'react-router-dom';
 
 import Logo from '@/components/icons/logo';
@@ -12,6 +13,7 @@ type PdfPhase = 'done' | 'error' | 'idle';
 type ReportState = 'content' | 'error' | 'generating' | 'loading';
 
 function FlowReport() {
+    const { t } = useTranslation();
     const { flowId } = useParams<{ flowId: string }>();
     const [searchParams] = useSearchParams();
     const download = searchParams.has('download');
@@ -66,10 +68,10 @@ function FlowReport() {
             })
             .catch((err) => {
                 Log.error('PDF generation failed:', err);
-                setPdfError('生成 PDF 失败');
+                setPdfError(t('flows.report.pdfFailed'));
                 setPdfPhase('error');
             });
-    }, [dataReady, download, silent, reportContent, data]);
+    }, [dataReady, download, silent, reportContent, data, t]);
 
     let state: ReportState;
     let errorMessage: null | string = null;
@@ -78,7 +80,7 @@ function FlowReport() {
         state = 'loading';
     } else if (!data?.flow) {
         state = 'error';
-        errorMessage = '加载会话数据失败';
+        errorMessage = t('flows.report.loadFailed');
     } else if (pdfPhase === 'error') {
         state = 'error';
         errorMessage = pdfError;
@@ -95,13 +97,11 @@ function FlowReport() {
                     <Logo className="animate-logo-spin mb-8 size-16 text-white" />
                     <div className="flex flex-col gap-4 text-center">
                         <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">
-                            {state === 'loading' ? '正在加载报告…' : '正在生成 PDF…'}
+                            {state === 'loading' ? t('flows.report.loading') : t('flows.report.generating')}
                         </h1>
                         <div className="mx-auto size-8 animate-spin rounded-full border-b-2 border-blue-600" />
                         <p className="max-w-md text-gray-600 dark:text-gray-400">
-                            {state === 'loading'
-                                ? '正在准备你的报告，请稍候。'
-                                : '正在生成 PDF 文档，可能需要一点时间。'}
+                            {state === 'loading' ? t('flows.report.loadingDescription') : t('flows.report.generatingDescription')}
                         </p>
                     </div>
                 </div>
@@ -115,15 +115,17 @@ function FlowReport() {
                 <div className="flex min-h-screen flex-col items-center justify-center p-8">
                     <Logo className="mb-8 size-16" />
                     <div className="flex flex-col gap-4 text-center">
-                        <h1 className="text-2xl font-semibold text-red-600 dark:text-red-400">报告加载失败</h1>
+                        <h1 className="text-2xl font-semibold text-red-600 dark:text-red-400">
+                            {t('flows.report.errorTitle')}
+                        </h1>
                         <p className="max-w-md text-gray-600 dark:text-gray-400">
-                            {errorMessage || '加载报告时发生意外错误。'}
+                            {errorMessage || t('flows.report.errorFallback')}
                         </p>
                         <button
                             className="mt-4 rounded-md bg-red-600 px-4 py-2 text-white transition-colors hover:bg-red-700"
                             onClick={() => window.close()}
                         >
-                            关闭
+                            {t('flows.report.close')}
                         </button>
                     </div>
                 </div>

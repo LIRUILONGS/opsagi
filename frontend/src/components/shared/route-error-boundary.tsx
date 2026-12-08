@@ -1,10 +1,12 @@
 import { TriangleAlert } from 'lucide-react';
 import { useEffect, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useRouteError } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { isChunkLoadError, isDomDesyncError, reloadOnce } from '@/lib/chunk-reload';
+import i18n from '@/lib/i18n';
 
 const subscribeToConnection = (onChange: () => void) => {
     window.addEventListener('online', onChange);
@@ -28,18 +30,18 @@ const describeFailure = ({
     isOnline: boolean;
 }) => {
     if (isChunk && !isOnline) {
-        return '当前处于离线状态，页面无法加载。网络恢复后会自动重新加载。';
+        return i18n.t('shared.routeError.offlineChunk');
     }
 
     if (isChunk) {
-        return '可能刚刚部署了新版本，重新加载即可用上最新版本。';
+        return i18n.t('shared.routeError.chunk');
     }
 
     if (isDesync) {
-        return '页面出现了显示异常，重新加载通常可以恢复。';
+        return i18n.t('shared.routeError.desync');
     }
 
-    return '页面遇到了意外错误，重新加载通常可以恢复。';
+    return i18n.t('shared.routeError.unexpected');
 };
 
 /**
@@ -50,6 +52,7 @@ const describeFailure = ({
  * desync from browser auto-translation) — both shown as a recoverable card.
  */
 function RouteErrorBoundary() {
+    const { t } = useTranslation();
     const error = useRouteError();
     const isChunk = isChunkLoadError(error);
     const isDesync = isDomDesyncError(error);
@@ -72,7 +75,7 @@ function RouteErrorBoundary() {
                     <EmptyMedia variant="icon">
                         <TriangleAlert />
                     </EmptyMedia>
-                    <EmptyTitle>出错了</EmptyTitle>
+                    <EmptyTitle>{t('shared.routeError.title')}</EmptyTitle>
                     <EmptyDescription>{describeFailure({ isChunk, isDesync, isOnline })}</EmptyDescription>
                 </EmptyHeader>
                 <EmptyContent>
@@ -81,7 +84,7 @@ function RouteErrorBoundary() {
                         onClick={() => window.location.reload()}
                         variant="secondary"
                     >
-                        重新加载
+                        {t('shared.routeError.reload')}
                     </Button>
                 </EmptyContent>
             </Empty>

@@ -1,5 +1,7 @@
 import { ClipboardCopy, Copy, Download, FileSymlink, FolderOutput, Trash2 } from 'lucide-react';
 
+import i18n from '@/lib/i18n';
+
 import type { FileManagerAction, FileManagerBulkAction, FileNode } from './file-manager-types';
 
 /**
@@ -21,7 +23,7 @@ export const downloadAction = (
         getHrefDownloadAttr: (file) => (file.isDir ? `${file.name}.${archiveExtension}` : file.name),
         icon: Download,
         id: '__builtin_download',
-        label: '下载',
+        label: i18n.t('shared.action.download'),
         onSelect: () => {},
     };
 };
@@ -30,7 +32,7 @@ export const copyPathAction = (onCopyPath: (file: FileNode) => void): FileManage
     appliesToDirs: true,
     icon: ClipboardCopy,
     id: '__builtin_copy_path',
-    label: '复制路径',
+    label: i18n.t('shared.action.copyPath'),
     onSelect: onCopyPath,
 });
 
@@ -42,7 +44,7 @@ export const deleteAction = (onDelete: (file: FileNode) => void): FileManagerAct
     appliesToDirs: true,
     icon: Trash2,
     id: '__builtin_delete',
-    label: '删除',
+    label: i18n.t('shared.action.delete'),
     onSelect: onDelete,
     separatorBefore: true,
     variant: 'destructive',
@@ -68,7 +70,7 @@ export const bulkDeleteAction = (
     onDelete: (files: FileNode[]) => Promise<void> | void,
     options: BulkDeleteOptions = {},
 ): FileManagerBulkAction => {
-    const label = options.label ?? '删除';
+    const label = options.label ?? i18n.t('shared.action.delete');
 
     return {
         confirm: {
@@ -97,7 +99,7 @@ export const bulkCopyPathsAction = (
 ): FileManagerBulkAction => ({
     icon: ClipboardCopy,
     id: '__builtin_bulk_copy_paths',
-    label: options.label ?? '复制路径',
+    label: options.label ?? i18n.t('shared.action.copyPath'),
     onSelect: (files) => onCopy(files.map((file) => file.path)),
     overflow: options.overflow ?? true,
 });
@@ -112,7 +114,7 @@ export const bulkMoveAction = (
 ): FileManagerBulkAction => ({
     icon: FileSymlink,
     id: '__builtin_bulk_move',
-    label: options.label ?? '移动到…',
+    label: options.label ?? i18n.t('shared.action.moveTo'),
     onSelect: onMove,
     overflow: options.overflow,
 });
@@ -127,7 +129,7 @@ export const bulkCopyAction = (
 ): FileManagerBulkAction => ({
     icon: Copy,
     id: '__builtin_bulk_copy',
-    label: options.label ?? '复制到…',
+    label: options.label ?? i18n.t('shared.action.copyTo'),
     onSelect: onCopy,
     overflow: options.overflow,
 });
@@ -142,7 +144,7 @@ export const bulkPromoteAction = (
 ): FileManagerBulkAction => ({
     icon: FolderOutput,
     id: '__builtin_bulk_promote',
-    label: options.label ?? '存为资源',
+    label: options.label ?? i18n.t('shared.action.promoteToResource'),
     onSelect: onPromote,
     overflow: options.overflow,
 });
@@ -186,7 +188,7 @@ export const bulkDownloadAction = (
 ): FileManagerBulkAction => ({
     icon: Download,
     id: '__builtin_bulk_download',
-    label: options.label ?? '下载',
+    label: options.label ?? i18n.t('shared.action.download'),
     onSelect: (files) => {
         if (files.length === 0) {
             return;

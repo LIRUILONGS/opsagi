@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Camera, ChevronDown, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -19,6 +20,7 @@ const searchFormSchema = z.object({
 });
 
 function FlowScreenshots() {
+    const { t } = useTranslation();
     const { flowData, flowId } = useFlow();
 
     const screenshots = useMemo(() => flowData?.screenshots ?? [], [flowData?.screenshots]);
@@ -93,13 +95,13 @@ function FlowScreenshots() {
                                         <InputGroupInput
                                             {...field}
                                             autoComplete="off"
-                                            placeholder="搜索截图…"
+                                            placeholder={t('flows.files.screenshots.searchPlaceholder')}
                                             type="text"
                                         />
                                         {field.value && (
                                             <InputGroupAddon align="inline-end">
                                                 <InputGroupButton
-                                                    aria-label="清空截图搜索"
+                                                    aria-label={t('flows.files.screenshots.clearSearch')}
                                                     onClick={() => {
                                                         form.reset({ search: '' });
                                                         setDebouncedSearchValue('');
@@ -136,7 +138,7 @@ function FlowScreenshots() {
 
                     {!isScrolledToBottom && (
                         <Button
-                            aria-label="跳到最新截图"
+                            aria-label={t('flows.files.screenshots.jumpToLatest')}
                             className="absolute right-4 bottom-4 z-10 shadow-md hover:shadow-lg"
                             onClick={() => scrollToEnd()}
                             size="icon-sm"
@@ -156,8 +158,8 @@ function FlowScreenshots() {
                         <EmptyMedia variant="icon">
                             <Camera />
                         </EmptyMedia>
-                        <EmptyTitle>还没有截图</EmptyTitle>
-                        <EmptyDescription>智能体截图后会出现在这里</EmptyDescription>
+                        <EmptyTitle>{t('flows.files.screenshots.emptyTitle')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.files.screenshots.emptyDescription')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             )}

@@ -1,6 +1,7 @@
 import { Search, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
@@ -33,14 +34,17 @@ interface InputSearchProps {
  * through `handleClear`. A second `Escape` on an empty field collapses + blurs.
  */
 export function InputSearch({
-    ariaLabel = '搜索',
+    ariaLabel,
     className,
     hotkey = 'f',
     maxWidth = 140,
     onSearchChange,
-    placeholder = '搜索…',
+    placeholder,
     searchQuery,
 }: InputSearchProps) {
+    const { t } = useTranslation();
+    const resolvedAriaLabel = ariaLabel ?? t('ui.inputSearch.label');
+    const resolvedPlaceholder = placeholder ?? t('ui.inputSearch.placeholder');
     const [isExpanded, setIsExpanded] = useState(() => searchQuery.trim().length > 0);
     const inputRef = useRef<HTMLInputElement>(null);
     const [localValue, setLocalValue] = useState(searchQuery);
@@ -71,21 +75,21 @@ export function InputSearch({
 
     const tooltipContent = useMemo(() => {
         if (!hotkey) {
-            return placeholder;
+            return resolvedPlaceholder;
         }
 
         const modifier = isMac() ? '⌘' : 'Ctrl';
 
         return (
             <>
-                {placeholder}{' '}
+                {resolvedPlaceholder}{' '}
                 <KbdGroup>
                     <Kbd>{modifier}</Kbd>
                     <Kbd>{hotkey.toUpperCase()}</Kbd>
                 </KbdGroup>
             </>
         );
-    }, [hotkey, placeholder]);
+    }, [hotkey, resolvedPlaceholder]);
 
     // `rAF` so motion's transform has started before we focus — otherwise the
     // caret lands on a zero-width box.
@@ -209,7 +213,7 @@ export function InputSearch({
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <InputGroupButton
-                                aria-label={ariaLabel}
+                                aria-label={resolvedAriaLabel}
                                 onClick={expand}
                                 size="icon-sm"
                                 type="button"
@@ -232,12 +236,12 @@ export function InputSearch({
                 transition={{ duration: 0.1, ease: 'easeOut' }}
             >
                 <InputGroupInput
-                    aria-label={ariaLabel}
+                    aria-label={resolvedAriaLabel}
                     className="h-8 min-w-0 py-0 pl-2"
                     onBlur={handleInputBlur}
                     onChange={handleChange}
                     onKeyDown={handleInputKeyDown}
-                    placeholder={placeholder}
+                    placeholder={resolvedPlaceholder}
                     ref={inputRef}
                     style={{ width: typeof maxWidth === 'number' ? `${maxWidth}px` : maxWidth }}
                     type="text"
@@ -247,7 +251,7 @@ export function InputSearch({
             {isExpanded && localValue ? (
                 <InputGroupAddon align="inline-end">
                     <InputGroupButton
-                        aria-label={`Clear ${ariaLabel.toLowerCase()}`}
+                        aria-label={`Clear ${resolvedAriaLabel.toLowerCase()}`}
                         onClick={handleClear}
                         type="button"
                     >

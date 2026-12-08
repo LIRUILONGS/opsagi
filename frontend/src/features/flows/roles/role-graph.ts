@@ -1,6 +1,7 @@
 import type { FlowRoleActivityQuery } from '@/graphql/types';
 
 import { AgentType } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 
 export type RoleActivity = FlowRoleActivityQuery['flowRoleActivity']['roles'][number];
 export type RoleDelegation = FlowRoleActivityQuery['flowRoleActivity']['edges'][number];
@@ -132,24 +133,24 @@ export const formatRelativeAge = (value: null | string, now = Date.now()): strin
     const seconds = Math.max(0, Math.round((now - new Date(value).getTime()) / 1000));
 
     if (seconds < 5) {
-        return '刚刚';
+        return i18n.t('flows.roles.justNow');
     }
 
     if (seconds < 60) {
-        return `${seconds} 秒前`;
+        return i18n.t('flows.roles.secondsAgo', { count: seconds });
     }
 
     const minutes = Math.round(seconds / 60);
 
     if (minutes < 60) {
-        return `${minutes} 分钟前`;
+        return i18n.t('flows.roles.minutesAgo', { count: minutes });
     }
 
     const hours = Math.round(minutes / 60);
 
     if (hours < 24) {
-        return `${hours} 小时前`;
+        return i18n.t('flows.roles.hoursAgo', { count: hours });
     }
 
-    return `${Math.round(hours / 24)} 天前`;
+    return i18n.t('flows.roles.daysAgo', { count: Math.round(hours / 24) });
 };

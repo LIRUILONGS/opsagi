@@ -1,12 +1,12 @@
 import { ArrowDownToLine, ArrowUp, FolderOpen, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import {
     dedupeOverlappingPaths,
     FileManager,
     type FileManagerBulkAction,
     type FileNode,
-    pluralizeItems,
 } from '@/components/shared/file-manager';
 import { OverwriteButtons, OverwriteDialog, useOverwrite } from '@/components/shared/overwrite';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -125,6 +125,7 @@ export function FlowFilesPullDialog({ cachedFiles, flowId, isOpen, onClose, onSu
  * owns the listing browser UI and the per-action plan derivation.
  */
 function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: FlowFilesPullDialogFormProps) {
+    const { t } = useTranslation();
     const [currentPath, setCurrentPath] = useState<string>(CONTAINER_DEFAULT_PATH);
     const [pathInputValue, setPathInputValue] = useState<string>(CONTAINER_DEFAULT_PATH);
     const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set<string>());
@@ -307,19 +308,19 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
 
     const primaryLabel = useMemo(() => {
         if (selectedPaths.size === 0) {
-            return `拉取 ${currentPath}`;
+            return t('flows.files.pull.primaryPath', { path: currentPath });
         }
 
-        return `拉取 ${selectedPaths.size} ${pluralizeItems(selectedPaths.size)}`;
-    }, [currentPath, selectedPaths.size]);
+        return t('flows.files.pull.primarySelection', { count: selectedPaths.size });
+    }, [currentPath, selectedPaths.size, t]);
 
     const overwriteLabel = useMemo(() => {
         if (selectedPaths.size === 0) {
-            return '覆盖拉取';
+            return t('flows.files.pull.overwriteIdle');
         }
 
-        return `覆盖拉取 ${selectedPaths.size}`;
-    }, [selectedPaths.size]);
+        return t('flows.files.pull.overwrite', { count: selectedPaths.size });
+    }, [selectedPaths.size, t]);
 
     // The FileManager doesn't ship a "selection only" mode — passing an empty
     // bulk-actions array is the cheapest way to surface the checkboxes.
@@ -331,7 +332,7 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                 <EmptyMedia variant="icon">
                     <FolderOpen />
                 </EmptyMedia>
-                <EmptyTitle>读取容器目录失败</EmptyTitle>
+                <EmptyTitle>{t('flows.files.pull.errorTitle')}</EmptyTitle>
                 <EmptyDescription>{listingError.message}</EmptyDescription>
             </EmptyHeader>
         </Empty>
@@ -341,9 +342,13 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                 <EmptyMedia variant="icon">
                     <TriangleAlert />
                 </EmptyMedia>
-                <EmptyTitle>这里没有可读内容</EmptyTitle>
+                <EmptyTitle>{t('flows.files.pull.unreadableTitle')}</EmptyTitle>
                 <EmptyDescription>
-                    <code>{currentPath}</code> 中有 {listingFailures.length} 个条目无法读取。
+                    <Trans
+                        components={{ code: <code /> }}
+                        i18nKey="flows.files.pull.unreadableDescription"
+                        values={{ count: listingFailures.length, path: currentPath }}
+                    />
                 </EmptyDescription>
             </EmptyHeader>
             <ul className="text-muted-foreground max-w-full space-y-1 px-4 text-left text-xs">
@@ -364,9 +369,13 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                 <EmptyMedia variant="icon">
                     <FolderOpen />
                 </EmptyMedia>
-                <EmptyTitle>目录是空的</EmptyTitle>
+                <EmptyTitle>{t('flows.files.pull.emptyTitle')}</EmptyTitle>
                 <EmptyDescription>
-                    没有可从 <code>{currentPath}</code> 拉取的内容。
+                    <Trans
+                        components={{ code: <code /> }}
+                        i18nKey="flows.files.pull.emptyDescription"
+                        values={{ path: currentPath }}
+                    />
                 </EmptyDescription>
             </EmptyHeader>
         </Empty>
@@ -378,18 +387,20 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         <ArrowDownToLine className="size-4" />
-                        从容器拉取
+                        {t('flows.files.pull.title')}
                     </DialogTitle>
                     <DialogDescription>
-                        浏览运行中的容器，选择要同步到本地缓存 <code>container/</code>{' '}
-                        下的文件或目录。点击目录行的箭头或双击该行可展开。
+                        <Trans
+                            components={{ code: <code /> }}
+                            i18nKey="flows.files.pull.description"
+                        />
                     </DialogDescription>
                 </DialogHeader>
 
                 <div className="flex flex-col gap-3">
                     <div className="flex items-end gap-2">
                         <div className="flex-1">
-                            <Label className="mb-1.5 block text-sm font-normal">容器内路径</Label>
+                            <Label className="mb-1.5 block text-sm font-normal">{t('flows.files.pull.pathLabel')}</Label>
                             <Autocomplete
                                 onCommit={navigateTo}
                                 onValueChange={setPathInputValue}
@@ -401,7 +412,7 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                                     placeholder="/work"
                                 />
                                 <AutocompleteContent>
-                                    <AutocompleteEmpty>没有匹配的路径</AutocompleteEmpty>
+                                    <AutocompleteEmpty>{t('flows.files.pull.noPaths')}</AutocompleteEmpty>
                                     <AutocompleteGroup>
                                         {pathSuggestions.map((suggestion) => (
                                             <AutocompleteItem
@@ -420,7 +431,7 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                             <TooltipTrigger asChild>
                                 <span>
                                     <Button
-                                        aria-label="上级目录"
+                                        aria-label={t('flows.files.pull.up')}
                                         disabled={isUpDisabled}
                                         onClick={handleNavigateUp}
                                         size="icon-sm"
@@ -431,14 +442,14 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                                     </Button>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent>上级目录</TooltipContent>
+                            <TooltipContent>{t('flows.files.pull.up')}</TooltipContent>
                         </Tooltip>
 
                         <Tooltip>
                             <TooltipTrigger asChild>
                                 <span>
                                     <Button
-                                        aria-label="刷新列表"
+                                        aria-label={t('flows.files.pull.refresh')}
                                         disabled={isListingLoading || isPulling}
                                         onClick={handleRefresh}
                                         size="icon-sm"
@@ -449,21 +460,24 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                                     </Button>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent>刷新列表</TooltipContent>
+                            <TooltipContent>{t('flows.files.pull.refresh')}</TooltipContent>
                         </Tooltip>
                     </div>
 
                     {listingFailures.length > 0 && flatFiles.length > 0 && (
                         <Alert>
                             <TriangleAlert />
-                            <AlertTitle>{listingFailures.length} 个条目无法读取</AlertTitle>
+                            <AlertTitle>
+                                {t('flows.files.pull.unreadableAlertTitle', { count: listingFailures.length })}
+                            </AlertTitle>
                             <AlertDescription>
-                                可读的条目已在下方列出。已跳过：{' '}
-                                {listingFailures
-                                    .slice(0, 5)
-                                    .map((failure) => failure.name)
-                                    .join(', ')}
-                                {listingFailures.length > 5 ? `，另有 ${listingFailures.length - 5} 个` : ''}。
+                                {t('flows.files.pull.unreadableAlertDescription', {
+                                    names: listingFailures
+                                        .slice(0, 5)
+                                        .map((failure) => failure.name)
+                                        .join(', '),
+                                    total: listingFailures.length,
+                                })}
                             </AlertDescription>
                         </Alert>
                     )}
@@ -471,9 +485,9 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                     {isListingTruncated && (
                         <Alert>
                             <TriangleAlert />
-                            <AlertTitle>目录内容已截断</AlertTitle>
+                            <AlertTitle>{t('flows.files.pull.truncatedTitle')}</AlertTitle>
                             <AlertDescription>
-                                该目录条目过多，无法全部列出；仅显示前 {files.length} 个。展开子目录可查看其余内容。
+                                {t('flows.files.pull.truncatedDescription', { count: files.length })}
                             </AlertDescription>
                         </Alert>
                     )}
@@ -497,7 +511,7 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                         type="button"
                         variant="outline"
                     >
-                        取消
+                        {t('flows.files.common.cancel')}
                     </Button>
                     <OverwriteButtons
                         isDisabled={isPullDisabled}

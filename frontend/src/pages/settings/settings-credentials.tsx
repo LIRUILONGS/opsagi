@@ -3,6 +3,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { useMutation, useQuery, useSubscription } from '@apollo/client/react';
 import { Ellipsis, KeyRound, Pencil, Plus, RotateCcw, ShieldCheck, Trash } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { CredentialFragmentFragment } from '@/graphql/types';
@@ -55,19 +56,19 @@ import { formatTableDate } from '@/lib/utils/format';
 
 type Credential = CredentialFragmentFragment;
 
-const KIND_LABEL: Record<CredentialKind, string> = {
-    [CredentialKind.DbPassword]: '数据库密码',
-    [CredentialKind.K8sToken]: 'K8s 令牌',
-    [CredentialKind.SshKey]: 'SSH 密钥',
-    [CredentialKind.SshPassword]: 'SSH 密码',
+const KIND_LABEL_KEY: Record<CredentialKind, string> = {
+    [CredentialKind.DbPassword]: 'settings.credentials.kind.dbPassword',
+    [CredentialKind.K8sToken]: 'settings.credentials.kind.k8sToken',
+    [CredentialKind.SshKey]: 'settings.credentials.kind.sshKey',
+    [CredentialKind.SshPassword]: 'settings.credentials.kind.sshPassword',
 };
 
 // The SSH forms are the two the remote tools dial with; the other two are stored
 // so a deployment keeps one inventory, and the label says so rather than
 // pretending `ops_exec` can use them.
-const KIND_NOTE: Partial<Record<CredentialKind, string>> = {
-    [CredentialKind.DbPassword]: '仅保存，暂无工具引用',
-    [CredentialKind.K8sToken]: '仅保存，暂无工具引用',
+const KIND_NOTE_KEY: Partial<Record<CredentialKind, string>> = {
+    [CredentialKind.DbPassword]: 'settings.credentials.kind.storedOnly',
+    [CredentialKind.K8sToken]: 'settings.credentials.kind.storedOnly',
 };
 
 interface CreateFormState {
@@ -99,6 +100,7 @@ const optional = (value: string): null | string => {
 };
 
 function SettingsCredentials() {
+    const { t } = useTranslation();
     const { data, error, loading: isLoading, refetch } = useQuery(CredentialsDocument);
     const [createCredential, { loading: isCreating }] = useMutation(CreateCredentialDocument);
     const [rotateCredential, { loading: isRotating }] = useMutation(RotateCredentialDocument);
@@ -132,7 +134,7 @@ function SettingsCredentials() {
         const secret = createForm.secret.trim();
 
         if (name === '' || secret === '') {
-            toast.error('名称与密钥都不能为空');
+            toast.error(t('settings.credentials.nameAndSecretRequired'));
 
             return;
         }
@@ -140,7 +142,7 @@ function SettingsCredentials() {
         const port = createForm.port.trim() === '' ? null : Number(createForm.port.trim());
 
         if (port !== null && (!Number.isInteger(port) || port < 0 || port > 65535)) {
-            toast.error('端口必须是 0 到 65535 之间的整数');
+            toast.error(t('settings.credentials.portInvalid'));
 
             return;
         }
@@ -161,15 +163,15 @@ function SettingsCredentials() {
                 },
             });
 
-            toast.success('凭据已保存');
+            toast.success(t('settings.credentials.saved'));
             setCreateOpen(false);
             setCreateForm(EMPTY_CREATE_FORM);
         } catch (error) {
-            toast.error('保存凭据失败', {
+            toast.error(t('settings.credentials.saveFailed'), {
                 description: error instanceof Error ? error.message : undefined,
             });
         }
-    }, [createCredential, createForm]);
+    }, [createCredential, createForm, t]);
 
     const submitRotate = useCallback(async () => {
         if (!rotatingCredential) {
@@ -179,7 +181,7 @@ function SettingsCredentials() {
         const secret = newSecret.trim();
 
         if (secret === '') {
-            toast.error('新密钥不能为空');
+            toast.error(t('settings.credentials.newSecretRequired'));
 
             return;
         }
@@ -193,15 +195,15 @@ function SettingsCredentials() {
                 },
             });
 
-            toast.success('密钥已轮换');
+            toast.success(t('settings.credentials.rotated'));
             setRotatingCredential(null);
             setNewSecret('');
         } catch (error) {
-            toast.error('轮换密钥失败', {
+            toast.error(t('settings.credentials.rotateFailed'), {
                 description: error instanceof Error ? error.message : undefined,
             });
         }
-    }, [newSecret, rotatingCredential, rotateCredential]);
+    }, [newSecret, rotatingCredential, rotateCredential, t]);
 
     const submitDelete = useCallback(async () => {
         if (!deletingCredential) {
@@ -214,14 +216,14 @@ function SettingsCredentials() {
                 variables: { credentialId: deletingCredential.id },
             });
 
-            toast.success('凭据已删除');
+            toast.success(t('settings.credentials.deleted'));
             setDeletingCredential(null);
         } catch (error) {
-            toast.error('删除凭据失败', {
+            toast.error(t('settings.credentials.deleteFailed'), {
                 description: error instanceof Error ? error.message : undefined,
             });
         }
-    }, [deleteCredential, deletingCredential]);
+    }, [deleteCredential, deletingCredential, t]);
 
     const columns: ColumnDef<Credential>[] = useMemo(
         () => [
@@ -232,7 +234,7 @@ function SettingsCredentials() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="名称"
+                        title={t('settings.credentials.name')}
                     />
                 ),
                 meta: { searchable: true },
@@ -241,19 +243,21 @@ function SettingsCredentials() {
             {
                 accessorKey: 'kind',
                 cell: ({ row }) => {
-                    const note = KIND_NOTE[row.original.kind];
+                    const noteKey = KIND_NOTE_KEY[row.original.kind];
 
                     return (
                         <div className="flex items-center gap-2">
-                            <Badge variant="secondary">{KIND_LABEL[row.original.kind] ?? row.original.kind}</Badge>
-                            {note ? <span className="text-muted-foreground text-xs">{note}</span> : null}
+                            <Badge variant="secondary">
+                                {t(KIND_LABEL_KEY[row.original.kind] ?? row.original.kind)}
+                            </Badge>
+                            {noteKey ? <span className="text-muted-foreground text-xs">{t(noteKey)}</span> : null}
                         </div>
                     );
                 },
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="类型"
+                        title={t('settings.credentials.type')}
                     />
                 ),
                 meta: { searchable: true },
@@ -278,7 +282,7 @@ function SettingsCredentials() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="主机"
+                        title={t('settings.credentials.host')}
                     />
                 ),
                 meta: { searchable: true },
@@ -295,7 +299,7 @@ function SettingsCredentials() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="用户名"
+                        title={t('settings.credentials.username')}
                     />
                 ),
                 meta: { searchable: true },
@@ -309,7 +313,7 @@ function SettingsCredentials() {
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="轮换时间"
+                        title={t('settings.credentials.rotatedAt')}
                     />
                 ),
                 size: 150,
@@ -324,12 +328,12 @@ function SettingsCredentials() {
                             {formatTableDate(new Date(row.original.lastUsedAt))}
                         </div>
                     ) : (
-                        <span className="text-muted-foreground text-sm">从未使用</span>
+                        <span className="text-muted-foreground text-sm">{t('settings.credentials.neverUsed')}</span>
                     ),
                 header: ({ column }) => (
                     <DataTableColumnHeader
                         column={column}
-                        title="最近使用"
+                        title={t('settings.credentials.lastUsedAt')}
                     />
                 ),
                 size: 150,
@@ -346,7 +350,7 @@ function SettingsCredentials() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="打开菜单"
+                                    aria-label={t('settings.credentials.openMenu')}
                                     size="icon-sm"
                                     variant="ghost"
                                 >
@@ -359,11 +363,11 @@ function SettingsCredentials() {
                             >
                                 <DropdownMenuItem onClick={() => setRotatingCredential(row.original)}>
                                     <RotateCcw />
-                                    轮换密钥
+                                    {t('settings.credentials.rotateSecret')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => setDeletingCredential(row.original)}>
                                     <Trash />
-                                    删除
+                                    {t('settings.credentials.delete')}
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
@@ -376,18 +380,20 @@ function SettingsCredentials() {
                 size: 48,
             },
         ],
-        [],
+        [t],
     );
 
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<KeyRound className="size-4 shrink-0" />}>凭据</AppHeaderTitle>
+                <AppHeaderTitle icon={<KeyRound className="size-4 shrink-0" />}>
+                    {t('settings.credentials.title')}
+                </AppHeaderTitle>
             </AppHeaderContent>
             <AppHeaderActions>
                 <AppHeaderAction
                     icon={<Plus />}
-                    label="新建凭据"
+                    label={t('settings.credentials.create')}
                     onClick={openCreate}
                     variant="secondary"
                 />
@@ -400,8 +406,8 @@ function SettingsCredentials() {
             return (
                 <div className="flex flex-1 flex-col gap-4 p-4">
                     <LoadingState
-                        description="正在读取凭据"
-                        title="加载中…"
+                        description={t('settings.credentials.loadingDescription')}
+                        title={t('settings.credentials.loadingTitle')}
                     />
                 </div>
             );
@@ -413,7 +419,7 @@ function SettingsCredentials() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="凭据加载失败"
+                        title={t('settings.credentials.loadFailed')}
                     />
                 </div>
             );
@@ -429,10 +435,8 @@ function SettingsCredentials() {
                             <EmptyMedia variant="icon">
                                 <ShieldCheck />
                             </EmptyMedia>
-                            <EmptyTitle>还没有凭据</EmptyTitle>
-                            <EmptyDescription>
-                                凭据加密后存库，所有会话共用；目标主机通过凭据 ID 引用它，明文只在连接时于内存中解开。
-                            </EmptyDescription>
+                            <EmptyTitle>{t('settings.credentials.emptyTitle')}</EmptyTitle>
+                            <EmptyDescription>{t('settings.credentials.emptyDescription')}</EmptyDescription>
                         </EmptyHeader>
                         <EmptyContent>
                             <Button
@@ -440,7 +444,7 @@ function SettingsCredentials() {
                                 variant="secondary"
                             >
                                 <Plus />
-                                新建凭据
+                                {t('settings.credentials.create')}
                             </Button>
                         </EmptyContent>
                     </Empty>
@@ -453,10 +457,10 @@ function SettingsCredentials() {
                 <DataTable<Credential>
                     columns={columns}
                     data={credentials}
-                    empty={{ entityName: '凭据' }}
-                    filterPlaceholder="搜索凭据…"
+                    empty={{ entityName: t('settings.credentials.entityName') }}
+                    filterPlaceholder={t('settings.credentials.searchPlaceholder')}
                     filterValue={filter}
-                    label="凭据"
+                    label={t('settings.credentials.title')}
                     onFilterChange={setFilter}
                     onPageChange={setPage}
                     pageIndex={pageIndex}
@@ -476,24 +480,22 @@ function SettingsCredentials() {
             >
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>新建凭据</DialogTitle>
-                        <DialogDescription>
-                            密钥加密后存库，不会通过接口回读；保存后只能轮换，不能取回原文。
-                        </DialogDescription>
+                        <DialogTitle>{t('settings.credentials.create')}</DialogTitle>
+                        <DialogDescription>{t('settings.credentials.newCredentialDescription')}</DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-3">
                         <div className="grid gap-1.5">
-                            <Label htmlFor="credential-name">名称</Label>
+                            <Label htmlFor="credential-name">{t('settings.credentials.name')}</Label>
                             <Input
                                 autoComplete="off"
                                 id="credential-name"
                                 onChange={(event) => setCreateForm((prev) => ({ ...prev, name: event.target.value }))}
-                                placeholder="例如 lab-root"
+                                placeholder={t('settings.credentials.namePlaceholder')}
                                 value={createForm.name}
                             />
                         </div>
                         <div className="grid gap-1.5">
-                            <Label htmlFor="credential-kind">类型</Label>
+                            <Label htmlFor="credential-kind">{t('settings.credentials.type')}</Label>
                             <Select
                                 onValueChange={(value) =>
                                     setCreateForm((prev) => ({ ...prev, kind: value as CredentialKind }))
@@ -501,7 +503,7 @@ function SettingsCredentials() {
                                 value={createForm.kind}
                             >
                                 <SelectTrigger
-                                    aria-label="凭据类型"
+                                    aria-label={t('settings.credentials.kindAriaLabel')}
                                     id="credential-kind"
                                 >
                                     <SelectValue />
@@ -513,7 +515,7 @@ function SettingsCredentials() {
                                                 key={kind}
                                                 value={kind}
                                             >
-                                                {KIND_LABEL[kind]}
+                                                {t(KIND_LABEL_KEY[kind])}
                                             </SelectItem>
                                         ))}
                                     </SelectGroup>
@@ -521,7 +523,7 @@ function SettingsCredentials() {
                             </Select>
                         </div>
                         <div className="grid gap-1.5">
-                            <Label htmlFor="credential-secret">密钥</Label>
+                            <Label htmlFor="credential-secret">{t('settings.credentials.secret')}</Label>
                             <Textarea
                                 autoComplete="off"
                                 className="min-h-24 font-mono text-xs"
@@ -533,7 +535,7 @@ function SettingsCredentials() {
                         </div>
                         <div className="grid grid-cols-2 gap-3">
                             <div className="grid gap-1.5">
-                                <Label htmlFor="credential-host">主机（可选）</Label>
+                                <Label htmlFor="credential-host">{t('settings.credentials.hostOptional')}</Label>
                                 <Input
                                     autoComplete="off"
                                     id="credential-host"
@@ -545,7 +547,7 @@ function SettingsCredentials() {
                                 />
                             </div>
                             <div className="grid gap-1.5">
-                                <Label htmlFor="credential-port">端口（可选）</Label>
+                                <Label htmlFor="credential-port">{t('settings.credentials.portOptional')}</Label>
                                 <Input
                                     autoComplete="off"
                                     id="credential-port"
@@ -559,7 +561,7 @@ function SettingsCredentials() {
                             </div>
                         </div>
                         <div className="grid gap-1.5">
-                            <Label htmlFor="credential-username">用户名（可选）</Label>
+                            <Label htmlFor="credential-username">{t('settings.credentials.usernameOptional')}</Label>
                             <Input
                                 autoComplete="off"
                                 id="credential-username"
@@ -571,7 +573,9 @@ function SettingsCredentials() {
                             />
                         </div>
                         <div className="grid gap-1.5">
-                            <Label htmlFor="credential-fingerprint">主机密钥指纹（可选）</Label>
+                            <Label htmlFor="credential-fingerprint">
+                                {t('settings.credentials.fingerprintOptional')}
+                            </Label>
                             <Input
                                 autoComplete="off"
                                 className="font-mono text-xs"
@@ -589,7 +593,7 @@ function SettingsCredentials() {
                             onClick={() => setCreateOpen(false)}
                             variant="outline"
                         >
-                            取消
+                            {t('settings.credentials.cancel')}
                         </Button>
                         <Button
                             disabled={isCreating}
@@ -597,7 +601,7 @@ function SettingsCredentials() {
                             variant="secondary"
                         >
                             {isCreating ? <Spinner variant="circle" /> : <Plus />}
-                            保存
+                            {t('settings.credentials.save')}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -614,13 +618,13 @@ function SettingsCredentials() {
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>轮换密钥</DialogTitle>
+                        <DialogTitle>{t('settings.credentials.rotateSecret')}</DialogTitle>
                         <DialogDescription>
-                            为「{rotatingCredential?.name}」换一份新密钥。原密钥立即失效，不会保留副本。
+                            {t('settings.credentials.rotateDescription', { name: rotatingCredential?.name ?? '' })}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-1.5">
-                        <Label htmlFor="credential-new-secret">新密钥</Label>
+                        <Label htmlFor="credential-new-secret">{t('settings.credentials.newSecret')}</Label>
                         <Textarea
                             autoComplete="off"
                             className="min-h-24 font-mono text-xs"
@@ -637,7 +641,7 @@ function SettingsCredentials() {
                             }}
                             variant="outline"
                         >
-                            取消
+                            {t('settings.credentials.cancel')}
                         </Button>
                         <Button
                             disabled={isRotating}
@@ -645,15 +649,15 @@ function SettingsCredentials() {
                             variant="secondary"
                         >
                             {isRotating ? <Spinner variant="circle" /> : <Pencil />}
-                            轮换
+                            {t('settings.credentials.rotate')}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
 
             <ConfirmationDialog
-                cancelText="取消"
-                confirmText="删除"
+                cancelText={t('settings.credentials.cancel')}
+                confirmText={t('settings.credentials.delete')}
                 handleConfirm={submitDelete}
                 handleOpenChange={(open) => {
                     if (!open) {
@@ -662,7 +666,7 @@ function SettingsCredentials() {
                 }}
                 isOpen={deletingCredential !== null}
                 itemName={deletingCredential?.name}
-                itemType="凭据"
+                itemType={t('settings.credentials.entityName')}
             />
         </>
     );

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { formatDistance } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
 import { ChevronsUpDown, CircleArrowDown, CircleCheck, CircleQuestionMark, ExternalLink } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import type { VersionInfoFragmentFragment } from '@/graphql/types';
 
@@ -20,12 +21,13 @@ import { SidebarMenuButton } from '@/components/ui/sidebar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { UpdateState } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useVersionInfo } from '@/providers/version-info-provider';
 
 export const OPSAGI_RELEASES_URL = 'https://github.com/vxcontrol/pentagi/releases';
 
-export const UPDATE_INSTRUCTION = '在部署 OpsAGI 的主机上运行安装工具，选择「维护 → 更新 OpsAGI」。';
+export const UPDATE_INSTRUCTION = i18n.t('shared.version.updateInstruction');
 
 export interface VersionFact {
     isAccented?: boolean;
@@ -66,14 +68,14 @@ export function describeTiming(info: VersionInfoFragmentFragment, now: Date = ne
 
     if (info.checkedAt) {
         facts.push({
-            label: '已检查',
+            label: i18n.t('shared.version.checked'),
             value: formatDistance(new Date(info.checkedAt), now, { addSuffix: true, locale: zhCN }),
         });
     }
 
     if (info.failedAt) {
         facts.push({
-            label: '上次检查失败',
+            label: i18n.t('shared.version.checkFailed'),
             value: formatDistance(new Date(info.failedAt), now, { addSuffix: true, locale: zhCN }),
         });
     }
@@ -91,36 +93,36 @@ export function describeVersion(info: VersionInfoFragmentFragment): VersionPrese
         case UpdateState.Disabled:
             return {
                 ...base,
-                detail: '服务器配置已关闭自动更新检查。',
-                headline: '更新检查已关闭',
+                detail: i18n.t('shared.version.disabledDetail'),
+                headline: i18n.t('shared.version.disabledHeadline'),
                 indicator: 'question',
-                tooltip: '服务器配置已关闭更新检查。',
+                tooltip: i18n.t('shared.version.disabledTooltip'),
             };
         case UpdateState.Pending:
             return {
                 ...base,
-                detail: '首次更新检查尚未完成，它会在服务器启动后不久运行。',
-                headline: '正在检查更新',
+                detail: i18n.t('shared.version.pendingDetail'),
+                headline: i18n.t('shared.version.pendingHeadline'),
                 indicator: 'question',
-                tooltip: '正在检查更新…',
+                tooltip: i18n.t('shared.version.pendingTooltip'),
             };
         case UpdateState.Unreachable:
             return {
                 ...base,
-                detail: '无法连接更新服务，因此无法确定是否有新版本。',
-                headline: '更新状态未知',
+                detail: i18n.t('shared.version.unreachableDetail'),
+                headline: i18n.t('shared.version.unknownHeadline'),
                 indicator: 'question',
-                tooltip: '更新状态未知：无法连接更新服务。',
+                tooltip: i18n.t('shared.version.unreachableTooltip'),
             };
         case UpdateState.UpdateAvailable:
             if (latest) {
                 return {
                     ...base,
-                    action: UPDATE_INSTRUCTION,
-                    detail: '更新以获取最新的修复和功能。',
-                    headline: `新版本 ${latest} 已发布`,
+                    action: i18n.t('shared.version.updateInstruction'),
+                    detail: i18n.t('shared.version.updateAvailableDetail'),
+                    headline: i18n.t('shared.version.updateAvailableHeadline', { version: latest }),
                     indicator: 'update',
-                    tooltip: `新版本 ${latest} 已发布，运行安装工具即可更新。`,
+                    tooltip: i18n.t('shared.version.updateAvailableTooltip', { version: latest }),
                 };
             }
 
@@ -128,10 +130,10 @@ export function describeVersion(info: VersionInfoFragmentFragment): VersionPrese
         case UpdateState.UpToDate:
             return {
                 ...base,
-                detail: `${label} 是 ${info.strategy} 通道上的最新版本。`,
-                headline: 'OpsAGI 已是最新版本',
+                detail: i18n.t('shared.version.upToDateDetail', { channel: info.strategy, version: label }),
+                headline: i18n.t('shared.version.upToDateHeadline'),
                 indicator: 'none',
-                tooltip: `OpsAGI ${label} 已是最新版本。`,
+                tooltip: i18n.t('shared.version.upToDateTooltip', { version: label }),
             };
         case UpdateState.Unknown:
         default:
@@ -168,14 +170,14 @@ export function splitVersion(current: string): { revision: null | string; versio
 }
 
 function describeUnknown(base: Pick<VersionPresentation, 'action' | 'label' | 'latest'>) {
-    const newest = base.latest ? ` 已发布的最新版本是 ${base.latest}。` : '';
-
     return {
         ...base,
-        detail: `更新服务无法判断该构建是否有新版本。${newest}`,
-        headline: '更新状态未知',
+        detail: base.latest
+            ? i18n.t('shared.version.unknownDetailWithLatest', { version: base.latest })
+            : i18n.t('shared.version.unknownDetail'),
+        headline: i18n.t('shared.version.unknownHeadline'),
         indicator: 'question' as const,
-        tooltip: '更新状态未知：更新服务无法判断是否有新版本。',
+        tooltip: i18n.t('shared.version.unknownTooltip'),
     };
 }
 
@@ -292,11 +294,12 @@ function VersionDetails({
     presentation: VersionPresentation;
     versionInfo: VersionInfoFragmentFragment;
 }) {
+    const { t } = useTranslation();
     const { className: statusClass, icon: StatusIcon } = indicatorIcons[presentation.indicator];
     const facts: VersionFact[] = [
-        { isMono: true, label: '已安装', value: presentation.label },
+        { isMono: true, label: t('shared.version.installed'), value: presentation.label },
         ...(presentation.indicator === 'update' && presentation.latest
-            ? [{ isAccented: true, isMono: true, label: '可用', value: presentation.latest }]
+            ? [{ isAccented: true, isMono: true, label: t('shared.version.available'), value: presentation.latest }]
             : []),
         ...describeTiming(versionInfo),
     ];
@@ -309,13 +312,15 @@ function VersionDetails({
                 <div className="flex items-start justify-between gap-2 px-1 py-1.5">
                     <div className="min-w-0">
                         <div className="truncate font-semibold">OpsAGI {presentation.label}</div>
-                        <div className="text-muted-foreground truncate font-mono text-xs">构建 {versionInfo.build}</div>
+                        <div className="text-muted-foreground truncate font-mono text-xs">
+                            {t('shared.version.build', { build: versionInfo.build })}
+                        </div>
                     </div>
                     {versionInfo.strategy && (
                         <Tooltip>
                             <TooltipTrigger asChild>
                                 <Badge
-                                    aria-label={`更新通道：${versionInfo.strategy}`}
+                                    aria-label={t('shared.version.channelLabel', { channel: versionInfo.strategy })}
                                     className="shrink-0 cursor-help capitalize"
                                     variant="secondary"
                                 >
@@ -323,8 +328,7 @@ function VersionDetails({
                                 </Badge>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-64">
-                                更新来自 {versionInfo.strategy} 通道，安装器也从同一通道拉取镜像。主机上的
-                                UPDATE_STRATEGY 决定使用哪个通道。
+                                {t('shared.version.channelTooltip', { channel: versionInfo.strategy })}
                             </TooltipContent>
                         </Tooltip>
                     )}
@@ -365,8 +369,12 @@ function VersionDetails({
 
             <DropdownMenuSeparator />
 
-            {releaseNotes && <ExternalLinkRow href={releaseNotes}>发布说明：{presentation.latest}</ExternalLinkRow>}
-            <ExternalLinkRow href={OPSAGI_RELEASES_URL}>所有版本</ExternalLinkRow>
+            {releaseNotes && (
+                <ExternalLinkRow href={releaseNotes}>
+                    {t('shared.version.releaseNotes', { version: presentation.latest })}
+                </ExternalLinkRow>
+            )}
+            <ExternalLinkRow href={OPSAGI_RELEASES_URL}>{t('shared.version.allReleases')}</ExternalLinkRow>
         </>
     );
 }

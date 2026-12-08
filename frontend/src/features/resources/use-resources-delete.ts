@@ -3,8 +3,8 @@ import { toast } from 'sonner';
 
 import type { FileNode } from '@/components/shared/file-manager';
 
-import { pluralizeItems } from '@/components/shared/file-manager';
 import { api, getApiErrorMessage } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 
 import { RESOURCES_API_PATH } from './resources-constants';
 import { buildPathsQuery } from './resources-utils';
@@ -64,16 +64,18 @@ export function useResourcesDelete({ onAfterDelete }: UseResourcesDeleteParams =
 
                 if (filesToDelete.length === 1) {
                     const [single] = filesToDelete;
-                    toast.success(single?.isDir ? '目录已删除' : '资源已删除');
+                    toast.success(
+                        single?.isDir ? i18n.t('resources.delete.successDir') : i18n.t('resources.delete.successFile'),
+                    );
                 } else {
-                    toast.success(`${filesToDelete.length} ${pluralizeItems(filesToDelete.length)}已删除`);
+                    toast.success(i18n.t('resources.delete.successMany', { count: filesToDelete.length }));
                 }
 
                 onAfterDelete?.();
             } catch (error) {
-                const description = getApiErrorMessage(error, '删除资源失败');
+                const description = getApiErrorMessage(error, i18n.t('resources.delete.failedDescription'));
 
-                toast.error('删除失败', { description });
+                toast.error(i18n.t('resources.delete.failedTitle'), { description });
             }
         },
         [onAfterDelete],

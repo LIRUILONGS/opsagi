@@ -1,5 +1,6 @@
 import { FolderInput, Search, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import { FileManager, type FileNode } from '@/components/shared/file-manager';
 import { OverwriteButtons, OverwriteDialog, useOverwrite } from '@/components/shared/overwrite';
@@ -82,6 +83,7 @@ function FlowFilesAttachResourcesDialogBody({
     onClose,
     onSuccess,
 }: Omit<FlowFilesAttachResourcesDialogProps, 'isOpen'>) {
+    const { t } = useTranslation();
     const { error: resourcesError, isInitialLoading: isResourcesLoading, resources } = useResources();
     const { attach, isAttaching } = useFlowFilesAttachResources({ flowId });
 
@@ -175,8 +177,14 @@ function FlowFilesAttachResourcesDialogBody({
     const selectedCount = selectedPaths.size;
     const hasResources = resources.length > 0;
     const isAttachDisabled = selectedCount === 0;
-    const primaryLabel = selectedCount > 0 ? `附加 ${selectedCount}` : '附加';
-    const overwriteLabel = selectedCount > 0 ? `覆盖附加 ${selectedCount}` : '覆盖挂载';
+    const primaryLabel =
+        selectedCount > 0
+            ? t('flows.files.attach.primary', { count: selectedCount })
+            : t('flows.files.attach.primaryIdle');
+    const overwriteLabel =
+        selectedCount > 0
+            ? t('flows.files.attach.overwrite', { count: selectedCount })
+            : t('flows.files.attach.overwriteIdle');
 
     const emptyState = (
         <Empty className="border-0">
@@ -184,8 +192,8 @@ function FlowFilesAttachResourcesDialogBody({
                 <EmptyMedia variant="icon">
                     <FolderInput />
                 </EmptyMedia>
-                <EmptyTitle>资源库是空的</EmptyTitle>
-                <EmptyDescription>先上传资源，才能附加到会话。</EmptyDescription>
+                <EmptyTitle>{t('flows.files.attach.emptyTitle')}</EmptyTitle>
+                <EmptyDescription>{t('flows.files.attach.emptyDescription')}</EmptyDescription>
             </EmptyHeader>
         </Empty>
     );
@@ -196,9 +204,13 @@ function FlowFilesAttachResourcesDialogBody({
                 <EmptyMedia variant="icon">
                     <Search />
                 </EmptyMedia>
-                <EmptyTitle>没有匹配</EmptyTitle>
+                <EmptyTitle>{t('flows.files.common.noMatches')}</EmptyTitle>
                 <EmptyDescription>
-                    没有匹配 <code>{searchQuery.trim()}</code> 的资源。
+                    <Trans
+                        components={{ code: <code /> }}
+                        i18nKey="flows.files.attach.noMatchesDescription"
+                        values={{ query: searchQuery.trim() }}
+                    />
                 </EmptyDescription>
             </EmptyHeader>
         </Empty>
@@ -210,11 +222,13 @@ function FlowFilesAttachResourcesDialogBody({
                 <DialogHeader className="text-left">
                     <DialogTitle className="flex items-center gap-2">
                         <FolderInput className="size-4" />
-                        挂载资源
+                        {t('flows.files.attach.title')}
                     </DialogTitle>
                     <DialogDescription>
-                        从全局资源库中选择文件或目录，它们会被复制到本会话的 <code>resources/</code>，并在容器内的{' '}
-                        <code>/work/resources</code> 可用。
+                        <Trans
+                            components={{ code: <code /> }}
+                            i18nKey="flows.files.attach.description"
+                        />
                     </DialogDescription>
                 </DialogHeader>
 
@@ -227,14 +241,14 @@ function FlowFilesAttachResourcesDialogBody({
                             autoComplete="off"
                             disabled={isAttaching || isResourcesLoading}
                             onChange={(event) => setSearchQuery(event.target.value)}
-                            placeholder="搜索资源…"
+                            placeholder={t('flows.files.attach.searchPlaceholder')}
                             type="text"
                             value={searchQuery}
                         />
                         {searchQuery && (
                             <InputGroupAddon align="inline-end">
                                 <InputGroupButton
-                                    aria-label="清空资源搜索"
+                                    aria-label={t('flows.files.attach.clearSearch')}
                                     onClick={() => setSearchQuery('')}
                                     type="button"
                                 >
@@ -263,7 +277,11 @@ function FlowFilesAttachResourcesDialogBody({
 
                 <DialogFooter className="flex-wrap gap-4 sm:items-center">
                     <span className="text-muted-foreground order-last mr-auto text-xs sm:order-first">
-                        {selectedCount > 0 ? `已选择 ${selectedCount} 项` : hasResources ? '请选择一项或多项' : ''}
+                        {selectedCount > 0
+                            ? t('flows.files.attach.selectedCount', { count: selectedCount })
+                            : hasResources
+                              ? t('flows.files.attach.selectPrompt')
+                              : ''}
                     </span>
                     <div className="flex flex-col-reverse gap-2 sm:ml-auto sm:flex-row sm:justify-end">
                         <Button
@@ -272,7 +290,7 @@ function FlowFilesAttachResourcesDialogBody({
                             type="button"
                             variant="outline"
                         >
-                            取消
+                            {t('flows.files.common.cancel')}
                         </Button>
                         <OverwriteButtons
                             isDisabled={isAttachDisabled}

@@ -1,0 +1,17 @@
+{
+    "flows.roles.allRoles": "全部角色",
+    "flows.roles.chains": "{{count}} 链",
+    "flows.roles.daysAgo": "{{count}} 天前",
+    "flows.roles.emptyDescription": "有角色应答委派后，日志会出现在这里。",
+    "flows.roles.emptySelectedDescription": "这个角色在这条会话里还没有写下或应答日志。",
+    "flows.roles.hint": "点一个角色，查看它写下或应答的日志。",
+    "flows.roles.hoursAgo": "{{count}} 小时前",
+    "flows.roles.justNow": "刚刚",
+    "flows.roles.loadFailed": "读取角色活动失败：{{message}}",
+    "flows.roles.logs": "{{count}} 日志",
+    "flows.roles.minutesAgo": "{{count}} 分钟前",
+    "flows.roles.noActivity": "这条会话还没有角色跑过。",
+    "flows.roles.noRoleLogs": "还没有角色日志",
+    "flows.roles.roleNoLogs": "{{name}}还没有日志",
+    "flows.roles.secondsAgo": "{{count}} 秒前"
+}

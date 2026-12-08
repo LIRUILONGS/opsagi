@@ -11,6 +11,7 @@ import {
     useMemo,
     useState,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -187,6 +188,7 @@ function FileManagerRowImpl({
     posInSet,
     setSize,
 }: FileManagerRowProps) {
+    const { t } = useTranslation();
     const {
         formatModified = defaultFormatModified,
         gridTemplate,
@@ -439,7 +441,7 @@ function FileManagerRowImpl({
                     {...skipRowClickProps}
                 >
                     <Checkbox
-                        aria-label={`选择 ${file.name}`}
+                        aria-label={t('shared.action.selectItem', { name: file.name })}
                         // Directories surface a tri-state value derived from their
                         // descendants; files (and edge cases without a precomputed
                         // value) fall back to the row's own selection flag.
@@ -529,7 +531,7 @@ function FileManagerRowImpl({
                         <DropdownMenu onOpenChange={setIsDropdownMenuOpen}>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="行操作"
+                                    aria-label={t('shared.action.rowActions')}
                                     className="opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
                                     size="icon-xs"
                                     variant="ghost"

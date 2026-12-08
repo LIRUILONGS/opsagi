@@ -1,6 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import i18n from '@/lib/i18n';
+
+const loadFailed = i18n.t('flows.report.loadFailed');
+
 const queryResult = vi.hoisted(() => ({
     current: { data: undefined, error: undefined, loading: false } as Record<string, unknown>,
 }));
@@ -38,7 +42,7 @@ describe('FlowReport load states', () => {
         render(<FlowReport />);
 
         expect(screen.getByTestId('probe-markdown')).toHaveTextContent('Recon: 0 tasks');
-        expect(screen.queryByText('Failed to load flow data')).not.toBeInTheDocument();
+        expect(screen.queryByText(loadFailed)).not.toBeInTheDocument();
     });
 
     it('reports a failure when the flow itself is missing', () => {
@@ -46,6 +50,6 @@ describe('FlowReport load states', () => {
 
         render(<FlowReport />);
 
-        expect(screen.getByText('加载会话数据失败')).toBeInTheDocument();
+        expect(screen.getByText(loadFailed)).toBeInTheDocument();
     });
 });

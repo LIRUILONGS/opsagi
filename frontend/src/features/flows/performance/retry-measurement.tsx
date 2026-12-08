@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
@@ -13,6 +14,7 @@ import { useFlows } from '@/providers/flows-provider';
 const RETRYABLE = new Set(['degraded', 'no_measurable_effect', 'unverified']);
 
 function RetryMeasurement({ verdict }: { verdict: string }) {
+    const { t } = useTranslation();
     const { flowData } = useFlow();
     const { createFlow } = useFlows();
     const navigate = useNavigate();
@@ -58,9 +60,9 @@ function RetryMeasurement({ verdict }: { verdict: string }) {
                 variant="outline"
             >
                 <RefreshCw className={isRetrying ? 'animate-spin' : undefined} />
-                重新测量
+                {t('flows.ops.retry.label')}
             </Button>
-            <span className="text-muted-foreground text-xs">用相同的输入和目标新建会话</span>
+            <span className="text-muted-foreground text-xs">{t('flows.ops.retry.hint')}</span>
         </div>
     );
 }

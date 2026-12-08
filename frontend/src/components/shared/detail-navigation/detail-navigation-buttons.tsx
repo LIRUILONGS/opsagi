@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -34,6 +35,7 @@ export function DetailNavigationButtons<T extends { id: string }>({
     sheetTitle,
     size = 'default',
 }: DetailNavigationButtonsProps<T>) {
+    const { t } = useTranslation();
     const lowerTitle = sheetTitle.toLowerCase();
     const isSm = size === 'sm';
     const sideButtonSize = isSm ? 'size-7' : 'size-8';
@@ -45,7 +47,7 @@ export function DetailNavigationButtons<T extends { id: string }>({
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button
-                        aria-label="上一页"
+                        aria-label={t('shared.detailNavigation.previous')}
                         className={cn(sideButtonSize, 'rounded-r-none border-r-0 p-0')}
                         disabled={!controller.prevId}
                         onClick={controller.goToPrev}
@@ -56,12 +58,15 @@ export function DetailNavigationButtons<T extends { id: string }>({
                         <ChevronLeft />
                     </Button>
                 </TooltipTrigger>
-                <TooltipContent>上一页</TooltipContent>
+                <TooltipContent>{t('shared.detailNavigation.previous')}</TooltipContent>
             </Tooltip>
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button
-                        aria-label={`打开${lowerTitle}列表（${controller.positionLabel}）`}
+                        aria-label={t('shared.detailNavigation.openList', {
+                            position: controller.positionLabel,
+                            title: lowerTitle,
+                        })}
                         className={cn(
                             middleHeight,
                             'min-w-12 rounded-none border-x px-2 font-mono text-xs tabular-nums',
@@ -79,7 +84,7 @@ export function DetailNavigationButtons<T extends { id: string }>({
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button
-                        aria-label="下一页"
+                        aria-label={t('shared.detailNavigation.next')}
                         className={cn(sideButtonSize, 'rounded-l-none border-l-0 p-0')}
                         disabled={!controller.nextId}
                         onClick={controller.goToNext}
@@ -90,7 +95,7 @@ export function DetailNavigationButtons<T extends { id: string }>({
                         <ChevronRight />
                     </Button>
                 </TooltipTrigger>
-                <TooltipContent>下一页</TooltipContent>
+                <TooltipContent>{t('shared.detailNavigation.next')}</TooltipContent>
             </Tooltip>
         </div>
     );

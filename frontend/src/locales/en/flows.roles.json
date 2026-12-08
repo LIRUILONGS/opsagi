@@ -1,0 +1,17 @@
+{
+    "flows.roles.allRoles": "All roles",
+    "flows.roles.chains": "{{count}} chains",
+    "flows.roles.daysAgo": "{{count}} days ago",
+    "flows.roles.emptyDescription": "Logs will appear here once a role answers a delegation.",
+    "flows.roles.emptySelectedDescription": "This role has not written or answered any logs in this session yet.",
+    "flows.roles.hint": "Click a role to view the logs it wrote or answered.",
+    "flows.roles.hoursAgo": "{{count}} hours ago",
+    "flows.roles.justNow": "just now",
+    "flows.roles.loadFailed": "Failed to read role activity: {{message}}",
+    "flows.roles.logs": "{{count}} logs",
+    "flows.roles.minutesAgo": "{{count}} minutes ago",
+    "flows.roles.noActivity": "No role has run in this session yet.",
+    "flows.roles.noRoleLogs": "No role logs yet",
+    "flows.roles.roleNoLogs": "{{name}} has no logs yet",
+    "flows.roles.secondsAgo": "{{count}} seconds ago"
+}

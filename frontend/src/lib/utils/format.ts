@@ -1,5 +1,7 @@
 import { format, isThisYear, isToday } from 'date-fns';
 
+import i18n from '@/lib/i18n';
+
 const PROVIDER_LABELS: Record<string, string> = {
     github: 'GitHub',
     google: 'Google',
@@ -14,19 +16,21 @@ export const formatName = (name?: string): string =>
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
 
+// A date-fns pattern carries the language's word order and wording, so it is locale data, not code.
 export const formatDate = (date: Date) => {
     if (isToday(date)) {
         return format(date, 'HH:mm:ss');
     }
 
     if (isThisYear(date)) {
-        return format(date, 'M月d日 HH:mm');
+        return format(date, i18n.t('lib.dateFormat.monthDayTime'));
     }
 
-    return format(date, 'yyyy年M月d日 HH:mm');
+    return format(date, i18n.t('lib.dateFormat.yearMonthDayTime'));
 };
 
-export const formatTableDate = (date: Date) => (isThisYear(date) ? formatDate(date) : format(date, 'yyyy年M月d日'));
+export const formatTableDate = (date: Date) =>
+    isThisYear(date) ? formatDate(date) : format(date, i18n.t('lib.dateFormat.yearMonthDay'));
 
 export const formatNumber = (value: number): string => new Intl.NumberFormat('en-US').format(value);
 

@@ -1,6 +1,7 @@
 import { useQuery } from '@apollo/client/react';
 import { Activity, CircleDollarSign, Cpu, GitFork } from 'lucide-react';
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { MetricCard, UsageStatsRow } from '@/components/dashboard';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +21,7 @@ import {
 import { formatCost, formatDuration, formatNumber, formatTokenCount } from '@/lib/utils/format';
 
 export function FlowDashboardOverview({ flowId }: { flowId: string }) {
+    const { t } = useTranslation();
     const {
         data: usageData,
         error: usageError,
@@ -120,7 +122,7 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
                     error={!!flowStatsError && !flowStatsData}
                     icon={<GitFork className="text-muted-foreground size-4" />}
                     loading={anyLoading}
-                    title="任务"
+                    title={t('dashboard.flow.tasks.title')}
                     value={flowStats ? formatNumber(flowStats.totalTasksCount) : '0'}
                 />
                 <MetricCard
@@ -128,11 +130,11 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
                     error={!!toolcallsError && !toolcallsData}
                     icon={<Activity className="text-muted-foreground size-4" />}
                     loading={anyLoading}
-                    title="工具调用"
+                    title={t('dashboard.toolcalls')}
                     value={toolcalls ? formatNumber(toolcalls.totalCount) : '0'}
                 />
                 <MetricCard
-                    description="输入 + 输出 Token"
+                    description={t('dashboard.flow.tokens.description')}
                     error={!!usageError && !usageData}
                     icon={<Cpu className="text-muted-foreground size-4" />}
                     loading={anyLoading}
@@ -140,11 +142,11 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
                     value={formatTokenCount(totalTokens)}
                 />
                 <MetricCard
-                    description="这个会话的模型花费"
+                    description={t('dashboard.flow.cost.description')}
                     error={!!usageError && !usageData}
                     icon={<CircleDollarSign className="text-muted-foreground size-4" />}
                     loading={anyLoading}
-                    title="费用"
+                    title={t('dashboard.flow.cost.title')}
                     value={formatCost(totalCost)}
                 />
             </div>
@@ -152,25 +154,41 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
             {!!modelAgentRows.length && (
                 <Card>
                     <CardHeader>
-                        <CardTitle>各模型与提供商用量</CardTitle>
-                        <CardDescription>
-                            按模型和提供商分组的 Token 用量与成本，并列出所用的 Agent 类型
-                        </CardDescription>
+                        <CardTitle>{t('dashboard.modelProviderUsage.title')}</CardTitle>
+                        <CardDescription>{t('dashboard.modelProviderUsage.description')}</CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <Table aria-label="各模型与提供商用量">
+                        <Table aria-label={t('dashboard.modelProviderUsage.title')}>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead className="w-40 whitespace-nowrap">模型</TableHead>
-                                    <TableHead className="whitespace-nowrap">提供商</TableHead>
-                                    <TableHead className="w-36 whitespace-nowrap">智能体</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">输入 Token</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">输出 Token</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">缓存读取</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">缓存写入</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">输入费用</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">输出费用</TableHead>
-                                    <TableHead className="text-right whitespace-nowrap">总成本</TableHead>
+                                    <TableHead className="w-40 whitespace-nowrap">
+                                        {t('dashboard.table.model')}
+                                    </TableHead>
+                                    <TableHead className="whitespace-nowrap">
+                                        {t('dashboard.table.provider')}
+                                    </TableHead>
+                                    <TableHead className="w-36 whitespace-nowrap">{t('dashboard.agent')}</TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.tokensIn')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.tokensOut')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.cacheRead')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.cacheWrite')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.costIn')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.table.costOut')}
+                                    </TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">
+                                        {t('dashboard.totalCost')}
+                                    </TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -229,21 +247,21 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
             {!!agentTypeRows.length && (
                 <Card>
                     <CardHeader>
-                        <CardTitle>各智能体用量</CardTitle>
-                        <CardDescription>本会话中各智能体类型的 Token 用量与费用</CardDescription>
+                        <CardTitle>{t('dashboard.agentUsage.title')}</CardTitle>
+                        <CardDescription>{t('dashboard.flow.agentUsage.description')}</CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <Table aria-label="各智能体用量">
+                        <Table aria-label={t('dashboard.agentUsage.title')}>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>智能体类型</TableHead>
-                                    <TableHead className="text-right">输入 Token</TableHead>
-                                    <TableHead className="text-right">输出 Token</TableHead>
-                                    <TableHead className="text-right">缓存读取</TableHead>
-                                    <TableHead className="text-right">缓存写入</TableHead>
-                                    <TableHead className="text-right">输入费用</TableHead>
-                                    <TableHead className="text-right">输出费用</TableHead>
-                                    <TableHead className="text-right">总成本</TableHead>
+                                    <TableHead>{t('dashboard.table.agentType')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.tokensIn')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.tokensOut')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.cacheRead')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.cacheWrite')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.costIn')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.costOut')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.totalCost')}</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -263,18 +281,18 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
             {!!toolcallsByFunction.length && (
                 <Card>
                     <CardHeader>
-                        <CardTitle>各工具调用次数</CardTitle>
-                        <CardDescription>本会话中各工具函数的执行统计</CardDescription>
+                        <CardTitle>{t('dashboard.toolUsage.title')}</CardTitle>
+                        <CardDescription>{t('dashboard.flow.toolUsage.description')}</CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <Table aria-label="各工具调用次数">
+                        <Table aria-label={t('dashboard.toolUsage.title')}>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>函数</TableHead>
-                                    <TableHead>类型</TableHead>
-                                    <TableHead className="text-right">次数</TableHead>
-                                    <TableHead className="text-right">总耗时</TableHead>
-                                    <TableHead className="text-right">平均耗时</TableHead>
+                                    <TableHead>{t('dashboard.table.function')}</TableHead>
+                                    <TableHead>{t('dashboard.table.type')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.count')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.totalDuration')}</TableHead>
+                                    <TableHead className="text-right">{t('dashboard.table.avgDuration')}</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -283,7 +301,7 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
                                         <TableCell className="font-medium">{item.functionName}</TableCell>
                                         <TableCell>
                                             <Badge variant={item.isAgent ? 'secondary' : 'outline'}>
-                                                {item.isAgent ? '智能体' : '工具'}
+                                                {item.isAgent ? t('dashboard.agent') : t('dashboard.tool')}
                                             </Badge>
                                         </TableCell>
                                         <TableCell className="text-right">{formatNumber(item.totalCount)}</TableCell>

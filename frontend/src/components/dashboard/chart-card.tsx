@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { BarChart2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ResponsiveContainer } from 'recharts';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -27,6 +28,8 @@ export function ChartCard({
     loading?: boolean;
     title: ReactNode;
 }) {
+    const { t } = useTranslation();
+
     return (
         <Card className={className}>
             <CardHeader>
@@ -55,7 +58,7 @@ export function ChartCard({
                         style={{ height }}
                     >
                         <BarChart2 className="text-muted-foreground/30 size-10" />
-                        <p className="text-muted-foreground text-sm">该时间段没有数据</p>
+                        <p className="text-muted-foreground text-sm">{t('lib.dashboard.noData')}</p>
                     </div>
                 ) : (
                     <ResponsiveContainer

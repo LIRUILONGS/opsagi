@@ -23,6 +23,7 @@ import {
     useFormState,
     useWatch,
 } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -74,6 +75,7 @@ import {
 } from '@/graphql/types';
 import { useAppForm } from '@/hooks/use-app-form';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
+import i18n from '@/lib/i18n';
 import { routes } from '@/lib/routes';
 import { cn } from '@/lib/utils';
 
@@ -193,6 +195,7 @@ function FormComboboxItem<T extends FieldValues = FieldValues>({
     options,
     placeholder,
 }: FormComboboxItemProps<T>) {
+    const { t } = useTranslation();
     const { field, fieldState } = useController({
         control,
         defaultValue: undefined,
@@ -240,13 +243,15 @@ function FormComboboxItem<T extends FieldValues = FieldValues>({
                             <CommandInput
                                 className="h-9"
                                 onValueChange={setSearch}
-                                placeholder={`搜索${label}…`}
+                                placeholder={t('settings.providers.searchPlaceholder', { label })}
                                 value={search}
                             />
                             <CommandList>
                                 <CommandEmpty>
                                     <div className="py-2 text-center">
-                                        <p className="text-muted-foreground text-sm">没有找到{label}</p>
+                                        <p className="text-muted-foreground text-sm">
+                                            {t('settings.providers.noResults', { label })}
+                                        </p>
                                         {search.trim() && allowCustom && (
                                             <Button
                                                 className="mt-2"
@@ -258,7 +263,7 @@ function FormComboboxItem<T extends FieldValues = FieldValues>({
                                                 size="sm"
                                                 variant="ghost"
                                             >
-                                                使用「{search}」作为自定义{label}
+                                                {t('settings.providers.useCustom', { label, search })}
                                             </Button>
                                         )}
                                     </div>
@@ -395,6 +400,7 @@ function FormModelComboboxItem<T extends FieldValues = FieldValues>({
     options,
     placeholder,
 }: FormModelComboboxItemProps<T>) {
+    const { t } = useTranslation();
     const { field, fieldState } = useController({
         control,
         defaultValue: undefined,
@@ -467,7 +473,7 @@ function FormModelComboboxItem<T extends FieldValues = FieldValues>({
                         <InputGroupAddon align="inline-end">
                             <PopoverTrigger asChild>
                                 <InputGroupButton
-                                    aria-label={`打开${label}列表`}
+                                    aria-label={t('settings.providers.openList', { label })}
                                     disabled={disabled}
                                     size="icon-sm"
                                 >
@@ -484,13 +490,15 @@ function FormModelComboboxItem<T extends FieldValues = FieldValues>({
                             <CommandInput
                                 className="h-9"
                                 onValueChange={setSearch}
-                                placeholder={`搜索${label}…`}
+                                placeholder={t('settings.providers.searchPlaceholder', { label })}
                                 value={search}
                             />
                             <CommandList>
                                 <CommandEmpty>
                                     <div className="py-2 text-center">
-                                        <p className="text-muted-foreground text-sm">没有找到{label}</p>
+                                        <p className="text-muted-foreground text-sm">
+                                            {t('settings.providers.noResults', { label })}
+                                        </p>
                                         {search.trim() && allowCustom && (
                                             <Button
                                                 className="mt-2"
@@ -503,7 +511,7 @@ function FormModelComboboxItem<T extends FieldValues = FieldValues>({
                                                 size="sm"
                                                 variant="ghost"
                                             >
-                                                使用「{search}」作为自定义{label}
+                                                {t('settings.providers.useCustom', { label, search })}
                                             </Button>
                                         )}
                                     </div>
@@ -601,7 +609,7 @@ export const optionalJsonObject = z
                 return false;
             }
         },
-        { message: '必须是合法的 JSON 对象' },
+        { message: i18n.t('settings.providers.validation.jsonObject') },
     );
 
 const requiredString = (message: string) =>
@@ -623,7 +631,11 @@ export const agentConfigSchema = z
         maxTokens: optionalNumber,
         minLength: optionalNumber,
         minP: optionalNumber,
-        model: requiredString('请选择模型').pipe(z.string().refine((value) => value.trim().length > 0, '请选择模型')),
+        model: requiredString(i18n.t('settings.providers.validation.modelRequired')).pipe(
+            z
+                .string()
+                .refine((value) => value.trim().length > 0, i18n.t('settings.providers.validation.modelRequired')),
+        ),
         n: optionalNumber,
         presencePenalty: optionalNumber,
         price: z
@@ -650,7 +662,7 @@ export const agentConfigSchema = z
         topP: optionalNumber,
     })
     .refine((data) => data.minLength == null || data.maxLength == null || data.minLength <= data.maxLength, {
-        message: '最小长度不能超过最大长度',
+        message: i18n.t('settings.providers.validation.minLengthMax'),
         path: ['minLength'],
     })
     .refine((data) => data.reasoning?.maxTokens == null || data.reasoning.maxTokens <= MAX_REASONING_TOKENS, {
@@ -662,7 +674,7 @@ export const agentConfigSchema = z
             data.reasoning?.mode !== ReasoningMode.Budget ||
             (data.reasoning.maxTokens != null && data.reasoning.maxTokens > 0),
         {
-            message: '预算模式需要设置 Token 预算',
+            message: i18n.t('settings.providers.validation.budgetTokensRequired'),
             path: ['reasoning', 'maxTokens'],
         },
     )
@@ -670,13 +682,13 @@ export const agentConfigSchema = z
 
 const formSchema = z.object({
     agents: z.record(z.string(), agentConfigSchema).optional(),
-    name: requiredString('请输入提供商名称').pipe(
+    name: requiredString(i18n.t('settings.providers.validation.providerNameRequired')).pipe(
         z
             .string()
-            .refine((value) => value.trim().length > 0, '请输入提供商名称')
-            .refine((value) => [...value.trim()].length <= 50, '最多允许 50 个字符'),
+            .refine((value) => value.trim().length > 0, i18n.t('settings.providers.validation.providerNameRequired'))
+            .refine((value) => [...value.trim()].length <= 50, i18n.t('settings.providers.validation.providerNameMax')),
     ),
-    type: requiredString('请选择提供商类型'),
+    type: requiredString(i18n.t('settings.providers.validation.providerTypeRequired')),
 });
 
 type FormAgents = FormInput['agents'];
@@ -752,13 +764,13 @@ const isNonReasoningOption = (option: ModelOption | undefined): boolean =>
 const refusesLevel = (agentKey: string, capability: ModelOption['reasoning'] | undefined): boolean =>
     capability?.rejectsEffortWithTools === true && !agentsCallingWithoutTools.has(agentKey);
 
-const reasoningEffortLabel: Record<ReasoningEffort, string> = {
-    [ReasoningEffort.High]: '高',
-    [ReasoningEffort.Low]: '低',
-    [ReasoningEffort.Max]: '最高',
-    [ReasoningEffort.Medium]: '中',
-    [ReasoningEffort.Minimal]: '最低',
-    [ReasoningEffort.Xhigh]: '极高',
+const reasoningEffortLabelKey: Record<ReasoningEffort, string> = {
+    [ReasoningEffort.High]: 'settings.providers.reasoning.effort.high',
+    [ReasoningEffort.Low]: 'settings.providers.reasoning.effort.low',
+    [ReasoningEffort.Max]: 'settings.providers.reasoning.effort.max',
+    [ReasoningEffort.Medium]: 'settings.providers.reasoning.effort.medium',
+    [ReasoningEffort.Minimal]: 'settings.providers.reasoning.effort.minimal',
+    [ReasoningEffort.Xhigh]: 'settings.providers.reasoning.effort.xhigh',
 };
 
 const isJsonObject = (value: unknown): value is Record<string, unknown> =>
@@ -800,6 +812,7 @@ function MaxTokensField({
     isLoading: boolean;
     models: ModelOption[];
 }) {
+    const { t } = useTranslation();
     const selectedModel = useWatch({ control, name: `agents.${agentKey}.model` });
     const ceiling = models.find((model) => model.name === selectedModel)?.maxOutputTokens ?? null;
 
@@ -808,7 +821,7 @@ function MaxTokensField({
             control={control}
             description={ceiling == null ? undefined : `Model ceiling: ${ceiling.toLocaleString('en-US')} tokens`}
             disabled={isLoading}
-            label="最大 Token"
+            label={t('settings.providers.field.maxTokens')}
             max={ceiling == null ? undefined : String(ceiling)}
             min="1"
             name={`agents.${agentKey}.maxTokens`}
@@ -832,6 +845,7 @@ function ReasoningFields({
     models: ModelOption[];
     setValue: UseFormSetValue<FormInput>;
 }) {
+    const { t } = useTranslation();
     const selectedModel = useWatch({ control, name: `agents.${agentKey}.model` });
     const reasoningMode = useWatch({ control, name: `agents.${agentKey}.reasoning.mode` });
     const reasoningEffort = useWatch({ control, name: `agents.${agentKey}.reasoning.effort` });
@@ -921,9 +935,9 @@ function ReasoningFields({
         savedReasoning?.mode === ReasoningMode.Off
             ? null
             : savedEffort != null
-              ? `推理强度原本为 ${reasoningEffortLabel[savedEffort]}`
+              ? t('settings.providers.reasoning.savedLevel', { level: t(reasoningEffortLabelKey[savedEffort]) })
               : savedReasoning?.maxTokens != null
-                ? `推理最大 Token 原本为 ${savedReasoning.maxTokens}`
+                ? t('settings.providers.reasoning.savedMaxTokens', { maxTokens: savedReasoning.maxTokens })
                 : null;
     const droppedLevel = isLevelRefused && reasoningEffort == null && reasoningMaxTokens == null ? savedLevel : null;
     const droppedBudget =
@@ -934,15 +948,15 @@ function ReasoningFields({
     return (
         <div className="col-span-full p-px">
             <div className="mt-6 flex flex-col gap-4">
-                <h4 className="text-sm font-medium">推理配置</h4>
+                <h4 className="text-sm font-medium">{t('settings.providers.reasoning.title')}</h4>
                 {isSavedOffDropped && (
                     <p
                         className="text-muted-foreground text-sm"
                         role="status"
                     >
                         {isNonReasoning
-                            ? `${selectedModel} 不支持推理，因此“推理模式=关闭”已被重置。保存后生效。`
-                            : `${selectedModel} 无法关闭推理，因此“推理模式=关闭”已被重置。保存后生效。`}
+                            ? t('settings.providers.reasoning.offResetNonReasoning', { model: selectedModel })
+                            : t('settings.providers.reasoning.offResetCannotDisable', { model: selectedModel })}
                     </p>
                 )}
                 {droppedLevel && (
@@ -950,7 +964,7 @@ function ReasoningFields({
                         className="text-muted-foreground text-sm"
                         role="status"
                     >
-                        {`${droppedLevel}，但 ${selectedModel} 在带函数工具的请求中拒绝该设置，已被重置。保存后生效。`}
+                        {t('settings.providers.reasoning.levelDropped', { level: droppedLevel, model: selectedModel })}
                     </p>
                 )}
                 {droppedBudget != null && (
@@ -958,12 +972,15 @@ function ReasoningFields({
                         className="text-muted-foreground text-sm"
                         role="status"
                     >
-                        {`推理最大 Token 原本为 ${droppedBudget}，但 ${selectedModel} 不接受该值，已被重置。保存后生效。`}
+                        {t('settings.providers.reasoning.maxTokensDropped', {
+                            maxTokens: droppedBudget,
+                            model: selectedModel,
+                        })}
                     </p>
                 )}
                 {isNonReasoning && (
                     <p className="text-muted-foreground text-sm">
-                        {`${selectedModel} 不支持推理，因此没有推理相关设置。`}
+                        {t('settings.providers.reasoning.nonReasoningNoSettings', { model: selectedModel })}
                     </p>
                 )}
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -973,7 +990,7 @@ function ReasoningFields({
                             name={`agents.${agentKey}.reasoning.mode`}
                             render={({ field }) => (
                                 <FormItem>
-                                    <FormLabel>推理模式</FormLabel>
+                                    <FormLabel>{t('settings.providers.reasoning.mode')}</FormLabel>
                                     <Select
                                         disabled={isLoading || (isAdaptiveOnly && !canDisable)}
                                         onValueChange={(value) => {
@@ -988,32 +1005,48 @@ function ReasoningFields({
                                     >
                                         <FormControl>
                                             <SelectTrigger>
-                                                <SelectValue placeholder="选择推理模式" />
+                                                <SelectValue
+                                                    placeholder={t('settings.providers.reasoning.modePlaceholder')}
+                                                />
                                             </SelectTrigger>
                                         </FormControl>
                                         <SelectContent>
-                                            {!isAdaptiveOnly && <SelectItem value="none">未选择</SelectItem>}
+                                            {!isAdaptiveOnly && (
+                                                <SelectItem value="none">
+                                                    {t('settings.providers.reasoning.notSelected')}
+                                                </SelectItem>
+                                            )}
                                             {supportsAdaptive && (
-                                                <SelectItem value={ReasoningMode.Adaptive}>自适应</SelectItem>
+                                                <SelectItem value={ReasoningMode.Adaptive}>
+                                                    {t('settings.providers.reasoning.adaptive')}
+                                                </SelectItem>
                                             )}
                                             {isBudgetOffered && (
-                                                <SelectItem value={ReasoningMode.Budget}>预算</SelectItem>
+                                                <SelectItem value={ReasoningMode.Budget}>
+                                                    {t('settings.providers.reasoning.budget')}
+                                                </SelectItem>
                                             )}
                                             {canDisable && (
-                                                <SelectItem value={ReasoningMode.Off}>关闭（不推理）</SelectItem>
+                                                <SelectItem value={ReasoningMode.Off}>
+                                                    {t('settings.providers.reasoning.off')}
+                                                </SelectItem>
                                             )}
                                         </SelectContent>
                                     </Select>
                                     <FormDescription>
                                         {pinnedThinking
-                                            ? `该 Agent 的附加请求体设置了 "${pinnedThinking}"，会在请求中覆盖此处选择。`
+                                            ? t('settings.providers.reasoning.pinnedThinkingHint', {
+                                                  key: pinnedThinking,
+                                              })
                                             : isLevelRefused
-                                              ? `${selectedModel} 在本 Agent 发送的带函数工具请求中拒绝推理强度或预算：请不要设置模式，或选择关闭。`
+                                              ? t('settings.providers.reasoning.levelRefusedHint', {
+                                                    model: selectedModel,
+                                                })
                                               : isAdaptiveOnly
                                                 ? canDisable
-                                                    ? '该模型采用自适应思考；选择关闭可禁用思考。'
-                                                    : '该模型只支持自适应思考，无法关闭。'
-                                                : '自适应由模型决定思考量；预算使用固定的 Token 预算；关闭则禁用思考。'}
+                                                    ? t('settings.providers.reasoning.adaptiveHint')
+                                                    : t('settings.providers.reasoning.adaptiveOnlyHint')
+                                                : t('settings.providers.reasoning.modeHint')}
                                     </FormDescription>
                                     <FormMessage />
                                 </FormItem>
@@ -1027,7 +1060,7 @@ function ReasoningFields({
                             name={`agents.${agentKey}.reasoning.effort`}
                             render={({ field }) => (
                                 <FormItem>
-                                    <FormLabel>推理强度</FormLabel>
+                                    <FormLabel>{t('settings.providers.reasoning.effort')}</FormLabel>
                                     <Select
                                         disabled={isLoading || isOff}
                                         onValueChange={(value) => {
@@ -1056,17 +1089,21 @@ function ReasoningFields({
                                     >
                                         <FormControl>
                                             <SelectTrigger>
-                                                <SelectValue placeholder="选择强度（可选）" />
+                                                <SelectValue
+                                                    placeholder={t('settings.providers.reasoning.effortPlaceholder')}
+                                                />
                                             </SelectTrigger>
                                         </FormControl>
                                         <SelectContent>
-                                            <SelectItem value="none">未选择</SelectItem>
+                                            <SelectItem value="none">
+                                                {t('settings.providers.reasoning.notSelected')}
+                                            </SelectItem>
                                             {allowedEfforts.map((effort) => (
                                                 <SelectItem
                                                     key={effort}
                                                     value={effort}
                                                 >
-                                                    {reasoningEffortLabel[effort]}
+                                                    {t(reasoningEffortLabelKey[effort])}
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>
@@ -1081,7 +1118,7 @@ function ReasoningFields({
                         <FormInputNumberItem
                             control={control}
                             disabled={isLoading || shownMode !== ReasoningMode.Budget}
-                            label="推理最大 Token"
+                            label={t('settings.providers.reasoning.maxTokens')}
                             min="1"
                             name={`agents.${agentKey}.reasoning.maxTokens`}
                             placeholder="1000"
@@ -1202,6 +1239,8 @@ interface TestResultsDialogProps {
 }
 
 function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDialogProps) {
+    const { t } = useTranslation();
+
     if (!results) {
         return null;
     }
@@ -1232,7 +1271,7 @@ function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDia
                     className="shrink-0"
                     variant="green"
                 >
-                    成功
+                    {t('settings.providers.testResult.success')}
                 </Badge>
             );
         }
@@ -1243,7 +1282,7 @@ function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDia
                     className="shrink-0"
                     variant="destructive"
                 >
-                    失败
+                    {t('settings.providers.testResult.failure')}
                 </Badge>
             );
         }
@@ -1253,7 +1292,7 @@ function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDia
                 className="shrink-0"
                 variant="secondary"
             >
-                未知
+                {t('settings.providers.testResult.unknown')}
             </Badge>
         );
     };
@@ -1265,7 +1304,7 @@ function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDia
         >
             <DialogContent className="flex max-h-[80vh] flex-col sm:max-w-3xl">
                 <DialogHeader className="shrink-0">
-                    <DialogTitle>提供商测试结果</DialogTitle>
+                    <DialogTitle>{t('settings.providers.testResult.title')}</DialogTitle>
                 </DialogHeader>
                 <div className="flex flex-1 flex-col overflow-y-auto">
                     <Accordion
@@ -1294,7 +1333,10 @@ function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDia
                                                     isNonePassed ? 'destructive' : isAllPassed ? 'green' : 'secondary'
                                                 }
                                             >
-                                                {successTestsCount}/{testsCount} 通过
+                                                {t('settings.providers.testResult.passedCount', {
+                                                    success: successTestsCount,
+                                                    total: testsCount,
+                                                })}
                                             </Badge>
                                         </div>
                                     </AccordionTrigger>
@@ -1351,7 +1393,7 @@ function TestResultsDialog({ handleOpenChange, isOpen, results }: TestResultsDia
                                             ))}
                                             {tests.length === 0 && (
                                                 <div className="text-muted-foreground py-4 text-center text-sm">
-                                                    该 Agent 暂无可用测试
+                                                    {t('settings.providers.testResult.noTests')}
                                                 </div>
                                             )}
                                         </div>
@@ -1399,12 +1441,13 @@ interface DeleteProviderDialogProps extends Pick<
 
 // Don't hoist this useWatch to the parent — a name keystroke would re-render the whole form.
 function DeleteProviderDialog({ control, handleConfirm, handleOpenChange, isOpen }: DeleteProviderDialogProps) {
+    const { t } = useTranslation();
     const providerName = useWatch({ control, name: 'name' });
 
     return (
         <ConfirmationDialog
-            cancelText="取消"
-            confirmText="删除"
+            cancelText={t('settings.providers.cancel')}
+            confirmText={t('settings.providers.delete')}
             handleConfirm={handleConfirm}
             handleOpenChange={handleOpenChange}
             isOpen={isOpen}
@@ -1417,6 +1460,7 @@ function DeleteProviderDialog({ control, handleConfirm, handleOpenChange, isOpen
 function SettingsProvider() {
     const { providerId } = useParams<{ providerId: string }>();
     const navigate = useNavigate();
+    const { t } = useTranslation();
     const [searchParams, setSearchParams] = useSearchParams();
     const { data, error, loading, refetch } = useQuery(SettingsProvidersDocument);
     const [createProvider, { loading: isCreateLoading }] = useMutation(CreateProviderDocument);
@@ -1615,7 +1659,7 @@ function SettingsProvider() {
             // unknown or disabled type would otherwise create a dead provider or dump a raw
             // zod error on submit. Bounce it to the list. (Clone-by-id is gated separately below.)
             if (!queryId && queryType && !providers.enabled[queryType as keyof typeof providers.enabled]) {
-                toast.error(`提供商类型 "${queryType}" 不可用`);
+                toast.error(t('settings.providers.typeUnavailable', { type: queryType }));
                 navigate(routes.settings.providers, { replace: true });
 
                 return;
@@ -1630,7 +1674,7 @@ function SettingsProvider() {
                     // Cloning a provider whose type is now disabled would only make
                     // another dead one — gate it the same as the ?type= path.
                     if (sourceType && !providers.enabled[sourceType as keyof typeof providers.enabled]) {
-                        toast.error(`提供商类型 "${sourceType}" 不可用`);
+                        toast.error(t('settings.providers.typeUnavailable', { type: sourceType }));
                         navigate(routes.settings.providers, { replace: true });
 
                         return;
@@ -1713,7 +1757,7 @@ function SettingsProvider() {
             return true;
         } catch (error) {
             console.error('Submit error:', error);
-            setSubmitError(error instanceof Error ? error.message : '保存时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.providers.saveFailed'));
 
             return false;
         }
@@ -1814,7 +1858,7 @@ function SettingsProvider() {
             navigate(routes.settings.providers);
         } catch (error) {
             console.error('Delete error:', error);
-            setSubmitError(error instanceof Error ? error.message : '删除时发生错误');
+            setSubmitError(error instanceof Error ? error.message : t('settings.providers.deleteFailed'));
         }
     };
 
@@ -1841,7 +1885,7 @@ function SettingsProvider() {
             setIsTestDialogOpen(true);
         } catch (error) {
             console.error('Test error:', error);
-            setSubmitError(error instanceof Error ? error.message : '测试时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.providers.testFailed'));
         }
     };
 
@@ -1876,7 +1920,7 @@ function SettingsProvider() {
             return;
         } catch (error) {
             console.error('Test error:', error);
-            setSubmitError(error instanceof Error ? error.message : '测试时出错');
+            setSubmitError(error instanceof Error ? error.message : t('settings.providers.testFailed'));
             setCurrentAgentKey(null);
         }
     };
@@ -1887,14 +1931,14 @@ function SettingsProvider() {
                 <AppHeader>
                     <AppHeaderContent>
                         <AppHeaderTitle icon={<Plug className="size-4 shrink-0" />}>
-                            {isNew ? '新建提供商' : '编辑提供商'}
+                            {isNew ? t('settings.providers.newProvider') : t('settings.providers.editProvider')}
                         </AppHeaderTitle>
                     </AppHeaderContent>
                 </AppHeader>
                 <div className="flex flex-1 items-center justify-center p-4">
                     <LoadingState
-                        description="正在读取提供商配置"
-                        title="加载中…"
+                        description={t('settings.providers.loadingConfig')}
+                        title={t('settings.providers.loading')}
                     />
                 </div>
             </>
@@ -1907,7 +1951,7 @@ function SettingsProvider() {
                 <AppHeader>
                     <AppHeaderContent>
                         <AppHeaderTitle icon={<Plug className="size-4 shrink-0" />}>
-                            {isNew ? '新建提供商' : '编辑提供商'}
+                            {isNew ? t('settings.providers.newProvider') : t('settings.providers.editProvider')}
                         </AppHeaderTitle>
                     </AppHeaderContent>
                 </AppHeader>
@@ -1915,7 +1959,7 @@ function SettingsProvider() {
                     <ErrorState
                         message={error.message}
                         onRetry={refetch}
-                        title="提供商配置加载失败"
+                        title={t('settings.providers.configLoadFailed')}
                     />
                 </div>
             </>
@@ -1929,30 +1973,32 @@ function SettingsProvider() {
     const metaFields = (
         <div className="flex flex-col gap-6">
             <div className="flex flex-col gap-2 text-center">
-                <h2 className="text-2xl font-semibold">{isNew ? '新建提供商' : '编辑提供商'}</h2>
+                <h2 className="text-2xl font-semibold">
+                    {isNew ? t('settings.providers.newProvider') : t('settings.providers.editProvider')}
+                </h2>
                 <p className="text-muted-foreground">
-                    {isNew ? '配置一个新的语言模型提供商' : '修改提供商的设置与配置'}
+                    {isNew ? t('settings.providers.createDescription') : t('settings.providers.editDescription')}
                 </p>
             </div>
 
             <FormComboboxItem
                 allowCustom={false}
                 control={control}
-                description="模型提供商的类型"
+                description={t('settings.providers.typeFieldDescription')}
                 disabled={isLoading || !!selectedType}
-                label="类型"
+                label={t('settings.providers.type')}
                 name="type"
                 options={providers}
-                placeholder="选择提供商"
+                placeholder={t('settings.providers.providerPlaceholder')}
             />
 
             <FormInputStringItem
                 control={control}
-                description="这个提供商配置的唯一名称"
+                description={t('settings.providers.nameFieldDescription')}
                 disabled={isLoading}
-                label="名称"
+                label={t('settings.providers.name')}
                 name="name"
-                placeholder="请输入名称"
+                placeholder={t('settings.providers.namePlaceholder')}
             />
         </div>
     );
@@ -2011,7 +2057,9 @@ function SettingsProvider() {
                                         <Play />
                                     )}
                                     <span className="no-underline! hover:no-underline!">
-                                        {isAgentTestLoading && currentAgentKey === agentKey ? '正在测试…' : '测试'}
+                                        {isAgentTestLoading && currentAgentKey === agentKey
+                                            ? t('settings.providers.testing')
+                                            : t('settings.providers.test')}
                                     </span>
                                 </span>
                             </Button>
@@ -2022,7 +2070,7 @@ function SettingsProvider() {
                             <FormModelComboboxItem
                                 control={control}
                                 disabled={isLoading}
-                                label="模型"
+                                label={t('settings.providers.field.model')}
                                 name={`agents.${agentKey}.model`}
                                 onOptionSelect={(option) => {
                                     const price = option?.price;
@@ -2056,13 +2104,13 @@ function SettingsProvider() {
                                     }
                                 }}
                                 options={availableModels}
-                                placeholder="选择或输入模型名"
+                                placeholder={t('settings.providers.modelPlaceholder')}
                             />
 
                             <FormInputNumberItem
                                 control={control}
                                 disabled={isLoading}
-                                label="温度"
+                                label={t('settings.providers.field.temperature')}
                                 max="2"
                                 min="0"
                                 name={`agents.${agentKey}.temperature`}
@@ -2101,7 +2149,7 @@ function SettingsProvider() {
                             <FormInputNumberItem
                                 control={control}
                                 disabled={isLoading}
-                                label="最小长度"
+                                label={t('settings.providers.minLength')}
                                 min="0"
                                 name={`agents.${agentKey}.minLength`}
                                 placeholder="0"
@@ -2111,7 +2159,7 @@ function SettingsProvider() {
                             <FormInputNumberItem
                                 control={control}
                                 disabled={isLoading}
-                                label="最大长度"
+                                label={t('settings.providers.maxLength')}
                                 min="1"
                                 name={`agents.${agentKey}.maxLength`}
                                 placeholder="2000"
@@ -2121,7 +2169,7 @@ function SettingsProvider() {
                             <FormInputNumberItem
                                 control={control}
                                 disabled={isLoading}
-                                label="重复惩罚"
+                                label={t('settings.providers.repetitionPenalty')}
                                 max="2"
                                 min="0"
                                 name={`agents.${agentKey}.repetitionPenalty`}
@@ -2132,7 +2180,7 @@ function SettingsProvider() {
                             <FormInputNumberItem
                                 control={control}
                                 disabled={isLoading}
-                                label="频率惩罚"
+                                label={t('settings.providers.frequencyPenalty')}
                                 max="2"
                                 min="0"
                                 name={`agents.${agentKey}.frequencyPenalty`}
@@ -2143,7 +2191,7 @@ function SettingsProvider() {
                             <FormInputNumberItem
                                 control={control}
                                 disabled={isLoading}
-                                label="存在惩罚"
+                                label={t('settings.providers.presencePenalty')}
                                 max="2"
                                 min="0"
                                 name={`agents.${agentKey}.presencePenalty`}
@@ -2162,13 +2210,13 @@ function SettingsProvider() {
 
                         <div className="col-span-full p-px">
                             <div className="mt-6 flex flex-col gap-4">
-                                <h4 className="text-sm font-medium">价格配置</h4>
+                                <h4 className="text-sm font-medium">{t('settings.providers.price.title')}</h4>
                                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                     <FormInputNumberItem
                                         control={control}
-                                        description="每百万输入 Token 价格"
+                                        description={t('settings.providers.price.inputDescription')}
                                         disabled={isLoading}
-                                        label="输入价格"
+                                        label={t('settings.providers.price.input')}
                                         min="0"
                                         name={`agents.${agentKey}.price.input`}
                                         placeholder="0.001"
@@ -2177,9 +2225,9 @@ function SettingsProvider() {
 
                                     <FormInputNumberItem
                                         control={control}
-                                        description="每百万输出 Token 价格"
+                                        description={t('settings.providers.price.outputDescription')}
                                         disabled={isLoading}
-                                        label="输出价格"
+                                        label={t('settings.providers.price.output')}
                                         min="0"
                                         name={`agents.${agentKey}.price.output`}
                                         placeholder="0.002"
@@ -2188,9 +2236,9 @@ function SettingsProvider() {
 
                                     <FormInputNumberItem
                                         control={control}
-                                        description="每百万缓存读取 Token 价格"
+                                        description={t('settings.providers.price.cacheReadDescription')}
                                         disabled={isLoading}
-                                        label="缓存读取价格"
+                                        label={t('settings.providers.price.cacheRead')}
                                         min="0"
                                         name={`agents.${agentKey}.price.cacheRead`}
                                         placeholder="0.0001"
@@ -2199,9 +2247,9 @@ function SettingsProvider() {
 
                                     <FormInputNumberItem
                                         control={control}
-                                        description="每百万缓存写入 Token 价格"
+                                        description={t('settings.providers.price.cacheWriteDescription')}
                                         disabled={isLoading}
-                                        label="缓存写入价格"
+                                        label={t('settings.providers.price.cacheWrite')}
                                         min="0"
                                         name={`agents.${agentKey}.price.cacheWrite`}
                                         placeholder="0.00015"
@@ -2213,12 +2261,12 @@ function SettingsProvider() {
 
                         <div className="col-span-full p-px">
                             <div className="mt-6 flex flex-col gap-4">
-                                <h4 className="text-sm font-medium">附加请求体</h4>
+                                <h4 className="text-sm font-medium">{t('settings.providers.extraBody.title')}</h4>
                                 <FormTextareaItem
                                     control={control}
-                                    description="提供商特有的请求体字段（JSON 对象），会合并进每次调用（例如 vLLM 的 chat_template_kwargs）。"
+                                    description={t('settings.providers.extraBody.description')}
                                     disabled={isLoading}
-                                    label="附加请求体（JSON）"
+                                    label={t('settings.providers.extraBody.label')}
                                     name={`agents.${agentKey}.extraBody`}
                                     placeholder={'{\n    "chat_template_kwargs": { "enable_thinking": false }\n}'}
                                 />
@@ -2235,14 +2283,14 @@ function SettingsProvider() {
             <AppHeader>
                 <AppHeaderContent>
                     <AppHeaderTitle icon={<Plug className="size-4 shrink-0" />}>
-                        {isNew ? '新建提供商' : '编辑提供商'}
+                        {isNew ? t('settings.providers.newProvider') : t('settings.providers.editProvider')}
                     </AppHeaderTitle>
                 </AppHeaderContent>
                 <AppHeaderActions>
                     <AppHeaderAction
                         disabled={isLoading || isTestLoading || isAgentTestLoading}
                         icon={isTestLoading ? <Spinner variant="circle" /> : <Play />}
-                        label={isTestLoading ? '正在测试…' : '测试'}
+                        label={isTestLoading ? t('settings.providers.testing') : t('settings.providers.test')}
                         onClick={() => handleTest()}
                         type="button"
                         variant="outline"
@@ -2250,7 +2298,7 @@ function SettingsProvider() {
                     <AppHeaderAction
                         form="provider-form"
                         icon={<Save />}
-                        label={isNew ? '创建' : '保存'}
+                        label={isNew ? t('settings.providers.create') : t('settings.providers.save')}
                         loading={isLoading}
                         type="submit"
                     />
@@ -2258,7 +2306,7 @@ function SettingsProvider() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
-                                    aria-label="提供商操作"
+                                    aria-label={t('settings.providers.providerActions')}
                                     className="size-8 p-0"
                                     type="button"
                                     variant="ghost"
@@ -2275,7 +2323,9 @@ function SettingsProvider() {
                                     onClick={handleDelete}
                                 >
                                     {isDeleteLoading ? <Spinner variant="circle" /> : <Trash2 />}
-                                    {isDeleteLoading ? '正在删除…' : '删除'}
+                                    {isDeleteLoading
+                                        ? t('settings.providers.deleting')
+                                        : t('settings.providers.delete')}
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>

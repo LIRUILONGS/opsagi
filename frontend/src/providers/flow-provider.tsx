@@ -1,5 +1,6 @@
 import { useApolloClient, useMutation, useQuery, useSubscription } from '@apollo/client/react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -148,6 +149,7 @@ const keepRowsWrittenAfter = (
 };
 
 export function FlowProvider({ children }: FlowProviderProps) {
+    const { t } = useTranslation();
     const { flowId } = useParams();
     const client = useApolloClient();
 
@@ -494,11 +496,11 @@ export function FlowProvider({ children }: FlowProviderProps) {
         }
 
         if (isNotFoundError(flowError)) {
-            toast.error('会话不存在', { id: 'flow-load-error' });
+            toast.error(t('providers.flow.notFound'), { id: 'flow-load-error' });
         }
 
         Log.error('Error loading flow:', flowError);
-    }, [flowError, flowData]);
+    }, [flowError, flowData, t]);
 
     const submitAutomationMessage = useCallback(
         async (values: FlowFormValues) => {
@@ -520,8 +522,8 @@ export function FlowProvider({ children }: FlowProviderProps) {
 
                 return true;
             } catch (error) {
-                const description = error instanceof Error ? error.message : '提交消息时出错';
-                toast.error('消息发送失败', {
+                const description = error instanceof Error ? error.message : t('providers.flow.submitError');
+                toast.error(t('providers.flow.submitFailed'), {
                     description,
                 });
                 Log.error('Error submitting message:', error);
@@ -529,7 +531,7 @@ export function FlowProvider({ children }: FlowProviderProps) {
                 return false;
             }
         },
-        [flowId, flowStatus, putUserInput],
+        [flowId, flowStatus, putUserInput, t],
     );
 
     const stopAutomation = useCallback(async () => {
@@ -544,13 +546,13 @@ export function FlowProvider({ children }: FlowProviderProps) {
                 },
             });
         } catch (error) {
-            const description = error instanceof Error ? error.message : '停止会话时出错';
-            toast.error('停止会话失败', {
+            const description = error instanceof Error ? error.message : t('providers.flow.stopError');
+            toast.error(t('providers.flow.stopFailed'), {
                 description,
             });
             Log.error('Error stopping flow:', error);
         }
-    }, [flowId, stopFlowMutation]);
+    }, [flowId, stopFlowMutation, t]);
 
     const createAssistant = useCallback(
         async (values: FlowFormValues) => {
@@ -583,8 +585,8 @@ export function FlowProvider({ children }: FlowProviderProps) {
 
                 return true;
             } catch (error) {
-                const description = error instanceof Error ? error.message : '创建助手时出错';
-                toast.error('创建助手失败', {
+                const description = error instanceof Error ? error.message : t('providers.assistant.createError');
+                toast.error(t('providers.assistant.createFailed'), {
                     description,
                 });
                 Log.error('Error creating assistant:', error);
@@ -592,7 +594,7 @@ export function FlowProvider({ children }: FlowProviderProps) {
                 return false;
             }
         },
-        [flowId, createAssistantMutation, selectAssistant],
+        [flowId, createAssistantMutation, selectAssistant, t],
     );
 
     const submitAssistantMessage = useCallback(
@@ -617,8 +619,8 @@ export function FlowProvider({ children }: FlowProviderProps) {
 
                 return true;
             } catch (error) {
-                const description = error instanceof Error ? error.message : '调用助手时出错';
-                toast.error('调用助手失败', {
+                const description = error instanceof Error ? error.message : t('providers.assistant.callError');
+                toast.error(t('providers.assistant.callFailed'), {
                     description,
                 });
                 Log.error('Error calling assistant:', error);
@@ -626,7 +628,7 @@ export function FlowProvider({ children }: FlowProviderProps) {
                 return false;
             }
         },
-        [flowId, submitAssistantMessageMutation],
+        [flowId, submitAssistantMessageMutation, t],
     );
 
     const stopAssistant = useCallback(
@@ -643,14 +645,14 @@ export function FlowProvider({ children }: FlowProviderProps) {
                     },
                 });
             } catch (error) {
-                const description = error instanceof Error ? error.message : '停止助手时出错';
-                toast.error('停止助手失败', {
+                const description = error instanceof Error ? error.message : t('providers.assistant.stopError');
+                toast.error(t('providers.assistant.stopFailed'), {
                     description,
                 });
                 Log.error('Error stopping assistant:', error);
             }
         },
-        [flowId, stopAssistantMutation],
+        [flowId, stopAssistantMutation, t],
     );
 
     const deleteAssistant = useCallback(
@@ -676,14 +678,14 @@ export function FlowProvider({ children }: FlowProviderProps) {
                     selectAssistant(null);
                 }
             } catch (error) {
-                const description = error instanceof Error ? error.message : '删除助手时出错';
-                toast.error('删除助手失败', {
+                const description = error instanceof Error ? error.message : t('providers.assistant.deleteError');
+                toast.error(t('providers.assistant.deleteFailed'), {
                     description,
                 });
                 Log.error('Error deleting assistant:', error);
             }
         },
-        [flowId, selectedAssistantId, deleteAssistantMutation, selectAssistant],
+        [flowId, selectedAssistantId, deleteAssistantMutation, selectAssistant, t],
     );
 
     const value = useMemo(

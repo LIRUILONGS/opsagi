@@ -1,4 +1,5 @@
 import { type ComponentProps, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import * as z from 'zod';
 
@@ -8,18 +9,19 @@ import { FormSubmitButton } from '@/components/ui/form-submit-button';
 import { InputPassword } from '@/components/ui/input-password';
 import { useAppForm } from '@/hooks/use-app-form';
 import { api, resolveApiErrorMessage } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 const passwordChangeFormSchema = z
     .object({
-        confirmPassword: z.string().min(1, { message: '请再次输入密码' }),
-        currentPassword: z.string().min(1, { message: '请输入当前密码' }),
+        confirmPassword: z.string().min(1, { message: i18n.t('auth.password.confirmRequired') }),
+        currentPassword: z.string().min(1, { message: i18n.t('auth.field.currentPasswordPlaceholder') }),
         newPassword: z
             .string()
-            .min(8, { message: '密码至少 8 个字符' })
+            .min(8, { message: i18n.t('auth.password.minLength', { max: 8 }) })
             // bcrypt, which hashes it server-side, refuses anything longer than 72 bytes.
             .refine((password) => new TextEncoder().encode(password).length <= 72, {
-                message: '密码不能超过 72 个字符',
+                message: i18n.t('auth.password.maxLength', { max: 72 }),
             })
             .refine(
                 (password) => {
@@ -38,25 +40,24 @@ const passwordChangeFormSchema = z
                     );
                 },
                 {
-                    message:
-                        '密码要么超过 15 个字符，要么至少 8 个字符且同时包含数字、小写字母、大写字母和特殊字符（!@#$&*）',
+                    message: i18n.t('auth.password.policy'),
                 },
             ),
     })
     .refine((data) => data.newPassword === data.confirmPassword, {
-        message: '两次输入的密码不一致',
+        message: i18n.t('auth.password.mismatch'),
         path: ['confirmPassword'],
     })
     .refine((data) => data.currentPassword !== data.newPassword, {
-        message: '新密码不能与当前密码相同',
+        message: i18n.t('auth.password.sameAsCurrent'),
         path: ['newPassword'],
     });
 
 const ERROR_BY_CODE: Record<string, string> = {
-    'Users.ChangePasswordCurrentUser.InvalidCurrentPassword': '当前密码不正确',
-    'Users.ChangePasswordCurrentUser.InvalidNewPassword': '新密码不符合要求',
-    'Users.ChangePasswordCurrentUser.InvalidPassword': '密码校验失败',
-    'Users.NotFound': '用户不存在',
+    'Users.ChangePasswordCurrentUser.InvalidCurrentPassword': i18n.t('auth.error.invalidCurrentPassword'),
+    'Users.ChangePasswordCurrentUser.InvalidNewPassword': i18n.t('auth.password.newInvalid'),
+    'Users.ChangePasswordCurrentUser.InvalidPassword': i18n.t('auth.password.validationFailed'),
+    'Users.NotFound': i18n.t('auth.error.userNotFound'),
 };
 
 interface PasswordChangeFormProps {
@@ -76,6 +77,7 @@ export function PasswordChangeForm({
     onSkip,
     onSuccess,
 }: PasswordChangeFormProps) {
+    const { t } = useTranslation();
     const [error, setError] = useState<null | string>(null);
 
     const form = useAppForm<PasswordChangeFormValues>({
@@ -98,11 +100,11 @@ export function PasswordChangeForm({
             });
 
             form.reset();
-            toast.success('密码已修改');
+            toast.success(t('auth.password.success'));
 
             onSuccess?.();
         } catch (err: unknown) {
-            setError(resolveApiErrorMessage(err, ERROR_BY_CODE, '修改密码失败'));
+            setError(resolveApiErrorMessage(err, ERROR_BY_CODE, t('auth.password.failed')));
         }
     };
 
@@ -116,7 +118,7 @@ export function PasswordChangeForm({
             type="button"
             variant="ghost"
         >
-            暂时跳过
+            {t('auth.password.skip')}
         </Button>
     );
     const cancelButton = onCancel && (
@@ -127,7 +129,7 @@ export function PasswordChangeForm({
             type="button"
             variant="outline"
         >
-            取消
+            {t('auth.action.cancel')}
         </Button>
     );
     const submitButton = (
@@ -135,7 +137,7 @@ export function PasswordChangeForm({
             className={cn(isVertical && 'w-full')}
             size={buttonSize}
         >
-            <span>更新密码</span>
+            <span>{t('auth.password.update')}</span>
         </FormSubmitButton>
     );
 
@@ -151,11 +153,11 @@ export function PasswordChangeForm({
                     name="currentPassword"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>当前密码</FormLabel>
+                            <FormLabel>{t('auth.field.currentPassword')}</FormLabel>
                             <FormControl>
                                 <InputPassword
                                     {...field}
-                                    placeholder="请输入当前密码"
+                                    placeholder={t('auth.field.currentPasswordPlaceholder')}
                                 />
                             </FormControl>
                             <FormMessage />
@@ -168,16 +170,14 @@ export function PasswordChangeForm({
                     name="newPassword"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>新密码</FormLabel>
+                            <FormLabel>{t('auth.password.newLabel')}</FormLabel>
                             <FormControl>
                                 <InputPassword
                                     {...field}
-                                    placeholder="请输入新密码"
+                                    placeholder={t('auth.password.newPlaceholder')}
                                 />
                             </FormControl>
-                            <FormDescription className="text-xs">
-                                至少 16 个字符；8–15 个字符时需包含数字、小写字母、大写字母以及特殊字符 (!@#$&*)
-                            </FormDescription>
+                            <FormDescription className="text-xs">{t('auth.password.hint')}</FormDescription>
                             <FormMessage />
                         </FormItem>
                     )}
@@ -188,11 +188,11 @@ export function PasswordChangeForm({
                     name="confirmPassword"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>确认新密码</FormLabel>
+                            <FormLabel>{t('auth.password.confirmLabel')}</FormLabel>
                             <FormControl>
                                 <InputPassword
                                     {...field}
-                                    placeholder="请再次输入新密码"
+                                    placeholder={t('auth.password.confirmPlaceholder')}
                                 />
                             </FormControl>
                             <FormMessage />

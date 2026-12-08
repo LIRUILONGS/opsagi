@@ -17,20 +17,9 @@ import {
 
 export { type Locale, LOCALE_CODES, LOCALE_LABELS } from './locales';
 
-// Namespace order is the order the shell needs them: common first, because every page
-// renders its navigation and buttons before it renders anything of its own.
-export const NAMESPACES = [
-    'common',
-    'errors',
-    'auth',
-    'dashboard',
-    'flows',
-    'knowledges',
-    'resources',
-    'templates',
-    'settings',
-    'credentials',
-] as const;
+// One namespace: the locale index merges every fragment into a flat, dotted bundle, so a key
+// carries its own area and no call site has to know which namespace it lives in.
+export const NAMESPACES = ['common'] as const;
 
 // Only the source language and English travel in the entry bundle. The other three are
 // fetched the first time a reader selects them, so a Chinese deployment does not pay for

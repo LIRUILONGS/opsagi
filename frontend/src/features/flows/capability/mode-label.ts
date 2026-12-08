@@ -1,9 +1,10 @@
 import { CapabilityMode } from '@/graphql/types';
+import i18n from '@/lib/i18n';
 
-const labels: Record<CapabilityMode, string> = {
-    [CapabilityMode.Enforce]: '强制',
-    [CapabilityMode.Off]: '关闭',
-    [CapabilityMode.Shadow]: '观察',
+const labelKeys: Record<CapabilityMode, string> = {
+    [CapabilityMode.Enforce]: 'flows.ops.modeLabel.enforce',
+    [CapabilityMode.Off]: 'flows.ops.modeLabel.off',
+    [CapabilityMode.Shadow]: 'flows.ops.modeLabel.shadow',
 };
 
-export const capabilityModeLabel = (mode: CapabilityMode): string => labels[mode];
+export const capabilityModeLabel = (mode: CapabilityMode): string => i18n.t(labelKeys[mode]);

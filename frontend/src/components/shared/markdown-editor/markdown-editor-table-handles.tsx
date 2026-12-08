@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 
 import {
     DropdownMenu,
@@ -59,6 +60,7 @@ interface TableHandlesController {
 // a menu item runs — so it stays out of the byte round-trip. Merged cells / colour / header-column are omitted
 // (not GFM-representable); the toolbar Table dropdown carries the same ops for keyboard/no-hover users.
 export function TableHandles({ editor }: { editor: Editor }) {
+    const { t } = useTranslation();
     const { onMenuChange, open, target } = useTableHandles(editor);
 
     if (!target) {
@@ -75,7 +77,7 @@ export function TableHandles({ editor }: { editor: Editor }) {
             >
                 <DropdownMenuTrigger asChild>
                     <button
-                        aria-label="列操作"
+                        aria-label={t('shared.action.columnActions')}
                         className={GRIP_CLASS}
                         data-table-grip=""
                         style={{
@@ -98,16 +100,16 @@ export function TableHandles({ editor }: { editor: Editor }) {
                 >
                     <DropdownMenuItem onSelect={() => focusTarget().addColumnBefore().run()}>
                         <ArrowLeft className="text-muted-foreground size-4 shrink-0" />
-                        左侧插入
+                        {t('shared.action.insertLeft')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => focusTarget().addColumnAfter().run()}>
                         <ArrowRight className="text-muted-foreground size-4 shrink-0" />
-                        右侧插入
+                        {t('shared.action.insertRight')}
                     </DropdownMenuItem>
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
                             <AlignLeft className="text-muted-foreground size-4 shrink-0" />
-                            列对齐
+                            {t('shared.action.columnAlign')}
                         </DropdownMenuSubTrigger>
                         <DropdownMenuSubContent>
                             {ALIGN_OPTIONS.map((option) => (
@@ -131,12 +133,12 @@ export function TableHandles({ editor }: { editor: Editor }) {
                         }}
                     >
                         <Eraser className="text-muted-foreground size-4 shrink-0" />
-                        清空内容
+                        {t('shared.action.clearContents')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => focusTarget().deleteColumn().run()}>
                         <Delete className="text-muted-foreground size-4 shrink-0" />
-                        删除列
+                        {t('shared.action.deleteColumn')}
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
@@ -147,7 +149,7 @@ export function TableHandles({ editor }: { editor: Editor }) {
             >
                 <DropdownMenuTrigger asChild>
                     <button
-                        aria-label="行操作"
+                        aria-label={t('shared.action.rowActions')}
                         className={GRIP_CLASS}
                         data-table-grip=""
                         style={{
@@ -175,11 +177,11 @@ export function TableHandles({ editor }: { editor: Editor }) {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => focusTarget().addRowBefore().run()}>
                         <ArrowUp className="text-muted-foreground size-4 shrink-0" />
-                        上方插入
+                        {t('shared.action.insertAbove')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => focusTarget().addRowAfter().run()}>
                         <ArrowDown className="text-muted-foreground size-4 shrink-0" />
-                        下方插入
+                        {t('shared.action.insertBelow')}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         onSelect={() => {
@@ -188,12 +190,12 @@ export function TableHandles({ editor }: { editor: Editor }) {
                         }}
                     >
                         <Eraser className="text-muted-foreground size-4 shrink-0" />
-                        清空内容
+                        {t('shared.action.clearContents')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => focusTarget().deleteRow().run()}>
                         <Delete className="text-muted-foreground size-4 shrink-0 -rotate-90" />
-                        删除行
+                        {t('shared.action.deleteRow')}
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
@@ -206,6 +208,7 @@ export function TableHandles({ editor }: { editor: Editor }) {
 // on close, so the deliberately non-reactive useTableHandles hover path pays no per-transaction cost while idle.
 // Reads header state by the hovered cell's position, not the caret — the grip opens without moving the selection.
 function RowHeaderToggleItem({ cellPos, editor }: { cellPos: number; editor: Editor }) {
+    const { t } = useTranslation();
     const isHeaderRow = useEditorState({
         editor,
         selector: ({ editor }) => hasHeaderRow(editor, cellPos),
@@ -223,7 +226,7 @@ function RowHeaderToggleItem({ cellPos, editor }: { cellPos: number; editor: Edi
             role="menuitemcheckbox"
         >
             <PanelTop className="text-muted-foreground size-4 shrink-0" />
-            <span>表头</span>
+            <span>{t('shared.action.headerRow')}</span>
             <Switch
                 checked={isHeaderRow}
                 className="pointer-events-none ml-auto"

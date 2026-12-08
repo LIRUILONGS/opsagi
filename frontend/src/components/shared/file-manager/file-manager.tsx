@@ -8,6 +8,7 @@ import {
     useRef,
     useState,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -19,6 +20,7 @@ import {
     ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { useLatestRef } from '@/hooks/use-latest-ref';
+import i18n from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 import type { FileManagerRowDisplay, FileManagerRowHandlers } from './file-manager-row';
@@ -56,27 +58,33 @@ const EMPTY_ACTIONS: readonly FileManagerAction[] = Object.freeze([]);
 const EMPTY_BULK_ACTIONS: readonly FileManagerBulkAction[] = Object.freeze([]);
 const EMPTY_AREA_ACTIONS: readonly FileManagerEmptyAreaAction[] = Object.freeze([]);
 
-const COLUMN_LABEL_FOR_ARIA: Record<FileManagerSortColumn, string> = {
-    modified: '修改时间',
-    name: '名称',
-    size: '大小',
+const columnLabelForAria = (column: FileManagerSortColumn): string => {
+    switch (column) {
+        case 'modified':
+            return i18n.t('shared.fileManager.columnModified');
+        case 'size':
+            return i18n.t('shared.fileManager.columnSize');
+        case 'name':
+        default:
+            return i18n.t('shared.fileManager.columnName');
+    }
 };
 
 const defaultSortHeaderAriaLabel = (
     column: FileManagerSortColumn,
     direction: FileManagerSortDirection | null,
 ): string => {
-    const label = COLUMN_LABEL_FOR_ARIA[column];
+    const label = columnLabelForAria(column);
 
     if (direction === 'asc') {
-        return `按${label}降序排列`;
+        return i18n.t('shared.fileManager.sortDesc', { column: label });
     }
 
     if (direction === 'desc') {
-        return `清除${label}的排序`;
+        return i18n.t('shared.fileManager.sortClear', { column: label });
     }
 
-    return `按${label}升序排列`;
+    return i18n.t('shared.fileManager.sortAsc', { column: label });
 };
 
 const renderEmptyAreaItems = (items: readonly FileManagerEmptyAreaAction[]): ReactNode[] => {
@@ -127,6 +135,7 @@ export function FileManager({
     rootGroups,
     search,
 }: FileManagerProps) {
+    const { t } = useTranslation();
     const effectiveBulkActions = bulkActions ?? EMPTY_BULK_ACTIONS;
     const hasBulkActions = effectiveBulkActions.length > 0;
     const isCheckboxVisible = enableSelection ?? hasBulkActions;
@@ -412,7 +421,7 @@ export function FileManager({
     // clicks outside any row, which is the entire point.
     const treeBody = (
         <div
-            aria-label="文件树"
+            aria-label={t('shared.fileManager.tree')}
             aria-multiselectable={isCheckboxVisible || undefined}
             className={cn(
                 'flex flex-1 flex-col overflow-y-auto py-1 transition-colors',
@@ -472,7 +481,7 @@ export function FileManager({
             >
                 {isCheckboxVisible ? (
                     <Checkbox
-                        aria-label={effectiveLabels.selectAllAriaLabel ?? '全选'}
+                        aria-label={effectiveLabels.selectAllAriaLabel ?? t('shared.fileManager.selectAll')}
                         checked={getCheckboxState(isAllSelected, isSomeSelected)}
                         onCheckedChange={toggleSelectAll}
                     />
@@ -488,8 +497,8 @@ export function FileManager({
                             aria-expanded={isAllExpanded}
                             aria-label={
                                 isAllExpanded
-                                    ? (effectiveLabels.collapseAllAriaLabel ?? '全部收起')
-                                    : (effectiveLabels.expandAllAriaLabel ?? '全部展开')
+                                    ? (effectiveLabels.collapseAllAriaLabel ?? t('shared.fileManager.collapseAll'))
+                                    : (effectiveLabels.expandAllAriaLabel ?? t('shared.fileManager.expandAll'))
                             }
                             className="text-muted-foreground hover:bg-muted hover:text-primary -mx-0.5 size-4 shrink-0 rounded"
                             onClick={toggleExpandAll}
@@ -504,11 +513,11 @@ export function FileManager({
                             className="-mx-0.5 size-4 shrink-0"
                         />
                     )}
-                    {renderSortableHeader('name', effectiveLabels.columnName ?? '名称', isNameSortable)}
+                    {renderSortableHeader('name', effectiveLabels.columnName ?? t('shared.fileManager.columnName'), isNameSortable)}
                 </div>
-                {isSizeVisible && renderSortableHeader('size', effectiveLabels.columnSize ?? '大小', isSizeSortable)}
+                {isSizeVisible && renderSortableHeader('size', effectiveLabels.columnSize ?? t('shared.fileManager.columnSize'), isSizeSortable)}
                 {isModifiedVisible &&
-                    renderSortableHeader('modified', effectiveLabels.columnModified ?? '修改时间', isModifiedSortable)}
+                    renderSortableHeader('modified', effectiveLabels.columnModified ?? t('shared.fileManager.columnModified'), isModifiedSortable)}
                 {hasActions && (
                     <span
                         aria-hidden="true"

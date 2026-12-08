@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { api, getApiErrorMessage, unwrapApiResponse } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 import { validateUploadBatch } from '@/lib/upload-validation';
 
 import {
@@ -32,7 +33,7 @@ const buildUploadSuccessMessage = (uploadedCount: number, firstFileName?: string
     if (uploadedCount === 1) {
         return {
             description: `Available at ${UPLOADS_TARGET_DIRECTORY}/${firstFileName ?? ''}`,
-            title: '文件已上传',
+            title: i18n.t('flows.files.upload.successTitleSingle'),
         };
     }
 
@@ -77,7 +78,7 @@ export function useFlowFilesUpload({ flowId }: UseFlowFilesUploadParams): UseFlo
             });
 
             if (validationError) {
-                toast.error('上传失败', { description: validationError });
+                toast.error(i18n.t('flows.files.upload.failedTitle'), { description: validationError });
 
                 return;
             }
@@ -101,9 +102,9 @@ export function useFlowFilesUpload({ flowId }: UseFlowFilesUploadParams): UseFlo
 
                 toast.success(successMessage.title, { description: successMessage.description });
             } catch (error) {
-                const description = getApiErrorMessage(error, '上传文件失败');
+                const description = getApiErrorMessage(error, i18n.t('flows.files.upload.failedDescription'));
 
-                toast.error('上传失败', { description });
+                toast.error(i18n.t('flows.files.upload.failedTitle'), { description });
             } finally {
                 setIsUploading(false);
             }

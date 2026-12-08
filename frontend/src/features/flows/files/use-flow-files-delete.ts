@@ -3,9 +3,9 @@ import { toast } from 'sonner';
 
 import type { FileNode } from '@/components/shared/file-manager';
 
-import { pluralizeItems } from '@/components/shared/file-manager';
 import { buildPathsQuery } from '@/features/resources/resources-utils';
 import { api, getApiErrorMessage } from '@/lib/axios';
+import i18n from '@/lib/i18n';
 
 import { FLOW_FILES_API_PATH } from './flow-files-constants';
 import { type FlowFilesResponse } from './flow-files-utils';
@@ -80,16 +80,20 @@ export function useFlowFilesDelete({ flowId, onAfterDelete }: UseFlowFilesDelete
 
                 if (filesToDelete.length === 1) {
                     const [single] = filesToDelete;
-                    toast.success(single?.isDir ? '目录已删除' : '文件已删除');
+                    toast.success(
+                        single?.isDir
+                            ? i18n.t('flows.files.delete.successDir')
+                            : i18n.t('flows.files.delete.successFile'),
+                    );
                 } else {
-                    toast.success(`${filesToDelete.length} ${pluralizeItems(filesToDelete.length)}已删除`);
+                    toast.success(i18n.t('flows.files.delete.successMany', { count: filesToDelete.length }));
                 }
 
                 onAfterDelete?.();
             } catch (error) {
-                const description = getApiErrorMessage(error, '删除文件失败');
+                const description = getApiErrorMessage(error, i18n.t('flows.files.delete.failedDescription'));
 
-                toast.error('删除失败', { description });
+                toast.error(i18n.t('flows.files.delete.failedTitle'), { description });
             }
         },
         [flowId, onAfterDelete],

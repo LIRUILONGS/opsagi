@@ -19,6 +19,7 @@ import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 import { common, createLowlight } from 'lowlight';
 import { isValidElement, type ReactElement, type ReactNode, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeSlug from 'rehype-slug';
@@ -93,6 +94,7 @@ const textElements = [
 ];
 
 function Markdown({ children, className, searchValue }: MarkdownProps) {
+    const { t } = useTranslation();
     const processedSearch = useMemo(() => {
         const trimmedSearch = searchValue?.trim();
 
@@ -231,14 +233,14 @@ function Markdown({ children, className, searchValue }: MarkdownProps) {
         components.table = ({ children: nodeChildren, ...props }) => (
             <ScrollableRegion
                 className="overflow-x-auto"
-                label="表格"
+                label={t('shared.action.table')}
             >
                 <table {...props}>{processedSearch ? processTextNode(nodeChildren) : nodeChildren}</table>
             </ScrollableRegion>
         );
 
         return components;
-    }, [processedSearch, createComponentRenderer, processTextNode]);
+    }, [processedSearch, createComponentRenderer, processTextNode, t]);
 
     return (
         <div className={`prose prose-sm dark:prose-invert max-w-none ${className || ''}`}>

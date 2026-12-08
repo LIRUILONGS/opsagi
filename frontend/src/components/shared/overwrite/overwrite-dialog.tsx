@@ -1,6 +1,8 @@
 import { Replace } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import ConfirmationDialog from '@/components/shared/confirmation-dialog';
+import i18n from '@/lib/i18n';
 
 export interface OverwriteConflict {
     destination: string;
@@ -36,17 +38,18 @@ const buildDefaultDescription = (conflicts: OverwriteConflict[]): string | undef
     const single = conflicts.length === 1 ? conflicts[0] : undefined;
 
     if (single) {
-        return `名为 "${single.destinationName}" 的条目已存在于 /${single.destination}。要替换它吗？`;
+        return i18n.t('shared.overwrite.single', { destination: single.destination, name: single.destinationName });
     }
 
     if (conflicts.length > 1) {
-        return `目标位置已存在 ${conflicts.length} 个条目。要全部替换吗？`;
+        return i18n.t('shared.overwrite.multiple', { count: conflicts.length });
     }
 
     return undefined;
 };
 
-const buildDefaultConfirmText = (count: number): string => (count > 1 ? '全部替换' : '替换');
+const buildDefaultConfirmText = (count: number): string =>
+    count > 1 ? i18n.t('shared.action.replaceAll') : i18n.t('shared.action.replace');
 
 /**
  * Shared "Replace or cancel" confirmation for destructive overwrite flows
@@ -63,11 +66,13 @@ export function OverwriteDialog({
     description,
     onCancel,
     onReplaceAll,
-    title = '替换已有条目？',
+    title,
 }: OverwriteDialogProps) {
+    const { t } = useTranslation();
+
     return (
         <ConfirmationDialog
-            cancelText="取消"
+            cancelText={t('shared.action.cancel')}
             confirmIcon={<Replace />}
             confirmText={confirmText ?? buildDefaultConfirmText(conflicts.length)}
             confirmVariant="destructive"
@@ -81,7 +86,7 @@ export function OverwriteDialog({
                 }
             }}
             isOpen={conflicts.length > 0}
-            title={title}
+            title={title ?? t('shared.overwrite.title')}
         />
     );
 }

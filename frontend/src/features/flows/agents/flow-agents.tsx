@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Bot, ChevronDown, ListFilter, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useDebouncedCallback } from 'use-debounce';
 import { z } from 'zod';
 
@@ -26,6 +27,7 @@ const searchFormSchema = z.object({
 });
 
 function FlowAgents() {
+    const { t } = useTranslation();
     const { flowData, flowId } = useFlow();
 
     const logs = useMemo(() => flowData?.agentLogs ?? [], [flowData?.agentLogs]);
@@ -151,13 +153,13 @@ function FlowAgents() {
                                         <InputGroupInput
                                             {...field}
                                             autoComplete="off"
-                                            placeholder="搜索智能体日志…"
+                                            placeholder={t('flows.messages.agents.searchPlaceholder')}
                                             type="text"
                                         />
                                         {field.value && (
                                             <InputGroupAddon align="inline-end">
                                                 <InputGroupButton
-                                                    aria-label="清空智能体搜索"
+                                                    aria-label={t('flows.messages.agents.clearSearch')}
                                                     onClick={() => {
                                                         form.reset({ search: '' });
                                                         setDebouncedSearchValue('');
@@ -207,7 +209,7 @@ function FlowAgents() {
 
                     {!isScrolledToBottom && (
                         <Button
-                            aria-label="跳到最新日志"
+                            aria-label={t('flows.messages.agents.jumpToLatest')}
                             className="absolute right-4 bottom-4 z-10 shadow-md hover:shadow-lg"
                             onClick={() => scrollToEnd()}
                             size="icon-sm"
@@ -227,8 +229,8 @@ function FlowAgents() {
                         <EmptyMedia variant="icon">
                             <ListFilter />
                         </EmptyMedia>
-                        <EmptyTitle>没有匹配的智能体日志</EmptyTitle>
-                        <EmptyDescription>换个搜索词或筛选条件试试</EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.agents.noMatchTitle')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.search.noMatchDescription')}</EmptyDescription>
                     </EmptyHeader>
                     <EmptyContent>
                         <Button
@@ -236,7 +238,7 @@ function FlowAgents() {
                             variant="outline"
                         >
                             <X />
-                            重置筛选
+                            {t('flows.messages.search.resetFilters')}
                         </Button>
                     </EmptyContent>
                 </Empty>
@@ -246,8 +248,8 @@ function FlowAgents() {
                         <EmptyMedia variant="icon">
                             <Bot />
                         </EmptyMedia>
-                        <EmptyTitle>还没有智能体日志</EmptyTitle>
-                        <EmptyDescription>智能体开始工作后，日志会出现在这里</EmptyDescription>
+                        <EmptyTitle>{t('flows.messages.agents.emptyTitle')}</EmptyTitle>
+                        <EmptyDescription>{t('flows.messages.agents.emptyDescription')}</EmptyDescription>
                     </EmptyHeader>
                 </Empty>
             )}

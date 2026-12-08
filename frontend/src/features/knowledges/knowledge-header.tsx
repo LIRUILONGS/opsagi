@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Ellipsis, HatGlasses, LibraryBig, Pencil, Save, Trash } from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -80,6 +81,7 @@ export function KnowledgeHeader({
     viewMode = 'rich',
 }: KnowledgeHeaderProps) {
     const navigate = useNavigate();
+    const { t } = useTranslation();
     const { knowledgeId } = useParams();
     const { isMobile } = useBreakpoint();
     const { deleteKnowledge, renameKnowledge } = useKnowledges();
@@ -128,14 +130,14 @@ export function KnowledgeHeader({
             // The sibling edit form picks up the new `question` via
             // `useForm({ values })` once the cache updates — no manual sync here.
             await renameKnowledge(knowledge.id, newQuestion);
-            toast.success('已重命名');
+            toast.success(t('knowledges.action.renamed'));
             handleRenameCancel();
         } catch {
             // Error already handled in provider with toast
         } finally {
             setIsRenaming(false);
         }
-    }, [editingInputRef, handleRenameCancel, knowledge, renameKnowledge]);
+    }, [editingInputRef, handleRenameCancel, knowledge, renameKnowledge, t]);
 
     const handleDelete = useCallback(async () => {
         if (!knowledge) {
@@ -171,7 +173,7 @@ export function KnowledgeHeader({
                                         inputRef={editingInputRef}
                                         onCancel={handleRenameCancel}
                                         onSave={handleRenameSave}
-                                        placeholder="知识库问题"
+                                        placeholder={t('knowledges.field.knowledgeQuestion')}
                                     />
                                 ) : hasKnowledge ? (
                                     <Tooltip>
@@ -180,14 +182,14 @@ export function KnowledgeHeader({
                                                 className="max-w-64 min-w-0 cursor-text truncate select-none"
                                                 onDoubleClick={handleRenameStart}
                                             >
-                                                {knowledgeName ?? '知识库'}
+                                                {knowledgeName ?? t('knowledges.title')}
                                             </BreadcrumbPage>
                                         </TooltipTrigger>
-                                        <TooltipContent>双击重命名</TooltipContent>
+                                        <TooltipContent>{t('knowledges.action.doubleClickRename')}</TooltipContent>
                                     </Tooltip>
                                 ) : (
                                     <BreadcrumbPage className="min-w-0 truncate">
-                                        {isNew ? '新建知识' : (knowledgeName ?? '知识库')}
+                                        {isNew ? t('knowledges.action.new') : (knowledgeName ?? t('knowledges.title'))}
                                     </BreadcrumbPage>
                                 )}
                             </BreadcrumbItem>
@@ -207,7 +209,7 @@ export function KnowledgeHeader({
                         <AppHeaderAction
                             disabled={isAnonymizeDisabled}
                             icon={isAnonymizing ? <Spinner variant="circle" /> : <HatGlasses aria-hidden="true" />}
-                            label="脱敏"
+                            label={t('knowledges.action.anonymize')}
                             onClick={onAnonymize}
                             type="button"
                             variant="outline"
@@ -217,14 +219,14 @@ export function KnowledgeHeader({
                         <AppHeaderAction
                             disabled
                             icon={<Save />}
-                            label={isNew ? '创建' : '保存'}
+                            label={isNew ? t('knowledges.action.create') : t('knowledges.action.save')}
                             type="button"
                         />
                     )}
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button
-                                aria-label="知识库操作"
+                                aria-label={t('knowledges.action.menuLabel')}
                                 className="size-8 p-0"
                                 type="button"
                                 variant="ghost"
@@ -245,12 +247,12 @@ export function KnowledgeHeader({
                                     {isAnonymizing ? (
                                         <>
                                             <Spinner variant="circle" />
-                                            匿名化中…
+                                            {t('knowledges.action.anonymizing')}
                                         </>
                                     ) : (
                                         <>
                                             <HatGlasses />
-                                            匿名化
+                                            {t('knowledges.action.anonymizeMenu')}
                                         </>
                                     )}
                                 </DropdownMenuItem>
@@ -263,7 +265,7 @@ export function KnowledgeHeader({
                                         onSelect={(event) => event.preventDefault()}
                                     >
                                         <LibraryBig />
-                                        知识库
+                                        {t('knowledges.title')}
                                         <div className="-my-1.5 -mr-2 ml-auto flex items-center">
                                             <DetailNavigationButtons<Knowledge>
                                                 controller={knowledgeNav}
@@ -282,7 +284,7 @@ export function KnowledgeHeader({
                                         onClick={handleRenameStart}
                                     >
                                         <Pencil className="size-3" />
-                                        重命名
+                                        {t('knowledges.action.rename')}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                 </>
@@ -294,12 +296,12 @@ export function KnowledgeHeader({
                                         className="cursor-default gap-4 hover:bg-transparent focus:bg-transparent"
                                         onSelect={(event) => event.preventDefault()}
                                     >
-                                        视图
+                                        {t('knowledges.action.view')}
                                         <EditorViewModeToggle
                                             className="-my-1.5 -mr-2 ml-auto"
                                             mode={viewMode}
                                             onModeChange={onModeChange}
-                                            rawTooltip="编辑原始 Markdown"
+                                            rawTooltip={t('knowledges.action.rawTooltip')}
                                         />
                                     </DropdownMenuItem>
                                 </>
@@ -319,7 +321,7 @@ export function KnowledgeHeader({
                                         ) : (
                                             <>
                                                 <Trash />
-                                                删除
+                                                {t('knowledges.action.delete')}
                                             </>
                                         )}
                                     </DropdownMenuItem>
@@ -338,13 +340,13 @@ export function KnowledgeHeader({
                 />
             )}
             <ConfirmationDialog
-                cancelText="取消"
-                confirmText="删除"
+                cancelText={t('knowledges.action.cancel')}
+                confirmText={t('knowledges.action.delete')}
                 handleConfirm={handleDelete}
                 handleOpenChange={setIsDeleteDialogOpen}
                 isOpen={isDeleteDialogOpen}
                 itemName={knowledgeName ?? undefined}
-                itemType="知识文档"
+                itemType={t('knowledges.entity')}
             />
         </>
     );

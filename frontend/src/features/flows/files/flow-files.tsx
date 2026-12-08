@@ -1,5 +1,6 @@
 import { ArrowDownToLine, FolderInput, FolderOutput, FolderUp, Search, Upload, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import ConfirmationDialog from '@/components/shared/confirmation-dialog';
@@ -15,7 +16,6 @@ import {
     type FileManagerAction,
     type FileManagerBulkAction,
     type FileNode,
-    pluralizeItems,
 } from '@/components/shared/file-manager';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -40,6 +40,7 @@ import { useFlowFilesSearch } from './use-flow-files-search';
 import { useFlowFilesUpload } from './use-flow-files-upload';
 
 function FlowFiles() {
+    const { t } = useTranslation();
     const { flowId, flowStatus } = useFlow();
     const [isPullDialogOpen, setIsPullDialogOpen] = useState(false);
     const [isAttachResourcesDialogOpen, setIsAttachResourcesDialogOpen] = useState(false);
@@ -62,37 +63,43 @@ function FlowFiles() {
     const isContainerRunning = flowStatus === StatusType.Running || flowStatus === StatusType.Waiting;
     const isPullDisabled = !isContainerRunning || isLoading || upload.isUploading;
 
-    const handleCopyPath = useCallback(async (file: FileNode) => {
-        const wasCopied = await copyToClipboard(file.path);
+    const handleCopyPath = useCallback(
+        async (file: FileNode) => {
+            const wasCopied = await copyToClipboard(file.path);
 
-        if (wasCopied) {
-            toast.success('路径已复制');
+            if (wasCopied) {
+                toast.success(t('flows.files.files.pathCopied'));
 
-            return;
-        }
+                return;
+            }
 
-        toast.error('复制路径失败');
-    }, []);
+            toast.error(t('flows.files.files.copyPathFailed'));
+        },
+        [t],
+    );
 
     /**
      * Join the selected paths with `\n` so the result pastes as a clean
      * newline-separated list into the agent chat, a shell command, or a tool argument.
      */
-    const handleBulkCopyPaths = useCallback(async (paths: string[]) => {
-        if (paths.length === 0) {
-            return;
-        }
+    const handleBulkCopyPaths = useCallback(
+        async (paths: string[]) => {
+            if (paths.length === 0) {
+                return;
+            }
 
-        const wasCopied = await copyToClipboard(paths.join('\n'));
+            const wasCopied = await copyToClipboard(paths.join('\n'));
 
-        if (wasCopied) {
-            toast.success(`${paths.length} ${pluralizeItems(paths.length)}已复制到剪贴板`);
+            if (wasCopied) {
+                toast.success(t('flows.files.files.bulkCopySuccess', { count: paths.length }));
 
-            return;
-        }
+                return;
+            }
 
-        toast.error('复制路径失败');
-    }, []);
+            toast.error(t('flows.files.files.copyPathFailed'));
+        },
+        [t],
+    );
 
     // `flowId` may be missing (no flow selected yet) — return '' so FileManager
     // renders a noop link instead of crashing on `null`.
@@ -117,10 +124,10 @@ function FlowFiles() {
             appliesToDirs: true,
             icon: FolderOutput,
             id: 'flow-files-save-as-resource',
-            label: '保存为资源',
+            label: t('flows.files.saveAsResource'),
             onSelect: handleRequestPromote,
         }),
-        [handleRequestPromote],
+        [handleRequestPromote, t],
     );
 
     const fileManagerActions = useMemo<FileManagerAction[]>(
@@ -164,7 +171,7 @@ function FlowFiles() {
                 <EmptyMedia variant="icon">
                     <FolderUp />
                 </EmptyMedia>
-                <EmptyTitle>缓存里没有文件</EmptyTitle>
+                <EmptyTitle>{t('flows.files.files.emptyTitle')}</EmptyTitle>
                 <EmptyDescription>
                     Upload files to make them available at <code>/work/uploads</code>, or use Pull to sync files from
                     the running container. You can also drag &amp; drop files here.
@@ -179,9 +186,13 @@ function FlowFiles() {
                 <EmptyMedia variant="icon">
                     <Search />
                 </EmptyMedia>
-                <EmptyTitle>没有匹配</EmptyTitle>
+                <EmptyTitle>{t('flows.files.common.noMatches')}</EmptyTitle>
                 <EmptyDescription>
-                    没有匹配的文件 <code>{search.debouncedQuery.trim()}</code>，换个搜索词试试。
+                    <Trans
+                        components={{ code: <code /> }}
+                        i18nKey="flows.files.files.noMatchesDescription"
+                        values={{ query: search.debouncedQuery.trim() }}
+                    />
                 </EmptyDescription>
             </EmptyHeader>
         </Empty>
@@ -207,7 +218,7 @@ function FlowFiles() {
                 <div className="bg-primary/10 border-primary pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-lg border-2 border-dashed">
                     <div className="text-link flex flex-col items-center gap-2">
                         <FolderUp className="size-8" />
-                        <span className="text-sm font-medium">拖拽文件到此上传</span>
+                        <span className="text-sm font-medium">{t('flows.files.files.dropHint')}</span>
                     </div>
                 </div>
             )}
@@ -228,13 +239,13 @@ function FlowFiles() {
                                             <InputGroupInput
                                                 {...field}
                                                 autoComplete="off"
-                                                placeholder="搜索文件…"
+                                                placeholder={t('flows.files.files.searchPlaceholder')}
                                                 type="text"
                                             />
                                             {field.value && (
                                                 <InputGroupAddon align="inline-end">
                                                     <InputGroupButton
-                                                        aria-label="清空文件搜索"
+                                                        aria-label={t('flows.files.files.clearSearch')}
                                                         onClick={search.resetSearch}
                                                         type="button"
                                                     >
@@ -252,7 +263,7 @@ function FlowFiles() {
                             <TooltipTrigger asChild>
                                 <span>
                                     <Button
-                                        aria-label="上传文件"
+                                        aria-label={t('flows.files.files.upload')}
                                         disabled={upload.isUploading || isLoading}
                                         onClick={upload.openFilePicker}
                                         size="icon-sm"
@@ -264,7 +275,7 @@ function FlowFiles() {
                                 </span>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-64 text-center text-xs">
-                                <p className="font-medium">上传文件</p>
+                                <p className="font-medium">{t('flows.files.files.upload')}</p>
                                 <p className="mt-1">
                                     Pushed to <code>/work/uploads</code> — immediately accessible inside the container.
                                 </p>
@@ -275,7 +286,7 @@ function FlowFiles() {
                             <TooltipTrigger asChild>
                                 <span>
                                     <Button
-                                        aria-label="附加资源"
+                                        aria-label={t('flows.files.files.attachResources')}
                                         disabled={isAttachResourcesDisabled}
                                         onClick={handleOpenAttachResourcesDialog}
                                         size="icon-sm"
@@ -287,9 +298,12 @@ function FlowFiles() {
                                 </span>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-64 text-center text-xs">
-                                <p className="font-medium">附加资源</p>
+                                <p className="font-medium">{t('flows.files.files.attachResources')}</p>
                                 <p className="mt-1">
-                                    从资源库复制到 <code>/work/resources</code>，在容器内可直接访问。
+                                    <Trans
+                                        components={{ code: <code /> }}
+                                        i18nKey="flows.files.files.attachResourcesDescription"
+                                    />
                                 </p>
                             </TooltipContent>
                         </Tooltip>
@@ -298,7 +312,7 @@ function FlowFiles() {
                             <TooltipTrigger asChild>
                                 <span>
                                     <Button
-                                        aria-label="从容器拉取"
+                                        aria-label={t('flows.files.pull.title')}
                                         disabled={isPullDisabled}
                                         onClick={handleOpenPullDialog}
                                         size="icon-sm"
@@ -312,13 +326,16 @@ function FlowFiles() {
                             <TooltipContent className="max-w-64 text-center text-xs">
                                 {isContainerRunning ? (
                                     <>
-                                        <p className="font-medium">从容器拉取文件或目录</p>
+                                        <p className="font-medium">{t('flows.files.files.pullTooltipTitle')}</p>
                                         <p className="mt-1">
-                                            Snapshots are stored separately under <strong>容器</strong>.
+                                            <Trans
+                                                components={{ strong: <strong /> }}
+                                                i18nKey="flows.files.files.pullTooltipDescription"
+                                            />
                                         </p>
                                     </>
                                 ) : (
-                                    <p className="font-medium">容器未运行</p>
+                                    <p className="font-medium">{t('flows.files.files.containerNotRunning')}</p>
                                 )}
                             </TooltipContent>
                         </Tooltip>
@@ -358,13 +375,19 @@ function FlowFiles() {
             />
 
             <ConfirmationDialog
-                confirmText="删除"
+                confirmText={t('flows.files.common.delete')}
                 handleConfirm={deletion.confirmDelete}
                 handleOpenChange={handleDeleteDialogOpenChange}
                 isOpen={!!deletion.fileToDelete}
                 itemName={deletion.fileToDelete?.name}
-                itemType={deletion.fileToDelete?.isDir ? '目录' : '文件'}
-                title={deletion.fileToDelete?.isDir ? '删除目录' : '删除文件'}
+                itemType={
+                    deletion.fileToDelete?.isDir ? t('flows.files.common.directory') : t('flows.files.common.file')
+                }
+                title={
+                    deletion.fileToDelete?.isDir
+                        ? t('flows.files.files.deleteDirTitle')
+                        : t('flows.files.files.deleteFileTitle')
+                }
             />
         </div>
     );

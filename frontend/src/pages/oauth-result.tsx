@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import Logo from '@/components/icons/logo';
 import { routes } from '@/lib/routes';
 
 function OAuthResult() {
-    const [statusMessage, setStatusMessage] = useState('正在认证…');
+    const { t } = useTranslation();
+    const [statusMessage, setStatusMessage] = useState(() => t('lib.oauth.authenticating'));
 
     const successDelay = 2000;
     const errorDelay = 5000;
@@ -62,15 +64,15 @@ function OAuthResult() {
                     window.location.origin,
                 );
 
-                updateMessage('认证完成，正在关闭窗口…');
+                updateMessage(t('lib.oauth.closing'));
                 handleClose(successDelay);
             } catch (e) {
                 console.error('Failed to send message to opener:', e);
-                updateMessage('与父窗口通信出错，几秒后关闭…');
+                updateMessage(t('lib.oauth.openerError'));
                 handleClose(errorDelay);
             }
         } else {
-            updateMessage('认证窗口被直接打开，正在跳转到登录页…');
+            updateMessage(t('lib.oauth.directOpen'));
             handleRedirect(routes.login(), errorDelay / 2);
             handleClose(errorDelay);
         }
@@ -88,7 +90,7 @@ function OAuthResult() {
                 clearTimeout(closeTimer);
             }
         };
-    }, [successDelay, errorDelay]);
+    }, [t, successDelay, errorDelay]);
 
     return (
         <div className="flex h-screen w-full items-center justify-center bg-linear-to-r from-slate-800 to-slate-950">

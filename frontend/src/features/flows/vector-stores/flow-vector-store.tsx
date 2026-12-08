@@ -1,5 +1,6 @@
 import { Copy } from 'lucide-react';
 import { memo, useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { VectorStoreLogFragmentFragment } from '@/graphql/types';
 
@@ -60,6 +61,7 @@ interface FlowVectorStoreProps {
 }
 
 function FlowVectorStore({ log, searchValue = '' }: FlowVectorStoreProps) {
+    const { t } = useTranslation();
     const { action, createdAt, executor, initiator, query, result, subtaskId, taskId } = log;
 
     const searchChecks = useMemo(() => {
@@ -127,7 +129,9 @@ function FlowVectorStore({ log, searchValue = '' }: FlowVectorStoreProps) {
                             className="cursor-pointer"
                             onClick={() => setIsDetailsVisible(!isDetailsVisible)}
                         >
-                            {isDetailsVisible ? '收起详情' : '展开详情'}
+                            {isDetailsVisible
+                                ? t('flows.ops.action.collapseDetails')
+                                : t('flows.ops.action.expandDetails')}
                         </div>
                         {isDetailsVisible && (
                             <>
@@ -162,7 +166,7 @@ function FlowVectorStore({ log, searchValue = '' }: FlowVectorStoreProps) {
                             onClick={handleCopy}
                         />
                     </TooltipTrigger>
-                    <TooltipContent>复制</TooltipContent>
+                    <TooltipContent>{t('flows.ops.action.copy')}</TooltipContent>
                 </Tooltip>
                 <span className="text-muted-foreground/50">{formatDate(new Date(createdAt))}</span>
                 {taskId && (

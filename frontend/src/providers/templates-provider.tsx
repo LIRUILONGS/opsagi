@@ -1,5 +1,6 @@
 import { skipToken, useMutation, useQuery, useSubscription } from '@apollo/client/react';
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import {
@@ -50,6 +51,7 @@ interface TemplatesProviderProps {
 const TemplatesContext = createContext<TemplatesContextValue | undefined>(undefined);
 
 export function TemplatesProvider({ children }: TemplatesProviderProps) {
+    const { t } = useTranslation();
     const { authInfo, isAuthenticated } = useUser();
 
     const shouldFetchTemplates = Boolean(authInfo && authInfo.type !== 'guest' && isAuthenticated());
@@ -85,19 +87,19 @@ export function TemplatesProvider({ children }: TemplatesProviderProps) {
     const templates = useMemo(() => {
         const rawTemplates = templatesData?.flowTemplates ?? [];
 
-        return rawTemplates.map((t) => ({
-            createdAt: new Date(t.createdAt),
-            id: t.id,
-            text: t.text,
-            title: t.title,
-            updatedAt: new Date(t.updatedAt),
-            userId: t.userId,
+        return rawTemplates.map((template) => ({
+            createdAt: new Date(template.createdAt),
+            id: template.id,
+            text: template.text,
+            title: template.title,
+            updatedAt: new Date(template.updatedAt),
+            userId: template.userId,
         }));
     }, [templatesData?.flowTemplates]);
 
     const getTemplate = useCallback(
         (id: string): Template | undefined => {
-            return templates.find((t) => t.id === id);
+            return templates.find((template) => template.id === id);
         },
         [templates],
     );
@@ -124,15 +126,15 @@ export function TemplatesProvider({ children }: TemplatesProviderProps) {
                     },
                 });
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : '创建模板失败';
-                toast.error('创建模板失败', {
+                const errorMessage = error instanceof Error ? error.message : t('providers.templates.createFailed');
+                toast.error(t('providers.templates.createFailed'), {
                     description: errorMessage,
                 });
                 Log.error('Error creating template:', error);
                 throw error;
             }
         },
-        [createTemplateMutation],
+        [createTemplateMutation, t],
     );
 
     const updateTemplate = useCallback(
@@ -148,15 +150,15 @@ export function TemplatesProvider({ children }: TemplatesProviderProps) {
                     },
                 });
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : '更新模板失败';
-                toast.error('更新模板失败', {
+                const errorMessage = error instanceof Error ? error.message : t('providers.templates.updateFailed');
+                toast.error(t('providers.templates.updateFailed'), {
                     description: errorMessage,
                 });
                 Log.error('Error updating template:', error);
                 throw error;
             }
         },
-        [updateTemplateMutation],
+        [updateTemplateMutation, t],
     );
 
     const deleteTemplate = useCallback(
@@ -168,15 +170,15 @@ export function TemplatesProvider({ children }: TemplatesProviderProps) {
                     },
                 });
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : '删除模板失败';
-                toast.error('删除模板失败', {
+                const errorMessage = error instanceof Error ? error.message : t('providers.templates.deleteFailed');
+                toast.error(t('providers.templates.deleteFailed'), {
                     description: errorMessage,
                 });
                 Log.error('Error deleting template:', error);
                 throw error;
             }
         },
-        [deleteTemplateMutation],
+        [deleteTemplateMutation, t],
     );
 
     const value = useMemo(

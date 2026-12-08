@@ -17,6 +17,7 @@ import {
     Trash,
 } from 'lucide-react';
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -84,6 +85,7 @@ const renderFlowItem = (item: FlowItem, isCurrent: boolean): ReactNode => (
 );
 
 function Flow() {
+    const { t } = useTranslation('flows');
     const { isDesktop, isMobile } = useBreakpoint();
     const navigate = useNavigate();
 
@@ -145,15 +147,15 @@ function Flow() {
                 });
 
                 if (data?.renameFlow === ResultType.Success) {
-                    toast.success('会话已重命名');
+                    toast.success(t('flows.renameSuccess'));
                     handleFlowRenameCancel();
                 }
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : '重命名会话失败';
+                const errorMessage = error instanceof Error ? error.message : t('flows.renameFailed');
                 toast.error(errorMessage);
             }
         });
-    }, [editingInputRef, flowId, handleFlowRenameCancel, renameFlowMutation, setOptimisticFlowTitle]);
+    }, [editingInputRef, flowId, handleFlowRenameCancel, renameFlowMutation, setOptimisticFlowTitle, t]);
 
     const handleFlowFinish = useCallback(async () => {
         if (!flow) {
@@ -201,7 +203,7 @@ function Flow() {
                         <Breadcrumb className="min-w-0 flex-1">
                             <BreadcrumbList className="min-w-0 flex-nowrap">
                                 <BreadcrumbItem className="min-w-0">
-                                    <BreadcrumbPage>会话</BreadcrumbPage>
+                                    <BreadcrumbPage>{t('flows.session')}</BreadcrumbPage>
                                 </BreadcrumbItem>
                             </BreadcrumbList>
                         </Breadcrumb>
@@ -211,7 +213,7 @@ function Flow() {
                     <ErrorState
                         message={flowLoadError.message}
                         onRetry={refetchFlow}
-                        title="会话加载失败"
+                        title={t('flows.loadFailed')}
                     />
                 </div>
             </>
@@ -262,7 +264,7 @@ function Flow() {
                                         inputRef={editingInputRef}
                                         onCancel={handleFlowRenameCancel}
                                         onSave={handleFlowRenameSave}
-                                        placeholder="会话标题"
+                                        placeholder={t('flows.titlePlaceholder')}
                                     />
                                 ) : flow ? (
                                     <Tooltip>
@@ -271,14 +273,14 @@ function Flow() {
                                                 className="max-w-64 min-w-0 cursor-text truncate select-none"
                                                 onDoubleClick={handleFlowRenameStart}
                                             >
-                                                {flowTitle || '选择会话'}
+                                                {flowTitle || t('flows.selectSession')}
                                             </BreadcrumbPage>
                                         </TooltipTrigger>
-                                        <TooltipContent>双击重命名</TooltipContent>
+                                        <TooltipContent>{t('flows.doubleClickRename')}</TooltipContent>
                                     </Tooltip>
                                 ) : (
                                     <BreadcrumbPage className="min-w-0 truncate">
-                                        {flowTitle || '选择会话'}
+                                        {flowTitle || t('flows.selectSession')}
                                     </BreadcrumbPage>
                                 )}
                                 {flow && flow.capabilityMode !== CapabilityMode.Off && (
@@ -287,7 +289,7 @@ function Flow() {
                                         variant="outline"
                                     >
                                         <ShieldCheck className="size-3" />
-                                        租约·{capabilityModeLabel(flow.capabilityMode)}
+                                        {t('flows.leaseBadge', { mode: capabilityModeLabel(flow.capabilityMode) })}
                                     </Badge>
                                 )}
                             </BreadcrumbItem>
@@ -301,12 +303,12 @@ function Flow() {
                             controller={flowNav}
                             renderItem={renderFlowItem}
                             sheetIcon={<GitFork className="size-4" />}
-                            sheetTitle="会话"
+                            sheetTitle={t('flows.session')}
                         />
                     )}
                     {flowId && !isMobile && isFavoriteSlotShown && (
                         <Button
-                            aria-label="切换收藏"
+                            aria-label={t('flows.action.toggleFavorite')}
                             aria-pressed={isFavoriteFlow(flowId)}
                             className="shrink-0"
                             disabled={!isFavoriteToggleable}
@@ -320,7 +322,7 @@ function Flow() {
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button
-                                aria-label="会话操作"
+                                aria-label={t('flows.action.sessionActions')}
                                 className="size-8 p-0"
                                 variant="ghost"
                             >
@@ -341,11 +343,11 @@ function Flow() {
                                         onSelect={(event) => event.preventDefault()}
                                     >
                                         <GitFork />
-                                        会话
+                                        {t('flows.session')}
                                         <div className="-my-1.5 -mr-2 ml-auto flex items-center">
                                             <DetailNavigationButtons<FlowItem>
                                                 controller={flowNav}
-                                                sheetTitle="会话"
+                                                sheetTitle={t('flows.session')}
                                                 size="sm"
                                             />
                                         </div>
@@ -362,7 +364,9 @@ function Flow() {
                                                         : 'size-4'
                                                 }
                                             />
-                                            {isFavoriteFlow(flowId) ? '取消收藏' : '加入收藏'}
+                                            {isFavoriteFlow(flowId)
+                                                ? t('flows.action.removeFavorite')
+                                                : t('flows.action.addFavorite')}
                                         </DropdownMenuItem>
                                     )}
                                     <DropdownMenuSeparator />
@@ -373,14 +377,14 @@ function Flow() {
                                 onClick={() => setIsCapabilitySheetOpen(true)}
                             >
                                 <ShieldCheck className="size-3" />
-                                能力租约
+                                {t('flows.capabilityLease')}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 disabled={isFlowLoading}
                                 onClick={handleFlowRenameStart}
                             >
                                 <PencilLine className="size-3" />
-                                重命名
+                                {t('flows.action.rename')}
                             </DropdownMenuItem>
                             {isFlowRunning && (
                                 <DropdownMenuItem
@@ -390,12 +394,12 @@ function Flow() {
                                     {isFinishing ? (
                                         <>
                                             <Spinner variant="circle" />
-                                            正在结束…
+                                            {t('flows.action.finishing')}
                                         </>
                                     ) : (
                                         <>
                                             <Pause />
-                                            结束
+                                            {t('flows.action.finish')}
                                         </>
                                     )}
                                 </DropdownMenuItem>
@@ -408,12 +412,12 @@ function Flow() {
                                 {isDeleting ? (
                                     <>
                                         <Spinner variant="circle" />
-                                        Deleting...
+                                        {t('flows.action.deleting')}
                                     </>
                                 ) : (
                                     <>
                                         <Trash />
-                                        删除
+                                        {t('flows.action.delete')}
                                     </>
                                 )}
                             </DropdownMenuItem>
@@ -426,7 +430,7 @@ function Flow() {
                     controller={flowNav}
                     renderItem={renderFlowItem}
                     sheetIcon={<GitFork className="size-4" />}
-                    sheetTitle="会话"
+                    sheetTitle={t('flows.session')}
                 />
             )}
             <div className="relative flex h-[calc(100dvh-3rem)] w-full max-w-full flex-1">
@@ -468,13 +472,13 @@ function Flow() {
                 )}
             </div>
             <ConfirmationDialog
-                cancelText="取消"
-                confirmText="删除"
+                cancelText={t('flows.confirm.cancel')}
+                confirmText={t('flows.action.delete')}
                 handleConfirm={handleFlowDelete}
                 handleOpenChange={setIsDeleteDialogOpen}
                 isOpen={isDeleteDialogOpen}
                 itemName={flow?.title}
-                itemType="会话"
+                itemType={t('flows.session')}
             />
             {flow && (
                 <FlowCapabilitySheet
@@ -488,6 +492,7 @@ function Flow() {
 }
 
 function FlowReportDropdown() {
+    const { t } = useTranslation('flows');
     const { flowData, flowId } = useFlow();
     const flow = flowData?.flow;
     const tasks = flowData?.tasks ?? [];
@@ -503,10 +508,10 @@ function FlowReportDropdown() {
         const success = await copyToClipboard(reportContent);
 
         if (success) {
-            toast.success('报告已复制到剪贴板');
+            toast.success(t('flows.report.copied'));
         } else {
-            Log.error('复制报告失败');
-            toast.error('复制报告失败');
+            Log.error('Failed to copy report');
+            toast.error(t('flows.report.copyFailed'));
         }
     };
 
@@ -553,7 +558,7 @@ function FlowReportDropdown() {
                     disabled={isReportDisabled}
                     endIcon={<ChevronDown className="opacity-50" />}
                     icon={<NotepadText />}
-                    label="报告"
+                    label={t('flows.report.label')}
                     variant="ghost"
                 />
             </DropdownMenuTrigger>
@@ -564,7 +569,7 @@ function FlowReportDropdown() {
                     onClick={handleOpenWebView}
                 >
                     <ExternalLink />
-                    在浏览器中打开
+                    {t('flows.report.openInBrowser')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     className="flex items-center gap-2"
@@ -572,7 +577,7 @@ function FlowReportDropdown() {
                     onClick={handleCopyToClipboard}
                 >
                     <Copy />
-                    复制到剪贴板
+                    {t('flows.report.copyToClipboard')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     className="flex items-center gap-2"
@@ -580,7 +585,7 @@ function FlowReportDropdown() {
                     onClick={handleDownloadMD}
                 >
                     <Download />
-                    下载 MD
+                    {t('flows.report.downloadMd')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                     className="flex items-center gap-2"
@@ -588,7 +593,7 @@ function FlowReportDropdown() {
                     onClick={handleDownloadPDF}
                 >
                     <Download />
-                    下载 PDF
+                    {t('flows.report.downloadPdf')}
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>

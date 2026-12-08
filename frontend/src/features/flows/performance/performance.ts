@@ -119,11 +119,15 @@ export function parseDiff(result?: string): DiffReport | null {
             continue;
         }
 
+        // ops_diff writes this table in Chinese whatever the interface language is, so the
+        // parser matches the data it actually receives rather than a translated label.
+        // eslint-disable-next-line local/no-hardcoded-cjk
         if (trimmed.startsWith('指标\t')) {
             inTable = true;
             continue;
         }
 
+        // eslint-disable-next-line local/no-hardcoded-cjk
         if (trimmed.startsWith('对比：') || COUNT.test(trimmed)) {
             continue;
         }

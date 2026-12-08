@@ -39,6 +39,7 @@ import {
     useRef,
     useState,
 } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { useDebouncedCallback } from 'use-debounce';
 
@@ -195,8 +196,10 @@ interface DataTableFilterProps {
 }
 
 function DataTableEmptyState({ entityName, filterValue }: DataTableEmptyStateProps) {
+    const { t } = useTranslation();
+
     if (!entityName) {
-        return <>没有数据。</>;
+        return <>{t('ui.dataTable.emptyState')}</>;
     }
 
     const hasFilter = filterValue.length > 0;
@@ -208,10 +211,16 @@ function DataTableEmptyState({ entityName, filterValue }: DataTableEmptyStatePro
                 <EmptyMedia variant="icon">
                     <Icon />
                 </EmptyMedia>
-                <EmptyTitle>{hasFilter ? '没有匹配' : `还没有${entityName}`}</EmptyTitle>
+                <EmptyTitle>
+                    {hasFilter ? t('ui.dataTable.noMatchTitle') : t('ui.dataTable.emptyEntityTitle', { entityName })}
+                </EmptyTitle>
                 {hasFilter ? (
                     <EmptyDescription>
-                        没有匹配 <code>{filterValue}</code> 的{entityName}，换个搜索词试试。
+                        <Trans
+                            components={{ code: <code /> }}
+                            i18nKey="ui.dataTable.noMatchDescription"
+                            values={{ entityName, query: filterValue }}
+                        />
                     </EmptyDescription>
                 ) : null}
             </EmptyHeader>
@@ -327,6 +336,7 @@ function DataTable<TData, TValue = unknown>({
     renderSubComponent,
     storageKey: explicitStorageKey,
 }: DataTableProps<TData, TValue>) {
+    const { t } = useTranslation();
     const isColumnVisibilityControlled = externalColumnVisibility !== undefined;
     const isPageControlled = externalPageIndex !== undefined;
     const isFilterControlled = externalFilterValue !== undefined && onFilterChange !== undefined;
@@ -699,7 +709,7 @@ function DataTable<TData, TValue = unknown>({
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button
-                                aria-label="搜索范围"
+                                aria-label={t('ui.dataTable.searchScope')}
                                 className="shrink-0"
                                 size="icon"
                                 variant="outline"
@@ -749,7 +759,7 @@ function DataTable<TData, TValue = unknown>({
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button
-                            aria-label="列"
+                            aria-label={t('ui.dataTable.columns')}
                             className="ml-auto shrink-0"
                             size="icon"
                             variant="outline"
@@ -851,17 +861,15 @@ function DataTable<TData, TValue = unknown>({
             <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
                 <div className="text-muted-foreground flex-1 text-xs text-nowrap">
                     {totalRows > 0 ? (
-                        <>
-                            第 {rangeStart}–{rangeEnd} 条，共 {totalRows} 条
-                        </>
+                        t('ui.dataTable.rangeSummary', { end: rangeEnd, start: rangeStart, total: totalRows })
                     ) : empty?.entityName ? (
-                        `没有${empty.entityName}`
+                        t('ui.dataTable.emptyEntity', { entityName: empty.entityName })
                     ) : (
-                        '没有数据'
+                        t('ui.dataTable.noData')
                     )}
                 </div>
                 <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium">每页行数</span>
+                    <span className="text-xs font-medium">{t('ui.dataTable.rowsPerPage')}</span>
                     <Select
                         onValueChange={(value) => {
                             const pageSize = value === 'all' ? data.length : Number.parseInt(value, 10);
@@ -870,7 +878,7 @@ function DataTable<TData, TValue = unknown>({
                         value={pageSizeValue}
                     >
                         <SelectTrigger
-                            aria-label="每页行数"
+                            aria-label={t('ui.dataTable.rowsPerPage')}
                             className="h-7 w-16 text-xs"
                         >
                             <SelectValue />
@@ -887,13 +895,13 @@ function DataTable<TData, TValue = unknown>({
                                     {size}
                                 </SelectItem>
                             ))}
-                            <SelectItem value="all">全部</SelectItem>
+                            <SelectItem value="all">{t('ui.dataTable.all')}</SelectItem>
                         </SelectContent>
                     </Select>
                 </div>
                 {pageCount > 0 ? (
                     <div className="flex items-center justify-center text-xs font-medium lg:w-24">
-                        第 {safePageIndex + 1} / {pageCount} 页
+                        {t('ui.dataTable.pageOf', { page: safePageIndex + 1, totalPages: pageCount })}
                     </div>
                 ) : (
                     <div
@@ -903,7 +911,7 @@ function DataTable<TData, TValue = unknown>({
                 )}
                 <div className="flex items-center gap-1">
                     <Button
-                        aria-label="首页"
+                        aria-label={t('ui.dataTable.firstPage')}
                         disabled={!table.getCanPreviousPage()}
                         onClick={() => table.firstPage()}
                         size="icon-xs"
@@ -912,7 +920,7 @@ function DataTable<TData, TValue = unknown>({
                         <ChevronsLeft />
                     </Button>
                     <Button
-                        aria-label="上一页"
+                        aria-label={t('ui.dataTable.previousPage')}
                         disabled={!table.getCanPreviousPage()}
                         onClick={() => table.previousPage()}
                         size="icon-xs"
@@ -921,7 +929,7 @@ function DataTable<TData, TValue = unknown>({
                         <ChevronLeft />
                     </Button>
                     <Button
-                        aria-label="下一页"
+                        aria-label={t('ui.dataTable.nextPage')}
                         disabled={!table.getCanNextPage()}
                         onClick={() => table.nextPage()}
                         size="icon-xs"
@@ -930,7 +938,7 @@ function DataTable<TData, TValue = unknown>({
                         <ChevronRight />
                     </Button>
                     <Button
-                        aria-label="末页"
+                        aria-label={t('ui.dataTable.lastPage')}
                         disabled={!table.getCanNextPage()}
                         onClick={() => table.lastPage()}
                         size="icon-xs"
@@ -1003,6 +1011,7 @@ function DataTableColumnHeader<TData, TValue = unknown>({ column, title }: DataT
  * was the entire class of races the previous design carried.
  */
 function DataTableFilter({ onQueryChange, placeholder, query }: DataTableFilterProps) {
+    const { t } = useTranslation();
     const [localValue, setLocalValue] = useState(query);
     const lastEmittedReference = useRef(query);
     // Generated per-instance so pages with multiple DataTables (e.g.
@@ -1068,7 +1077,7 @@ function DataTableFilter({ onQueryChange, placeholder, query }: DataTableFilterP
             {localValue ? (
                 <InputGroupAddon align="inline-end">
                     <InputGroupButton
-                        aria-label="清空搜索"
+                        aria-label={t('ui.dataTable.clearSearch')}
                         onClick={handleClear}
                         type="button"
                     >

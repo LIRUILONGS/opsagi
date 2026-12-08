@@ -4,7 +4,9 @@
 // there is no field for them in createFlow, and adding one would mean a schema,
 // a migration and a resolver for three strings the model reads as prose anyway.
 
-const MARKER = '【性能目标】';
+import i18n from '@/lib/i18n';
+
+const markGoal = (): string => i18n.t('flows.ops.goal.marker');
 const SECTION = /【[^】]{1,40}】/;
 
 export interface GoalFields {
@@ -43,18 +45,18 @@ export function composePerformanceInput(message: string, goal: PerformanceGoal =
         return base;
     }
 
-    const lines = [MARKER];
+    const lines = [markGoal()];
 
     if (metric) {
-        lines.push(`- 指标：${metric}`);
+        lines.push(i18n.t('flows.ops.goal.metric', { value: metric }));
     }
 
     if (target) {
-        lines.push(`- 目标：${target}`);
+        lines.push(i18n.t('flows.ops.goal.target', { value: target }));
     }
 
     if (constraint) {
-        lines.push(`- 约束：${constraint}`);
+        lines.push(i18n.t('flows.ops.goal.constraint', { value: constraint }));
     }
 
     return `${base}\n\n${lines.join('\n')}`;
@@ -63,13 +65,14 @@ export function composePerformanceInput(message: string, goal: PerformanceGoal =
 // Composing twice must not stack blocks: a retry of a flow that already carries
 // one has to end up with a single copy of the current values.
 export function stripPerformanceGoal(message: string): string {
-    const start = message.indexOf(MARKER);
+    const marker = markGoal();
+    const start = message.indexOf(marker);
 
     if (start === -1) {
         return message;
     }
 
-    const rest = message.slice(start + MARKER.length);
+    const rest = message.slice(start + marker.length);
     const nextSection = rest.search(SECTION);
     const tail = nextSection === -1 ? '' : rest.slice(nextSection);
 

@@ -1,5 +1,6 @@
 import { Copy, Hammer } from 'lucide-react';
 import { memo, useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { SearchLogFragmentFragment } from '@/graphql/types';
 
@@ -16,6 +17,7 @@ interface FlowToolProps {
 }
 
 function FlowTool({ log, searchValue = '' }: FlowToolProps) {
+    const { t } = useTranslation();
     const { createdAt, engine, executor, initiator, query, result, subtaskId, taskId } = log;
 
     const searchChecks = useMemo(() => {
@@ -69,7 +71,7 @@ function FlowTool({ log, searchValue = '' }: FlowToolProps) {
                                     <span>{formatName(engine)}</span>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent>工具名</TooltipContent>
+                            <TooltipContent>{t('flows.ops.tool.name')}</TooltipContent>
                         </Tooltip>
                     </div>
 
@@ -86,7 +88,9 @@ function FlowTool({ log, searchValue = '' }: FlowToolProps) {
                             className="cursor-pointer"
                             onClick={() => setIsDetailsVisible(!isDetailsVisible)}
                         >
-                            {isDetailsVisible ? '收起详情' : '展开详情'}
+                            {isDetailsVisible
+                                ? t('flows.ops.action.collapseDetails')
+                                : t('flows.ops.action.expandDetails')}
                         </div>
                         {isDetailsVisible && (
                             <>
@@ -121,7 +125,7 @@ function FlowTool({ log, searchValue = '' }: FlowToolProps) {
                             onClick={handleCopy}
                         />
                     </TooltipTrigger>
-                    <TooltipContent>复制</TooltipContent>
+                    <TooltipContent>{t('flows.ops.action.copy')}</TooltipContent>
                 </Tooltip>
                 <span className="text-muted-foreground/50">{formatDate(new Date(createdAt))}</span>
                 {taskId && (
