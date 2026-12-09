@@ -34,6 +34,7 @@ func applySubtaskOperations(
 			SubtaskInfo: tools.SubtaskInfo{
 				Title:       st.Title,
 				Description: st.Description,
+				Mode:        st.PlanMode,
 			},
 		})
 	}
@@ -74,8 +75,8 @@ func applySubtaskOperations(
 				opLogger.Error(err.Error())
 				return nil, err
 			}
-			if op.Title == "" && op.Description == "" {
-				err := fmt.Errorf("operation %d: modify operation missing both title and description fields", i)
+			if op.Title == "" && op.Description == "" && op.Mode == "" && op.AssignedTo == "" && op.ExpectedSignal == "" {
+				err := fmt.Errorf("operation %d: modify operation needs at least one field to change", i)
 				opLogger.Error(err.Error())
 				return nil, err
 			}
@@ -93,6 +94,15 @@ func applySubtaskOperations(
 			if op.Description != "" {
 				result[idx].Description = op.Description
 				opLogger.WithField("new_description_len", len(op.Description)).Debug("updated subtask description")
+			}
+			if op.Mode != "" {
+				result[idx].Mode = op.Mode
+			}
+			if op.AssignedTo != "" {
+				result[idx].AssignedTo = op.AssignedTo
+			}
+			if op.ExpectedSignal != "" {
+				result[idx].ExpectedSignal = op.ExpectedSignal
 			}
 		}
 	}
@@ -137,8 +147,11 @@ func applySubtaskOperations(
 			newSubtask := tools.SubtaskInfoPatch{
 				ID: 0, // New subtasks don't have an ID yet
 				SubtaskInfo: tools.SubtaskInfo{
-					Title:       op.Title,
-					Description: op.Description,
+					Title:          op.Title,
+					Description:    op.Description,
+					Mode:           op.Mode,
+					AssignedTo:     op.AssignedTo,
+					ExpectedSignal: op.ExpectedSignal,
 				},
 			}
 
@@ -201,8 +214,11 @@ func convertSubtaskInfoPatch(subtasks []tools.SubtaskInfoPatch) []tools.SubtaskI
 	result := make([]tools.SubtaskInfo, 0, len(subtasks))
 	for _, st := range subtasks {
 		result = append(result, tools.SubtaskInfo{
-			Title:       st.Title,
-			Description: st.Description,
+			Title:          st.Title,
+			Description:    st.Description,
+			Mode:           st.Mode,
+			AssignedTo:     st.AssignedTo,
+			ExpectedSignal: st.ExpectedSignal,
 		})
 	}
 	return result
@@ -248,6 +264,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 			SubtaskInfo: tools.SubtaskInfo{
 				Title:       st.Title,
 				Description: st.Description,
+				Mode:        st.PlanMode,
 			},
 		}
 	}
@@ -277,11 +294,14 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 				continue
 			}
 			newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
-				Op:          op.Op,
-				ID:          nil, // Generate new ID
-				AfterID:     cleanID(op.AfterID),
-				Title:       op.Title,
-				Description: op.Description,
+				Op:             op.Op,
+				ID:             nil, // Generate new ID
+				AfterID:        cleanID(op.AfterID),
+				Title:          op.Title,
+				Description:    op.Description,
+				Mode:           op.Mode,
+				AssignedTo:     op.AssignedTo,
+				ExpectedSignal: op.ExpectedSignal,
 			})
 		case tools.SubtaskOpRemove:
 			if isEmptyID(op.ID) || !isPlannedID(op.ID) {
@@ -301,21 +321,27 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 					continue // Skip if missing required fields for ADD
 				}
 				newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
-					Op:          tools.SubtaskOpAdd,
-					ID:          nil,
-					AfterID:     cleanID(op.AfterID),
-					Title:       op.Title,
-					Description: op.Description,
+					Op:             tools.SubtaskOpAdd,
+					ID:             nil,
+					AfterID:        cleanID(op.AfterID),
+					Title:          op.Title,
+					Description:    op.Description,
+					Mode:           op.Mode,
+					AssignedTo:     op.AssignedTo,
+					ExpectedSignal: op.ExpectedSignal,
 				})
 			} else {
 				// Keep as MODIFY for existing IDs
 				// Note: AfterID is not used for modify operations (modify doesn't change position)
 				newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
-					Op:          tools.SubtaskOpModify,
-					ID:          op.ID,
-					AfterID:     nil, // Modify doesn't change position
-					Title:       op.Title,
-					Description: op.Description,
+					Op:             tools.SubtaskOpModify,
+					ID:             op.ID,
+					AfterID:        nil, // Modify doesn't change position
+					Title:          op.Title,
+					Description:    op.Description,
+					Mode:           op.Mode,
+					AssignedTo:     op.AssignedTo,
+					ExpectedSignal: op.ExpectedSignal,
 				})
 			}
 		case tools.SubtaskOpReorder:

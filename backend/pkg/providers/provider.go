@@ -778,48 +778,16 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 		// the report message, which is the only place the evidence survives once
 		// the chain is compacted.
 		finish := func(report, status string) (string, error) {
+			if err := fp.finishSubtask(ctx, taskID, subtaskID, report, status); err != nil {
+				executorAgent.End(
+					langfuse.WithAgentStatus(err.Error()),
+					langfuse.WithAgentLevel(langfuse.ObservationLevelError),
+				)
+				loggerFunc.WithError(err).Error("failed to finish subtask")
+				return "", err
+			}
+
 			performResult = PerformResultDone
-
-			// TODO: here need to call SetResult from SubtaskWorker interface
-			subtask, err = fp.db.UpdateSubtaskResult(ctx, database.UpdateSubtaskResultParams{
-				Result: report,
-				ID:     subtaskID,
-			})
-			if err != nil {
-				executorAgent.End(
-					langfuse.WithAgentStatus(err.Error()),
-					langfuse.WithAgentLevel(langfuse.ObservationLevelError),
-				)
-				loggerFunc.WithError(err).Error("failed to update subtask result")
-				return "", fmt.Errorf("failed to update subtask %d result: %w", subtaskID, err)
-			}
-
-			// report result to msg log as a final message for the subtask execution
-			reportMsgID, err := fp.putMsgLog(
-				ctx,
-				database.MsglogTypeReport,
-				&taskID, &subtaskID, 0,
-				"", subtask.Description,
-			)
-			if err != nil {
-				executorAgent.End(
-					langfuse.WithAgentStatus(err.Error()),
-					langfuse.WithAgentLevel(langfuse.ObservationLevelError),
-				)
-				loggerFunc.WithError(err).Error("failed to put report msg")
-				return "", fmt.Errorf("failed to put report msg: %w", err)
-			}
-
-			if err := fp.updateMsgLogResult(
-				ctx, reportMsgID, 0, report, database.MsglogResultFormatMarkdown,
-			); err != nil {
-				executorAgent.End(
-					langfuse.WithAgentStatus(err.Error()),
-					langfuse.WithAgentLevel(langfuse.ObservationLevelError),
-				)
-				loggerFunc.WithError(err).Error("failed to update report msg result")
-				return "", fmt.Errorf("failed to update report msg result: %w", err)
-			}
 
 			executorAgent.End(
 				langfuse.WithAgentOutput(report),
@@ -948,6 +916,50 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 	executorAgent.End()
 
 	return performResult, nil
+}
+
+// finishSubtask commits the exit result and the finished status in one
+// statement. Splitting them leaves a chain that can stop between the two writes
+// with its conclusion on disk and its task still reading as running. The report
+// message is secondary: its loss must not turn an accepted conclusion into a
+// failed chain.
+func (fp *flowProvider) finishSubtask(
+	ctx context.Context, taskID, subtaskID int64, report, status string,
+) error {
+	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
+		"flow_id":     fp.flowID,
+		"task_id":     taskID,
+		"subtask_id":  subtaskID,
+		"exit_status": status,
+	})
+
+	subtask, err := fp.db.UpdateSubtaskFinishedResult(ctx, database.UpdateSubtaskFinishedResultParams{
+		Result: database.SanitizeUTF8(report),
+		ID:     subtaskID,
+	})
+	if err != nil {
+		logger.WithError(err).Error("failed to commit subtask result and status")
+		return fmt.Errorf("failed to finish subtask %d: %w", subtaskID, err)
+	}
+
+	reportMsgID, err := fp.putMsgLog(
+		ctx,
+		database.MsglogTypeReport,
+		&taskID, &subtaskID, 0,
+		"", subtask.Description,
+	)
+	if err != nil {
+		logger.WithError(err).Warn("failed to put the subtask report message; the result is already committed")
+		return nil
+	}
+
+	if err := fp.updateMsgLogResult(
+		ctx, reportMsgID, 0, report, database.MsglogResultFormatMarkdown,
+	); err != nil {
+		logger.WithError(err).Warn("failed to update the subtask report message; the result is already committed")
+	}
+
+	return nil
 }
 
 func (fp *flowProvider) PutInputToAgentChain(ctx context.Context, msgChainID int64, input string) error {

@@ -232,3 +232,74 @@ func TestFlowProvider_AskGate_AnswersItselfWhenNobodyIsWatching(t *testing.T) {
 		})
 	}
 }
+
+type finishSubtaskQuerier struct {
+	database.Querier
+
+	params database.UpdateSubtaskFinishedResultParams
+	err    error
+}
+
+func (q *finishSubtaskQuerier) UpdateSubtaskFinishedResult(
+	ctx context.Context, arg database.UpdateSubtaskFinishedResultParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	q.params = arg
+	if q.err != nil {
+		return database.Subtask{}, q.err
+	}
+
+	return database.Subtask{
+		ID:          arg.ID,
+		Status:      database.SubtaskStatusFinished,
+		Result:      arg.Result,
+		Description: "diagnosis report",
+	}, nil
+}
+
+type failingMsgLog struct{}
+
+func (failingMsgLog) PutMsg(
+	context.Context, database.MsglogType, *int64, *int64, int64, string, string,
+) (int64, error) {
+	return 0, errors.New("message log unavailable")
+}
+
+func (failingMsgLog) UpdateMsgResult(
+	context.Context, int64, int64, string, database.MsglogResultFormat,
+) error {
+	return nil
+}
+
+func TestFlowProvider_finishSubtask_CommitsTheConclusionAndFinishedStatus(t *testing.T) {
+	q := &finishSubtaskQuerier{}
+	fp := &flowProvider{db: q, mx: &sync.RWMutex{}}
+
+	err := fp.finishSubtask(context.Background(), 7, 9, "diagnosis report", "diagnosis: accepted")
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(9), q.params.ID)
+	assert.Equal(t, "diagnosis report", q.params.Result)
+}
+
+func TestFlowProvider_finishSubtask_KeepsTheConclusionWhenTheReportMessageFails(t *testing.T) {
+	q := &finishSubtaskQuerier{}
+	fp := &flowProvider{db: q, mx: &sync.RWMutex{}, msgLog: failingMsgLog{}}
+
+	err := fp.finishSubtask(context.Background(), 7, 9, "diagnosis report", "diagnosis: accepted")
+
+	require.NoError(t, err, "a lost report message must not turn an accepted conclusion into a failed chain")
+	assert.Equal(t, "diagnosis report", q.params.Result)
+}
+
+func TestFlowProvider_finishSubtask_ReturnsTheDatabaseFailure(t *testing.T) {
+	dbErr := errors.New("database is down")
+	q := &finishSubtaskQuerier{err: dbErr}
+	fp := &flowProvider{db: q, mx: &sync.RWMutex{}}
+
+	err := fp.finishSubtask(context.Background(), 7, 9, "diagnosis report", "diagnosis: accepted")
+
+	require.ErrorIs(t, err, dbErr)
+}

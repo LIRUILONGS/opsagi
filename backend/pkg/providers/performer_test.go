@@ -1123,7 +1123,8 @@ func TestPerformer_PerformAgentChain_WritesAMissingScopeToGraphitiAsADash(t *tes
 				{
 					name:   "tool_execution_subtask_list",
 					source: "OpsAGI tool execution in flow 42, task 7",
-					content: "Tool: subtask_list\nDescription: Send new generated subtask list to the user\n" +
+					content: "Tool: subtask_list\nDescription: Send new generated subtask list to the user\n角色能力矩阵（RoleCapabilities 生成）：\n" +
+						tools.RoleMatrixPrompt() + "\n" +
 						"Barrier Function: true\nArguments: {}\nInvoked by: generator Agent\nStatus: success\nResult: ok\n" +
 						"Context: Task 7, Subtask -\n\n",
 				},

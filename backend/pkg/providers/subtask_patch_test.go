@@ -238,7 +238,7 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			name:    "a modify with neither title nor description is refused",
 			planned: subtaskPatchPlan(1),
 			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1)}},
-			wantErr: "operation 0: modify operation missing both title and description fields",
+			wantErr: "operation 0: modify operation needs at least one field to change",
 		},
 		{
 			name:    "a reorder of a subtask removed in the same patch is refused",
