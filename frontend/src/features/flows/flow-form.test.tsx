@@ -6,6 +6,8 @@ import i18n from '@/lib/i18n';
 
 const submitLabel = i18n.t('flows.form.submit');
 const enforceLabel = i18n.t('flows.capabilityMode.enforce.label');
+const autonomousLabel = i18n.t('flows.mode.autonomous.label');
+const humanLabel = i18n.t('flows.mode.hitl.label');
 
 const { setSelectedProvider, uploadParams } = vi.hoisted(() => ({
     setSelectedProvider: vi.fn(),
@@ -182,5 +184,55 @@ describe('FlowForm attachments', () => {
 
         await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
         expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ capabilityMode: 'enforce' });
+    });
+
+    it('defaults to the autonomous operating mode', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onSubmit = vi.fn().mockResolvedValue(true);
+
+        render(
+            <FlowForm
+                defaultValues={{ providerName: 'openai' }}
+                onSubmit={onSubmit}
+            />,
+        );
+
+        await user.type(screen.getByRole('textbox'), 'scan it');
+        await user.click(screen.getByRole('button', { name: submitLabel }));
+
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+        expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ mode: 'autonomous' });
+    });
+
+    it('submits the human operating mode the operator picked', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onSubmit = vi.fn().mockResolvedValue(true);
+
+        render(
+            <FlowForm
+                defaultValues={{ providerName: 'openai' }}
+                onSubmit={onSubmit}
+            />,
+        );
+
+        await user.type(screen.getByRole('textbox'), 'scan it');
+        await user.click(screen.getByRole('button', { name: humanLabel }));
+        await user.click(screen.getByRole('button', { name: submitLabel }));
+
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+        expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ mode: 'hitl' });
+    });
+
+    it('hides the operating mode where the surface is always human-in-the-loop', () => {
+        render(
+            <FlowForm
+                defaultValues={{ providerName: 'openai' }}
+                onSubmit={vi.fn()}
+                showMode={false}
+            />,
+        );
+
+        expect(screen.queryByRole('button', { name: autonomousLabel })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: humanLabel })).not.toBeInTheDocument();
     });
 });

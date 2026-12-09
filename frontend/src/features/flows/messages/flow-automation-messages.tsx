@@ -326,6 +326,7 @@ function FlowAutomationMessages({ className }: FlowAutomationMessagesProps) {
                     onCancel={handleStopAutomation}
                     onSubmit={handleSubmitMessage}
                     placeholder={placeholder}
+                    showMode={false}
                 />
             </div>
         </div>

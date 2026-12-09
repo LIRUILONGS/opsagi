@@ -20,6 +20,7 @@ import type {
 import {
     AgentType,
     CapabilityMode,
+    FlowMode,
     FlowType,
     MessageLogType,
     ProviderType,
@@ -60,8 +61,11 @@ export const makeFlow = (
     entity('Flow', {
         capabilityMode: CapabilityMode.Off,
         createdAt: T,
+        effectiveMode: FlowMode.Hitl,
+        modeReason: null,
         id,
         provider: PROVIDER,
+        requestedMode: FlowMode.Hitl,
         status,
         terminals: [terminal(id)],
         title,

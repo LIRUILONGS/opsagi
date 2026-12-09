@@ -65,6 +65,11 @@ const TARGET_TYPES = [
     },
 ];
 
+const FLOW_MODES = [
+    { hintKey: 'flows.mode.autonomous.hint', labelKey: 'flows.mode.autonomous.label', value: 'autonomous' as const },
+    { hintKey: 'flows.mode.hitl.hint', labelKey: 'flows.mode.hitl.label', value: 'hitl' as const },
+];
+
 // The lease switch is chosen once per flow. `off` runs the runtime untouched;
 // `shadow` records what a lease would refuse; `enforce` refuses.
 const CAPABILITY_MODES = [
@@ -109,6 +114,7 @@ const createFormSchema = (t: TFunction) =>
             .string()
             .trim()
             .min(1, { message: t('flows.form.messageRequired') }),
+        mode: z.enum(['hitl', 'autonomous']),
         providerName: z
             .string()
             .trim()
@@ -127,6 +133,7 @@ export interface FlowFormProps {
     onCancel?: () => Promise<void> | void;
     onSubmit: (values: FlowFormValues) => boolean | Promise<boolean>;
     placeholder?: string;
+    showMode?: boolean;
 }
 
 export type FlowFormValues = z.infer<ReturnType<typeof createFormSchema>>;
@@ -141,6 +148,7 @@ export function FlowForm({
     onCancel,
     onSubmit,
     placeholder,
+    showMode = true,
 }: FlowFormProps) {
     const { t } = useTranslation();
     const formSchema = useMemo(() => createFormSchema(t), [t]);
@@ -214,6 +222,7 @@ export function FlowForm({
             goalMetric: defaultValues?.goalMetric ?? '',
             goalTarget: defaultValues?.goalTarget ?? '',
             message: defaultValues?.message ?? '',
+            mode: defaultValues?.mode ?? 'autonomous',
             providerName: defaultValues?.providerName ?? '',
             resourceIds: defaultValues?.resourceIds ?? [],
             targetType: defaultValues?.targetType ?? 'auto',
@@ -615,6 +624,36 @@ export function FlowForm({
                                                         {t(option.labelKey)}
                                                     </InputGroupButton>
                                                 ))}
+                                                {showMode && (
+                                                    <FormField
+                                                        control={control}
+                                                        name="mode"
+                                                        render={({ field: modeField }) => (
+                                                            <div className="flex items-center gap-1">
+                                                                <span className="text-muted-foreground text-[10px] leading-none">
+                                                                    {t('flows.mode.label')}
+                                                                </span>
+                                                                {FLOW_MODES.map((option) => (
+                                                                    <InputGroupButton
+                                                                        aria-pressed={modeField.value === option.value}
+                                                                        className={cn(
+                                                                            'text-xs',
+                                                                            modeField.value === option.value &&
+                                                                                'bg-accent text-accent-foreground',
+                                                                        )}
+                                                                        disabled={isFormDisabled}
+                                                                        key={option.value}
+                                                                        onClick={() => modeField.onChange(option.value)}
+                                                                        title={t(option.hintKey)}
+                                                                        variant="ghost"
+                                                                    >
+                                                                        {t(option.labelKey)}
+                                                                    </InputGroupButton>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    />
+                                                )}
                                                 <FormField
                                                     control={control}
                                                     name="capabilityMode"

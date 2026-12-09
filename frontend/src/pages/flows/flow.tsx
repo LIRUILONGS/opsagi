@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useMutation } from '@apollo/client/react';
 import {
+    Bot,
     ChevronDown,
     Copy,
     Download,
@@ -15,6 +16,7 @@ import {
     ShieldCheck,
     Star,
     Trash,
+    UserRound,
 } from 'lucide-react';
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,7 +52,7 @@ import { capabilityModeLabel } from '@/features/flows/capability/mode-label';
 import FlowCentralTabs from '@/features/flows/flow-central-tabs';
 import FlowTabs from '@/features/flows/flow-tabs';
 import { useFlowDetailNavigation } from '@/features/flows/use-flow-detail-navigation';
-import { CapabilityMode, RenameFlowDocument, ResultType, StatusType } from '@/graphql/types';
+import { CapabilityMode, FlowMode, RenameFlowDocument, ResultType, StatusType } from '@/graphql/types';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { FLOW_TAB_VALUES, useFlowSideTab, useFlowTabDetection } from '@/hooks/use-flow-tab-detection';
 import { useIsOwnFlow } from '@/hooks/use-is-own-flow';
@@ -282,6 +284,24 @@ function Flow() {
                                     <BreadcrumbPage className="min-w-0 truncate">
                                         {flowTitle || t('flows.selectSession')}
                                     </BreadcrumbPage>
+                                )}
+                                {flow && (
+                                    <Badge
+                                        className="shrink-0 text-[10px] font-normal"
+                                        title={flow.modeReason ?? undefined}
+                                        variant="outline"
+                                    >
+                                        {flow.effectiveMode === FlowMode.Autonomous ? (
+                                            <Bot className="size-3" />
+                                        ) : (
+                                            <UserRound className="size-3" />
+                                        )}
+                                        {t(
+                                            flow.effectiveMode === FlowMode.Autonomous
+                                                ? 'flows.mode.autonomous.label'
+                                                : 'flows.mode.hitl.label',
+                                        )}
+                                    </Badge>
                                 )}
                                 {flow && flow.capabilityMode !== CapabilityMode.Off && (
                                     <Badge

@@ -119,6 +119,11 @@ export type CredentialRotateInput = {
     secret: string;
 };
 
+export enum FlowMode {
+    Autonomous = 'autonomous',
+    Hitl = 'hitl',
+}
+
 export enum FlowType {
     Auto = 'auto',
     Diagnosis = 'diagnosis',
@@ -360,6 +365,9 @@ export type FlowFragmentFragment = {
     status: StatusType;
     type: FlowType;
     capabilityMode: CapabilityMode;
+    requestedMode: FlowMode;
+    effectiveMode: FlowMode;
+    modeReason: string | null;
     createdAt: string;
     updatedAt: string;
     terminals: Array<TerminalFragmentFragment> | null;
@@ -1203,6 +1211,8 @@ export type CreateFlowMutationVariables = Exact<{
     input: string;
     flowType?: FlowType | null | undefined;
     capabilityMode?: CapabilityMode | null | undefined;
+    mode?: FlowMode | null | undefined;
+    allowModeDowngrade?: boolean | null | undefined;
     resourceIds?: Array<string | number> | string | number | null | undefined;
 }>;
 
@@ -1695,6 +1705,9 @@ export const FlowFragmentFragmentDoc = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -3947,6 +3960,9 @@ export const FlowsDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -5532,6 +5548,9 @@ export const FlowDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -6151,6 +6170,9 @@ export const FlowReportDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -8170,6 +8192,16 @@ export const CreateFlowDocument = {
                 },
                 {
                     kind: 'VariableDefinition',
+                    variable: { kind: 'Variable', name: { kind: 'Name', value: 'mode' } },
+                    type: { kind: 'NamedType', name: { kind: 'Name', value: 'FlowMode' } },
+                },
+                {
+                    kind: 'VariableDefinition',
+                    variable: { kind: 'Variable', name: { kind: 'Name', value: 'allowModeDowngrade' } },
+                    type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
+                },
+                {
+                    kind: 'VariableDefinition',
                     variable: { kind: 'Variable', name: { kind: 'Name', value: 'resourceIds' } },
                     type: {
                         kind: 'ListType',
@@ -8203,6 +8235,16 @@ export const CreateFlowDocument = {
                                 kind: 'Argument',
                                 name: { kind: 'Name', value: 'capabilityMode' },
                                 value: { kind: 'Variable', name: { kind: 'Name', value: 'capabilityMode' } },
+                            },
+                            {
+                                kind: 'Argument',
+                                name: { kind: 'Name', value: 'mode' },
+                                value: { kind: 'Variable', name: { kind: 'Name', value: 'mode' } },
+                            },
+                            {
+                                kind: 'Argument',
+                                name: { kind: 'Name', value: 'allowModeDowngrade' },
+                                value: { kind: 'Variable', name: { kind: 'Name', value: 'allowModeDowngrade' } },
                             },
                             {
                                 kind: 'Argument',
@@ -8259,6 +8301,9 @@ export const CreateFlowDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -8623,6 +8668,9 @@ export const CreateAssistantDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -11273,6 +11321,9 @@ export const FlowCreatedDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -11358,6 +11409,9 @@ export const FlowDeletedDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },
@@ -11443,6 +11497,9 @@ export const FlowUpdatedDocument = {
                     { kind: 'Field', name: { kind: 'Name', value: 'status' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'type' } },
                     { kind: 'Field', name: { kind: 'Name', value: 'capabilityMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'requestedMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'effectiveMode' } },
+                    { kind: 'Field', name: { kind: 'Name', value: 'modeReason' } },
                     {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'terminals' },

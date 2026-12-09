@@ -38,6 +38,7 @@ function RetryMeasurement({ verdict }: { verdict: string }) {
             const flowId = await createFlow({
                 capabilityMode: 'off',
                 message: input,
+                mode: 'autonomous',
                 providerName,
                 resourceIds: [],
                 targetType: 'optimization',

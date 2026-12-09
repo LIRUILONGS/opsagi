@@ -616,6 +616,7 @@ function FlowAssistantMessages({ className }: FlowAssistantMessagesProps) {
                     onCancel={handleStopAssistant}
                     onSubmit={handleSubmitMessage}
                     placeholder={placeholder}
+                    showMode={false}
                 />
             </div>
         </div>

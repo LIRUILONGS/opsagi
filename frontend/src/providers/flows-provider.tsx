@@ -15,6 +15,7 @@ import {
     FinishFlowDocument,
     FlowCreatedDocument,
     FlowDeletedDocument,
+    FlowMode,
     FlowsDocument,
     FlowType,
     FlowUpdatedDocument,
@@ -70,7 +71,7 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
 
     const createFlow = useCallback(
         async (values: FlowFormValues) => {
-            const { capabilityMode, providerName, resourceIds, targetType } = values;
+            const { capabilityMode, mode, providerName, resourceIds, targetType } = values;
 
             const input = composeFlowInput(values);
             const modelProvider = providerName.trim();
@@ -82,9 +83,11 @@ export function FlowsProvider({ children }: FlowsProviderProps) {
             try {
                 const { data } = await createFlowMutation({
                     variables: {
+                        allowModeDowngrade: true,
                         capabilityMode: capabilityMode === 'off' ? undefined : (capabilityMode as CapabilityMode),
                         flowType: targetType === 'auto' ? undefined : (targetType as FlowType),
                         input,
+                        mode: mode as FlowMode,
                         modelProvider,
                         resourceIds: resourceIds?.length ? resourceIds : undefined,
                     },

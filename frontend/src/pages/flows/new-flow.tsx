@@ -88,6 +88,7 @@ function NewFlow() {
                                         : t('flows.form.assistantPlaceholder')
                                     : t('flows.form.creating')
                             }
+                            showMode={flowType === 'automation'}
                         />
                     </CardContent>
                 </Card>

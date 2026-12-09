@@ -25,6 +25,9 @@ fragment flowFragment on Flow {
     status
     type
     capabilityMode
+    requestedMode
+    effectiveMode
+    modeReason
     terminals {
         ...terminalFragment
     }
@@ -1146,8 +1149,8 @@ mutation deleteFlowTemplate($templateId: ID!) {
 
 # ==================== Flows ====================
 
-mutation createFlow($modelProvider: String!, $input: String!, $flowType: FlowType, $capabilityMode: CapabilityMode, $resourceIds: [ID!]) {
-    createFlow(modelProvider: $modelProvider, input: $input, flowType: $flowType, capabilityMode: $capabilityMode, resourceIds: $resourceIds) {
+mutation createFlow($modelProvider: String!, $input: String!, $flowType: FlowType, $capabilityMode: CapabilityMode, $mode: FlowMode, $allowModeDowngrade: Boolean, $resourceIds: [ID!]) {
+    createFlow(modelProvider: $modelProvider, input: $input, flowType: $flowType, capabilityMode: $capabilityMode, mode: $mode, allowModeDowngrade: $allowModeDowngrade, resourceIds: $resourceIds) {
         ...flowFragment
     }
 }
