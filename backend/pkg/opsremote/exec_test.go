@@ -366,3 +366,35 @@ func TestRenderWatch_RefusesACommandThatIsNotInTheCatalogue(t *testing.T) {
 		t.Fatalf("error = %v, want the catalogue refusal", err)
 	}
 }
+
+func TestExec_Render_DockerInspectCarriesStateErrorHealthEntrypointAndPortBindings(t *testing.T) {
+	t.Parallel()
+
+	rendered, err := Render("docker_inspect", map[string]string{"Container": "api-1"})
+	if err != nil {
+		t.Fatalf("docker_inspect refused: %v", err)
+	}
+
+	for _, want := range []string{
+		`"error":{{json .State.Error}}`,
+		`"health":"{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}"`,
+		`"entrypoint":{{json .Config.Entrypoint}}`,
+		`"port_bindings":{{json .HostConfig.PortBindings}}`,
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("docker_inspect template does not carry %q: %s", want, rendered)
+		}
+	}
+}
+
+func TestExec_CatalogueMemoryPinsTheCLocale(t *testing.T) {
+	t.Parallel()
+
+	command, ok := Lookup("memory")
+	if !ok {
+		t.Fatal("the memory command is missing from the catalogue")
+	}
+	if !strings.Contains(command.Template, "LC_ALL=C free -m") {
+		t.Errorf("memory template does not pin the C locale: %s", command.Template)
+	}
+}

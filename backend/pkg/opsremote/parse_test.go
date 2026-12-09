@@ -1,6 +1,7 @@
 package opsremote
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,6 +40,49 @@ Swap:             0           0           0
 func TestParseMemInfo_ErrorsWithoutMemRow(t *testing.T) {
 	_, err := ParseMemInfo("garbage\n")
 	require.Error(t, err)
+}
+
+func TestParseMemInfo_ReadsLocalisedLabels(t *testing.T) {
+	const output = `               total        used        free      shared  buff/cache   available
+内存：           1740         365         344           2        1030        1206
+交换：            512          64         448
+`
+
+	mem, err := ParseMemInfo(output)
+	require.NoError(t, err)
+	assert.Equal(t, 1740, mem.TotalMB)
+	assert.Equal(t, 365, mem.UsedMB)
+	assert.Equal(t, 344, mem.FreeMB)
+	assert.Equal(t, 1206, mem.AvailableMB)
+	assert.Equal(t, 512, mem.SwapTotalMB)
+	assert.Equal(t, 64, mem.SwapUsedMB)
+}
+
+func TestParseMemInfo_FallsBackToTheFirstNumericRows(t *testing.T) {
+	const output = `              total        used        free      shared  buff/cache   available
+              2048         100        1948           0           0        1948
+               512           0         512
+`
+
+	mem, err := ParseMemInfo(output)
+	require.NoError(t, err)
+	assert.Equal(t, 2048, mem.TotalMB)
+	assert.Equal(t, 100, mem.UsedMB)
+	assert.Equal(t, 1948, mem.FreeMB)
+	assert.Equal(t, 1948, mem.AvailableMB)
+	assert.Equal(t, 512, mem.SwapTotalMB)
+}
+
+func TestParseMemInfo_RejectsNonPositiveTotal(t *testing.T) {
+	for _, output := range []string{
+		"Mem: 0 0 0 0 0 0\nSwap: 0 0 0\n",
+		"内存： 0 0 0 0 0 0\n交换： 0 0 0\n",
+		"Mem: -1 0 0 0 0 0\n",
+	} {
+		_, err := ParseMemInfo(output)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "total memory")
+	}
 }
 
 func TestParseDF_SkipsHeaderAndReadsMounts(t *testing.T) {
@@ -100,6 +144,24 @@ func TestParseContainers_ReadsInspectFormat(t *testing.T) {
 	assert.Equal(t, "restarting", containers[0].State)
 	assert.Equal(t, 1, containers[0].ExitCode)
 	assert.Equal(t, "nginx:latest", containers[0].Image)
+}
+
+func TestParseContainers_ReadsStateErrorAndKeepsLegacyRows(t *testing.T) {
+	const output = `/opslab-port|5|exited|1|nginx:latest|"driver failed programming external connectivity on endpoint web: Bind for 0.0.0.0:8080 failed: port is already allocated"
+/opslab-old|0|running|0|debian:latest
+`
+
+	containers := ParseContainers(output)
+	require.Len(t, containers, 2)
+	assert.Contains(t, containers[0].StateError, "port is already allocated")
+	assert.Empty(t, containers[1].StateError)
+}
+
+func TestParseContainers_TruncatesStateError(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	containers := ParseContainers("/c|0|exited|1|img:latest|\"" + long + "\"\n")
+	require.Len(t, containers, 1)
+	assert.Len(t, []rune(containers[0].StateError), stateErrorWidth)
 }
 
 func TestSplitSections_SeparatesMarkerBlocks(t *testing.T) {

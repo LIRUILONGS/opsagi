@@ -19,7 +19,7 @@ type MemoryInfo struct {
 
 // PercentUsed is used memory over total, ignoring cache.
 func (m MemoryInfo) PercentUsed() float64 {
-	if m.TotalMB == 0 {
+	if m.TotalMB <= 0 {
 		return 0
 	}
 	return float64(m.TotalMB-m.AvailableMB) / float64(m.TotalMB) * 100
@@ -52,6 +52,7 @@ type Container struct {
 	State        string `json:"state"`
 	RestartCount int    `json:"restart_count"`
 	ExitCode     int    `json:"exit_code"`
+	StateError   string `json:"state_error,omitempty"`
 }
 
 // SystemSnapshot is everything the system probe returns in one round trip.
@@ -64,6 +65,7 @@ type SystemSnapshot struct {
 	CPUCores     int          `json:"cpu_cores"`
 	CPUUsage     float64      `json:"cpu_usage_percent"`
 	Memory       MemoryInfo   `json:"memory"`
+	MemoryError  string       `json:"memory_error,omitempty"`
 	Filesystems  []Filesystem `json:"filesystems"`
 	TopProcesses []Process    `json:"top_processes"`
 	CollectedAt  time.Time    `json:"collected_at"`
@@ -130,33 +132,107 @@ func ParseUptime(s string) (float64, error) {
 }
 
 // ParseMemInfo reads `free -m` output, locating the Mem: and Swap: rows by
-// label rather than by position.
+// label rather than by position. Localised output can label the rows as
+// 内存：/交换：, so the label is matched after trimming either colon form. When
+// neither label is recognisable, the first two numeric rows are used in order.
 func ParseMemInfo(s string) (MemoryInfo, error) {
 	var info MemoryInfo
-	found := false
+	foundMem, foundSwap := false, false
+	numericRows := make([][]string, 0, 2)
+
 	for _, line := range strings.Split(s, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		if len(fields) < 2 {
 			continue
 		}
-		switch strings.TrimSuffix(fields[0], ":") {
-		case "Mem":
-			info.TotalMB = atoi(fields[1])
-			info.UsedMB = atoi(fields[2])
-			info.FreeMB = atoi(fields[3])
-			if len(fields) >= 7 {
-				info.AvailableMB = atoi(fields[6])
+
+		switch memLabel(fields[0]) {
+		case "mem":
+			if len(fields) >= 4 {
+				info = memoryRow(fields)
+				foundMem = true
 			}
-			found = true
-		case "Swap":
-			info.SwapTotalMB = atoi(fields[1])
-			info.SwapUsedMB = atoi(fields[2])
+			continue
+		case "swap":
+			if len(fields) >= 3 {
+				info.SwapTotalMB = atoi(fields[1])
+				info.SwapUsedMB = atoi(fields[2])
+				foundSwap = true
+			}
+			continue
+		}
+
+		if len(fields) >= 3 {
+			if _, err := strconv.Atoi(fields[1]); err == nil {
+				numericRows = append(numericRows, fields)
+			}
 		}
 	}
-	if !found {
-		return info, fmt.Errorf("meminfo: no Mem: row")
+
+	consumed := 0
+	if !foundMem && len(numericRows) > 0 {
+		info = memoryValues(numericRows[0], numericOffset(numericRows[0]))
+		foundMem = true
+		consumed = 1
+	}
+	if !foundSwap && len(numericRows) > consumed {
+		swap := numericRows[consumed]
+		totalAt := numericOffset(swap)
+		info.SwapTotalMB = atoi(swap[totalAt])
+		info.SwapUsedMB = atoi(swap[totalAt+1])
+	}
+
+	if !foundMem {
+		return info, fmt.Errorf("meminfo: no memory row")
+	}
+	if info.TotalMB <= 0 {
+		return info, fmt.Errorf("meminfo: total memory is %d MB, want a positive value", info.TotalMB)
 	}
 	return info, nil
+}
+
+// numericOffset returns the first field that is a number. A localised `free`
+// row can arrive as `Speicher: 1024 10 1014 ...`; the label is not the total,
+// and using offset zero turns a healthy host into "0 MB total".
+func numericOffset(fields []string) int {
+	if len(fields) == 0 {
+		return 0
+	}
+	if _, err := strconv.Atoi(fields[0]); err == nil {
+		return 0
+	}
+
+	return 1
+}
+
+func memLabel(field string) string {
+	label := strings.TrimSuffix(strings.TrimSuffix(field, "："), ":")
+	switch strings.ToLower(label) {
+	case "mem", "内存":
+		return "mem"
+	case "swap", "交换":
+		return "swap"
+	default:
+		return ""
+	}
+}
+
+func memoryRow(fields []string) MemoryInfo {
+	return memoryValues(fields, 1)
+}
+
+func memoryValues(fields []string, totalAt int) MemoryInfo {
+	info := MemoryInfo{
+		TotalMB: atoi(fields[totalAt]),
+		UsedMB:  atoi(fields[totalAt+1]),
+		FreeMB:  atoi(fields[totalAt+2]),
+	}
+	if len(fields) >= totalAt+6 {
+		info.AvailableMB = atoi(fields[totalAt+5])
+	} else {
+		info.AvailableMB = info.FreeMB
+	}
+	return info
 }
 
 // ParseDF reads `df -P` output. The header row and wrapped continuation lines
@@ -254,8 +330,9 @@ func parseCPULine(line string) cpuSample {
 	return s
 }
 
-// ParseContainers reads the inspects format used by CollectContainers:
-// "name|restarts|state|exit|image".
+// ParseContainers reads the inspect format used by Containers:
+// "name|restarts|state|exit|image|state_error". The sixth field is optional so
+// older formats and tests without a state error keep parsing.
 func ParseContainers(s string) []Container {
 	containers := make([]Container, 0, 16)
 	for _, line := range strings.Split(s, "\n") {
@@ -263,20 +340,42 @@ func ParseContainers(s string) []Container {
 		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, "|")
+		parts := strings.SplitN(line, "|", 6)
 		if len(parts) < 5 {
 			continue
 		}
-		containers = append(containers, Container{
+		container := Container{
 			Name:         strings.TrimPrefix(parts[0], "/"),
 			RestartCount: atoi(parts[1]),
 			State:        parts[2],
 			ExitCode:     atoi(parts[3]),
 			Status:       parts[2],
 			Image:        parts[4],
-		})
+		}
+		if len(parts) == 6 {
+			container.StateError = parseStateError(parts[5])
+		}
+		containers = append(containers, container)
 	}
 	return containers
+}
+
+const stateErrorWidth = 200
+
+func parseStateError(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return ""
+	}
+	if unquoted, err := strconv.Unquote(raw); err == nil {
+		raw = unquoted
+	}
+	raw = strings.Join(strings.Fields(raw), " ")
+	runes := []rune(raw)
+	if len(runes) > stateErrorWidth {
+		return string(runes[:stateErrorWidth])
+	}
+	return raw
 }
 
 func atoi(s string) int {

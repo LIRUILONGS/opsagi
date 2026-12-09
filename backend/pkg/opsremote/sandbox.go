@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,6 +17,12 @@ import (
 // shell and the /proc the box is pointed at, and the tools an operator adds to
 // its own image are the tools the agent gets.
 const SandboxImageDefault = "debian:latest"
+
+// sandboxImagePullTimeout bounds one explicit image pull. A pull is allowed to
+// take longer than a probe, but it must not inherit an unbounded request
+// context: a hung registry or docker daemon would otherwise pin the whole run
+// before the sandbox timeout is installed.
+const sandboxImagePullTimeout = 10 * time.Minute
 
 // SandboxMode is which shape the box takes. Both shapes leave the host as
 // read-only as the mounts make it; they differ in whether the box can write its
@@ -30,11 +38,44 @@ const (
 	SandboxModeWorkshop SandboxMode = "workshop"
 )
 
+// SandboxCapabilities is the operator's switch state for the sandbox.
+type SandboxCapabilities struct {
+	Network         bool
+	Pull            bool
+	AvailableImages []string
+}
+
+// PreflightSandbox refuses what can be decided without the host. An empty
+// AvailableImages list means the local inventory is unknown, so the image check
+// stays in EnsureSandboxImage where the host can answer it.
+func PreflightSandbox(image string, mode SandboxMode, caps SandboxCapabilities) (string, error) {
+	image, err := ValidateSandboxImage(image)
+	if err != nil {
+		return "", err
+	}
+	if err := ValidateSandboxMode(mode); err != nil {
+		return "", err
+	}
+
+	if mode == SandboxModeWorkshop && !caps.Network {
+		return "", fmt.Errorf("作业形状需要出网，而操作员没有放开（OPSAGI_SANDBOX_NETWORK=false）：用 ask 申请安装，或继续用 probe 形状")
+	}
+	if !caps.Pull && len(caps.AvailableImages) > 0 && !slices.Contains(caps.AvailableImages, image) {
+		return "", fmt.Errorf("镜像 %s 不在目标机已知的本地镜像白名单里，而操作员没有放开拉取（OPSAGI_SANDBOX_PULL=false）；可用的是：%s",
+			image, strings.Join(caps.AvailableImages, ", "))
+	}
+
+	return image, nil
+}
+
 // sandboxFlags are the guarantee. Read-only on the host is a property of the
 // mounts and the dropped capabilities, not of the script: /proc and /sys are
 // bound read-only, every capability is gone, and the host pid namespace is not
 // joined, so a pid that is visible under /host/proc cannot be signalled.
+// --pull=never keeps a run from fetching an image implicitly: the pull switch
+// is honoured once, before the run, by EnsureSandboxImage.
 const sandboxFlags = "docker run --rm -i" +
+	" --pull=never" +
 	" --cap-drop=ALL --security-opt=no-new-privileges" +
 	" --pids-limit=256 --cpus=1" +
 	" -v /proc:/host/proc:ro -v /sys:/host/sys:ro"
@@ -157,12 +198,11 @@ func imageRefusal(image string, present, pull bool, available []string) error {
 // group is not a host without images, and telling the agent it has none sends it
 // down a path that cannot succeed.
 func dockerDenied(stderr string) bool {
-	lower := strings.ToLower(stderr)
+	return errors.Is(dockerFailure(stderr), ErrDockerPermission)
+}
 
-	return strings.Contains(lower, "permission denied") ||
-		strings.Contains(lower, "must be root") ||
-		strings.Contains(lower, "cannot connect to the docker daemon") ||
-		strings.Contains(lower, "got permission denied while trying to connect")
+func dockerUnreachable(stderr string) bool {
+	return errors.Is(dockerFailure(stderr), ErrDockerUnreachable)
 }
 
 // permissionRefusal names the account as the cause, so the operator fixes the
@@ -173,14 +213,24 @@ func permissionRefusal(image string) error {
 		"这不是拉取开关（OPSAGI_SANDBOX_PULL）的问题", image)
 }
 
+func daemonRefusal(image string) error {
+	return fmt.Errorf("连不上目标机上的 dockerd：Docker 守护进程未运行或 socket 不可用，"+
+		"所以无法判断镜像 %s 是否可用。先确认 docker.service 状态；这不是拉取开关（OPSAGI_SANDBOX_PULL）的问题", image)
+}
+
 // EnsureSandboxImage is imageRefusal with the host asked first, so the agent
 // learns what it may use instead of guessing until one works.
 func (c *Client) EnsureSandboxImage(ctx context.Context, image string, pull bool) error {
+	image, err := ValidateSandboxImage(image)
+	if err != nil {
+		return err
+	}
+
 	// The probe keeps its stderr. Discarding it is what made a daemon the account
 	// may not reach indistinguishable from an image that is simply absent.
-	probe := "docker image inspect " + image + " --format '{{.Id}}' 2>/tmp/opsagi-probe.err && echo present || " +
-		"{ echo absent; cat /tmp/opsagi-probe.err >&2; rm -f /tmp/opsagi-probe.err; }"
-	res, err := c.Run(ctx, probe)
+	probe := "docker image inspect " + image + " --format '{{.Id}}' 2>/tmp/opsagi-probe-$$.err && echo present || " +
+		"{ echo absent; cat /tmp/opsagi-probe-$$.err >&2; rm -f /tmp/opsagi-probe-$$.err; }"
+	res, err := c.RunCtx(ctx, probe)
 	if err != nil {
 		return fmt.Errorf("检查镜像 %s 失败：%w", image, err)
 	}
@@ -192,16 +242,22 @@ func (c *Client) EnsureSandboxImage(ctx context.Context, image string, pull bool
 	if dockerDenied(res.Stderr) {
 		return permissionRefusal(image)
 	}
+	if dockerUnreachable(res.Stderr) {
+		return daemonRefusal(image)
+	}
 
-	listed, err := c.Run(ctx, "docker images --format '{{.Repository}}:{{.Tag}}' | head -8")
+	listed, err := c.RunCtx(ctx, "docker images --format '{{.Repository}}:{{.Tag}}' | head -8")
 	if err != nil {
-		return imageRefusal(image, false, pull, nil)
+		return fmt.Errorf("列出目标机镜像失败：%w", err)
 	}
 
 	// A denied daemon answers nothing on stdout and the reason on stderr; reading
 	// that as an empty image list is the mistake this checks for.
 	if dockerDenied(listed.Stderr) {
 		return permissionRefusal(image)
+	}
+	if dockerUnreachable(listed.Stderr) {
+		return daemonRefusal(image)
 	}
 
 	available := make([]string, 0, 8)
@@ -211,35 +267,119 @@ func (c *Client) EnsureSandboxImage(ctx context.Context, image string, pull bool
 		}
 	}
 
-	return imageRefusal(image, false, pull, available)
+	if !pull {
+		return imageRefusal(image, false, false, available)
+	}
+
+	pullCtx, cancelPull := context.WithTimeout(ctx, sandboxImagePullTimeout)
+	defer cancelPull()
+	pulled, err := c.Run(pullCtx, "docker pull -q "+image+" 2>&1")
+	if err != nil {
+		return fmt.Errorf("拉取镜像 %s 失败：%w", image, err)
+	}
+	if pulled.ExitCode != 0 {
+		output := strings.TrimSpace(pulled.Stdout + "\n" + pulled.Stderr)
+		if dockerDenied(output) {
+			return permissionRefusal(image)
+		}
+		if dockerUnreachable(output) {
+			return daemonRefusal(image)
+		}
+		return fmt.Errorf("拉取镜像 %s 失败（退出码 %d）：%s", image, pulled.ExitCode, output)
+	}
+
+	return nil
+}
+
+const (
+	sandboxShortWriteRetries = 2
+	sandboxRetryBaseDelay    = 200 * time.Millisecond
+)
+
+// SandboxTimeoutError marks a run that consumed its deadline. Retrying the
+// same script only spends the caller's budget, so the message names the
+// read-only catalogue as the fallback path instead of inviting another run.
+type SandboxTimeoutError struct {
+	Image string
+	Mode  SandboxMode
+	Err   error
+}
+
+func (e *SandboxTimeoutError) Error() string {
+	return fmt.Sprintf("采集容器执行超时（镜像 %s，形状 %s，原因：%v）：高负载下容器启动可能变慢，不要原样重试；"+
+		"改用 ops_exec 的只读采集命令完成本次证据采集（降级路径），或由操作员提高沙箱超时", e.Image, e.Mode, e.Err)
+}
+
+func (e *SandboxTimeoutError) Unwrap() error { return e.Err }
+
+func isShortWrite(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "short write")
+}
+
+func (c *Client) cleanupSandbox(name string) {
+	if name == "" || c.client == nil {
+		return
+	}
+
+	cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	_, _ = c.Run(cleanup, "docker kill "+name+" >/dev/null 2>&1; docker rm -f "+name+" >/dev/null 2>&1")
 }
 
 // RunSandbox runs one script inside the box on the target. A run that outlives
 // its deadline is removed rather than left sampling: a script that watches
-// forever would keep costing the host it is watching.
+// forever would keep costing the host it is watching. Transient short writes
+// are retried twice with exponential backoff before they reach the caller.
 func (c *Client) RunSandbox(ctx context.Context, image, script string, mode SandboxMode) (Result, error) {
-	command, err := sandboxCommandNamed(image, "", mode)
-	if err != nil {
+	if _, err := sandboxCommandNamed(image, "", mode); err != nil {
 		return Result{}, err
 	}
 
-	name := sandboxName()
-	if name != "" {
-		command, err = sandboxCommandNamed(image, name, mode)
+	run := c.runStdin
+	if run == nil {
+		run = c.RunStdin
+	}
+
+	var res Result
+	var runErr error
+	lastName := ""
+
+retry:
+	for attempt := 0; attempt <= sandboxShortWriteRetries; attempt++ {
+		name := sandboxName()
+		command, err := sandboxCommandNamed(image, name, mode)
 		if err != nil {
 			return Result{}, err
 		}
+		lastName = name
+
+		res, runErr = run(ctx, command, script)
+		if runErr == nil || !isShortWrite(runErr) || ctx.Err() != nil {
+			break
+		}
+
+		c.cleanupSandbox(name)
+		if attempt == sandboxShortWriteRetries {
+			break
+		}
+
+		select {
+		case <-time.After(sandboxRetryBaseDelay << attempt):
+		case <-ctx.Done():
+			runErr = ctx.Err()
+			break retry
+		}
 	}
 
-	res, err := c.RunStdin(ctx, command, script)
-	if err != nil && ctx.Err() != nil && name != "" {
-		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-
-		_, _ = c.Run(cleanup, "docker kill "+name+" >/dev/null 2>&1; docker rm -f "+name+" >/dev/null 2>&1")
+	if runErr != nil && ctx.Err() != nil {
+		c.cleanupSandbox(lastName)
+	}
+	if runErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return res, &SandboxTimeoutError{Image: image, Mode: mode, Err: runErr}
 	}
 
-	return res, err
+	return res, runErr
 }
 
 // SandboxProbe is the first call of every host-resource task: what the box can

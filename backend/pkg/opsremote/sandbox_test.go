@@ -1,8 +1,11 @@
 package opsremote
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSandboxCommand_TakesAShapeAndKeepsTheHostReadOnlyInBoth(t *testing.T) {
@@ -141,7 +144,6 @@ func TestDockerDenied_ReadsTheDaemonsRefusalAsAPermissionProblem(t *testing.T) {
 	denied := []string{
 		"permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
 		"Got permission denied while trying to connect to the Docker daemon socket",
-		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
 	}
 	for _, stderr := range denied {
 		if !dockerDenied(stderr) {
@@ -153,11 +155,32 @@ func TestDockerDenied_ReadsTheDaemonsRefusalAsAPermissionProblem(t *testing.T) {
 		"",
 		"Error: No such image: debian:latest",
 		"REPOSITORY TAG IMAGE ID",
+		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
 	}
 	for _, stderr := range ordinary {
 		if dockerDenied(stderr) {
 			t.Errorf("stderr %q was read as a denial, so an absent image is reported as a permission problem", stderr)
 		}
+	}
+}
+
+func TestDockerFailure_DistinguishesPermissionFromAnUnreachableDaemon(t *testing.T) {
+	t.Parallel()
+
+	permission := "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock"
+	if !errors.Is(dockerFailure(permission), ErrDockerPermission) {
+		t.Errorf("permission stderr was not classified as ErrDockerPermission: %v", dockerFailure(permission))
+	}
+
+	unreachable := "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+	if !errors.Is(dockerFailure(unreachable), ErrDockerUnreachable) {
+		t.Errorf("unreachable stderr was not classified as ErrDockerUnreachable: %v", dockerFailure(unreachable))
+	}
+	if dockerDenied(unreachable) {
+		t.Error("an unreachable daemon was reported as a permission problem")
+	}
+	if dockerFailure("Error: No such image: debian:latest") != nil {
+		t.Error("an absent image was classified as an access failure")
 	}
 }
 
@@ -172,5 +195,103 @@ func TestPermissionRefusal_NamesTheAccountRatherThanThePullSwitch(t *testing.T) 
 	}
 	if strings.Contains(err.Error(), "没有可用的镜像") {
 		t.Errorf("refusal %q claims the host has no images, which is the misreading this replaces", err.Error())
+	}
+}
+
+func TestSandboxCommand_ForbidsImplicitPulls(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []SandboxMode{SandboxModeProbe, SandboxModeWorkshop} {
+		command, err := SandboxCommand(SandboxImageDefault, mode)
+		if err != nil {
+			t.Fatalf("%s shape: %v", mode, err)
+		}
+		if !strings.Contains(command, "--pull=never") {
+			t.Errorf("%s shape can pull an image implicitly: %s", mode, command)
+		}
+	}
+}
+
+func TestPreflightSandbox_RefusesWorkshopBeforeAnyRun(t *testing.T) {
+	t.Parallel()
+
+	_, err := PreflightSandbox("debian:latest", SandboxModeWorkshop, SandboxCapabilities{Network: false})
+	if err == nil || !strings.Contains(err.Error(), "OPSAGI_SANDBOX_NETWORK") {
+		t.Fatalf("error = %v, want the network switch named before any run", err)
+	}
+}
+
+func TestPreflightSandbox_RefusesAnImageOutsideTheAllowListWhenPullIsOff(t *testing.T) {
+	t.Parallel()
+
+	_, err := PreflightSandbox("alpine:latest", SandboxModeProbe, SandboxCapabilities{
+		Pull:            false,
+		AvailableImages: []string{"debian:latest", "postgres:16"},
+	})
+	if err == nil {
+		t.Fatal("an image outside the allow list was accepted without pull rights")
+	}
+	for _, want := range []string{"alpine:latest", "OPSAGI_SANDBOX_PULL", "debian:latest"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not mention %q", err.Error(), want)
+		}
+	}
+}
+
+func TestPreflightSandbox_LeavesAnUnknownInventoryToTheHostCheck(t *testing.T) {
+	t.Parallel()
+
+	image, err := PreflightSandbox("alpine:latest", SandboxModeProbe, SandboxCapabilities{Pull: false})
+	if err != nil {
+		t.Fatalf("an unknown inventory was refused without asking the host: %v", err)
+	}
+	if image != "alpine:latest" {
+		t.Errorf("image = %q, want it unchanged", image)
+	}
+}
+
+func TestRunSandbox_RetriesShortWritesTwice(t *testing.T) {
+	t.Parallel()
+
+	attempts := 0
+	client := &Client{runStdin: func(_ context.Context, _, _ string) (Result, error) {
+		attempts++
+		if attempts < 3 {
+			return Result{}, errors.New("ssh: short write")
+		}
+		return Result{ExitCode: 0, Stdout: "ok"}, nil
+	}}
+
+	res, err := client.RunSandbox(t.Context(), "debian:latest", "echo ok", SandboxModeProbe)
+	if err != nil {
+		t.Fatalf("sandbox run: %v", err)
+	}
+	if attempts != 3 {
+		t.Errorf("attempts = %d, want the initial run plus two retries", attempts)
+	}
+	if res.Stdout != "ok" {
+		t.Errorf("stdout = %q, want ok", res.Stdout)
+	}
+}
+
+func TestRunSandbox_ReportsTimeoutAsADegradedFailure(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	client := &Client{runStdin: func(context.Context, string, string) (Result, error) {
+		return Result{}, context.DeadlineExceeded
+	}}
+
+	_, err := client.RunSandbox(ctx, "debian:latest", "echo ok", SandboxModeProbe)
+	var timeoutErr *SandboxTimeoutError
+	if !errors.As(err, &timeoutErr) {
+		t.Fatalf("error = %v, want SandboxTimeoutError", err)
+	}
+	for _, want := range []string{"ops_exec", "不要原样重试", "降级"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("timeout error %q does not mention %q", err.Error(), want)
+		}
 	}
 }

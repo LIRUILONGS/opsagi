@@ -2,6 +2,7 @@ package opsremote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -17,13 +18,21 @@ echo "###opsagi:uptime"; cat /proc/uptime 2>/dev/null
 echo "###opsagi:load"; cat /proc/loadavg 2>/dev/null
 echo "###opsagi:cores"; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo
 echo "###opsagi:cpustat"; head -1 /proc/stat; sleep 1; head -1 /proc/stat
-echo "###opsagi:mem"; free -m 2>/dev/null
+echo "###opsagi:mem"; LC_ALL=C free -m 2>/dev/null
 echo "###opsagi:df"; df -P -x tmpfs -x devtmpfs -x overlay 2>/dev/null || df -P
-echo "###opsagi:ps"; ps -eo pid,comm,pcpu,pmem,rss --sort=-pcpu --no-headers 2>/dev/null | head -15`
+echo "###opsagi:ps"; ps -eo pid,comm,pcpu,pmem,rss --sort=-pcpu --no-headers 2>/dev/null | awk -v self=$$ 'BEGIN { split("ps awk head sleep docker dockerd containerd containerd-shim docker-proxy runc", names, " "); for (i in names) skip[names[i]] = 1 } $1 != self && !($2 in skip)' | head -15`
 
 // containersCommand prints one line per container. Restart count is the field
 // that turns "a container is up" into "a container is crash-looping".
-const containersCommand = `if command -v docker >/dev/null 2>&1; then docker ps -aq 2>/dev/null | xargs -r docker inspect --format '{{.Name}}|{{.RestartCount}}|{{.State.Status}}|{{.State.ExitCode}}|{{.Config.Image}}' 2>/dev/null; fi`
+const containersCommand = `if ! command -v docker >/dev/null 2>&1; then exit 0; fi
+err=/tmp/opsagi-containers-$$.err
+if ! ids=$(docker ps -aq 2>"$err"); then cat "$err" >&2; rm -f "$err"; exit 1; fi
+rm -f "$err"
+if [ -z "$ids" ]; then exit 0; fi
+printf '%s\n' "$ids" | xargs docker inspect --format '{{.Name}}|{{.RestartCount}}|{{.State.Status}}|{{.State.ExitCode}}|{{.Config.Image}}|{{json .State.Error}}' 2>"$err"
+status=$?
+if [ $status -ne 0 ]; then cat "$err" >&2; rm -f "$err"; exit $status; fi
+rm -f "$err"`
 
 const failedUnitsCommand = `systemctl --failed --no-legend --plain 2>/dev/null | head -20`
 
@@ -45,8 +54,12 @@ func (c *Client) System(ctx context.Context) (SystemSnapshot, error) {
 		return snap, fmt.Errorf("system probe failed with exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 
-	sections := SplitSections(res.Stdout)
-	snap.CollectedAt = time.Now().UTC()
+	return parseSystemSnapshot(res.Stdout), nil
+}
+
+func parseSystemSnapshot(output string) SystemSnapshot {
+	snap := SystemSnapshot{CollectedAt: time.Now().UTC()}
+	sections := SplitSections(output)
 	snap.Hostname = strings.TrimSpace(sections["host"])
 
 	if v, err := ParseUptime(sections["uptime"]); err == nil {
@@ -61,13 +74,53 @@ func (c *Client) System(ctx context.Context) (SystemSnapshot, error) {
 	if v, err := ParseCPUStat(sections["cpustat"]); err == nil {
 		snap.CPUUsage = v
 	}
-	if mem, err := ParseMemInfo(sections["mem"]); err == nil {
+	if mem, err := ParseMemInfo(sections["mem"]); err != nil {
+		snap.MemoryError = err.Error()
+	} else {
 		snap.Memory = mem
 	}
 	snap.Filesystems = ParseDF(sections["df"])
 	snap.TopProcesses = ParsePS(sections["ps"])
 
-	return snap, nil
+	return snap
+}
+
+var (
+	// ErrDockerPermission marks a probe account that cannot talk to the docker
+	// daemon. It is not an empty host: the containers exist, the account cannot
+	// see them.
+	ErrDockerPermission = errors.New("docker permission denied: the probe account is not allowed to use the docker daemon; add it to the docker group")
+	// ErrDockerUnreachable marks a host whose docker CLI exists but whose
+	// daemon does not answer.
+	ErrDockerUnreachable = errors.New("dockerd unreachable: the docker daemon is not running or its socket is unavailable")
+)
+
+func dockerFailure(stderr string) error {
+	lower := strings.ToLower(strings.TrimSpace(stderr))
+
+	switch {
+	case strings.Contains(lower, "permission denied"),
+		strings.Contains(lower, "must be root"),
+		strings.Contains(lower, "got permission denied while trying to connect"):
+		return fmt.Errorf("%w: %s", ErrDockerPermission, strings.TrimSpace(stderr))
+	case strings.Contains(lower, "cannot connect to the docker daemon"),
+		strings.Contains(lower, "is the docker daemon running"),
+		strings.Contains(lower, "docker.sock: connect"):
+		return fmt.Errorf("%w: %s", ErrDockerUnreachable, strings.TrimSpace(stderr))
+	default:
+		return nil
+	}
+}
+
+func containerProbeFailure(res Result) error {
+	stderr := strings.TrimSpace(res.Stderr)
+	if err := dockerFailure(stderr); err != nil {
+		return err
+	}
+	if res.ExitCode != 0 && strings.TrimSpace(res.Stdout) == "" {
+		return fmt.Errorf("container probe failed with exit %d: %s", res.ExitCode, stderr)
+	}
+	return nil
 }
 
 // Containers lists Docker containers, including stopped ones.
@@ -76,8 +129,8 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	if res.ExitCode != 0 && strings.TrimSpace(res.Stdout) == "" {
-		return nil, fmt.Errorf("container probe failed with exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	if err := containerProbeFailure(res); err != nil {
+		return nil, err
 	}
 	return ParseContainers(res.Stdout), nil
 }
@@ -150,6 +203,9 @@ func (c *Client) Collect(ctx context.Context) Report {
 		report.Errors = append(report.Errors, "system: "+err.Error())
 	} else {
 		report.System = snap
+		if snap.MemoryError != "" {
+			report.Errors = append(report.Errors, "system: memory: "+snap.MemoryError)
+		}
 	}
 	if containers, err := c.Containers(ctx); err != nil {
 		report.Errors = append(report.Errors, "containers: "+err.Error())
