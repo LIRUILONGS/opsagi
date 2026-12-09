@@ -34,6 +34,11 @@ type FlowContext struct {
 
 	// SubtaskConcurrency bounds how many subtasks of one task run at once.
 	SubtaskConcurrency int
+
+	// EffectiveMode is the mode the admission gate allowed this flow to run in.
+	// It is copied from the flow row so a task close can tell an autonomous flow
+	// from a conversational HITL flow without another database read.
+	EffectiveMode string
 }
 
 type TaskContext struct {

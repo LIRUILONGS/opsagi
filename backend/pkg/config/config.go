@@ -30,6 +30,19 @@ type Config struct {
 	AskUser    bool   `env:"ASK_USER" envDefault:"false"`
 	Unattended bool   `env:"UNATTENDED" envDefault:"false"`
 
+	// === Flow Operating Modes ===
+	// Autonomous stays disabled until the release gates are green. A request for
+	// autonomous execution is then recorded and downgraded to HITL with a reason,
+	// rather than rejected, so the caller can still inspect the flow.
+	FlowDefaultMode               string `env:"OPSAGI_FLOW_MODE_DEFAULT" envDefault:"autonomous"`
+	FlowAutonomousEnabled         bool   `env:"OPSAGI_AUTONOMOUS_ENABLED" envDefault:"false"`
+	FlowAutonomousKPIsGreen       bool   `env:"OPSAGI_AUTONOMOUS_KPIS_GREEN" envDefault:"false"`
+	FlowAutonomousKillSwitch      bool   `env:"OPSAGI_AUTONOMOUS_KILL_SWITCH" envDefault:"false"`
+	FlowAutonomousMaxWriteActions int    `env:"OPSAGI_AUTONOMOUS_MAX_WRITE_ACTIONS" envDefault:"0"`
+	FlowApprovalChannelReady      bool   `env:"OPSAGI_APPROVAL_CHANNEL_READY" envDefault:"true"`
+	FlowOnCallReady               bool   `env:"OPSAGI_ONCALL_READY" envDefault:"true"`
+	FlowDefaultDeadlineMinutes    int    `env:"OPSAGI_FLOW_DEADLINE_MINUTES" envDefault:"30"`
+
 	// TenantID namespaces every externally-visible artifact this instance creates
 	// (PostgreSQL schema, docker object names, Graphiti group ids, telemetry identity)
 	TenantID string `env:"TENANT_ID" envDefault:""`

@@ -16,6 +16,13 @@ enum CapabilityMode {
   enforce
 }
 
+# Per-flow operating mode; the requested mode is intent, the effective mode is
+# what the admission gates actually allowed.
+enum FlowMode {
+  hitl
+  autonomous
+}
+
 # What the lease said about one tool call; would_deny is what enforce would have stopped
 enum CapabilityVerdict {
   allow
@@ -289,6 +296,9 @@ type Flow {
   status: StatusType!
   type: FlowType!
   capabilityMode: CapabilityMode!
+  requestedMode: FlowMode!
+  effectiveMode: FlowMode!
+  modeReason: String
   terminals: [Terminal!]
   provider: Provider!
   createdAt: Time!
@@ -1212,7 +1222,7 @@ type Query {
 
 type Mutation {
   # Flow management
-  createFlow(modelProvider: String!, input: String!, flowType: FlowType, capabilityMode: CapabilityMode, resourceIds: [ID!]): Flow!
+  createFlow(modelProvider: String!, input: String!, flowType: FlowType, capabilityMode: CapabilityMode, mode: FlowMode, allowModeDowngrade: Boolean, resourceIds: [ID!]): Flow!
   putUserInput(flowId: ID!, input: String!, modelProvider: String, resourceIds: [ID!]): ResultType!
   stopFlow(flowId: ID!): ResultType!
   decideCapabilityRequest(requestId: ID!, approve: Boolean!): CapabilityRequest!

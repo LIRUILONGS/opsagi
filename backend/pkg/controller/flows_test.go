@@ -1399,3 +1399,238 @@ func TestFlows_PrepareAssistant_DoesNotHoldTheFlowAgainstStopOrRename(t *testing
 	release()
 	controllerReceive(t, prepared, "the assistant's preparation to end")
 }
+
+type capacityFakeQuerier struct {
+	database.Querier
+
+	mx         sync.Mutex
+	nextID     int64
+	active     int64
+	countErr   error
+	createErr  error
+	zeroID     bool
+	creations  int
+	lastCreate database.CreateFlowParams
+}
+
+func (q *capacityFakeQuerier) CountActiveFlows(ctx context.Context) (int64, error) {
+	q.mx.Lock()
+	defer q.mx.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if q.countErr != nil {
+		return 0, q.countErr
+	}
+
+	return q.active, nil
+}
+
+func (q *capacityFakeQuerier) CreateFlow(
+	ctx context.Context, arg database.CreateFlowParams,
+) (database.Flow, error) {
+	q.mx.Lock()
+	defer q.mx.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return database.Flow{}, err
+	}
+	if q.createErr != nil {
+		return database.Flow{}, q.createErr
+	}
+
+	q.creations++
+	q.lastCreate = arg
+	if q.zeroID {
+		return database.Flow{}, nil
+	}
+
+	q.nextID++
+	q.active++
+
+	return database.Flow{
+		ID:       q.nextID,
+		UserID:   arg.UserID,
+		Status:   arg.Status,
+		FlowType: arg.FlowType,
+	}, nil
+}
+
+func newCapacityController(t *testing.T, q database.Querier) (*flowController, *cascadeFakePublisher) {
+	t.Helper()
+
+	pub := &cascadeFakePublisher{}
+	fc := &flowController{
+		db:          q,
+		mx:          &sync.Mutex{},
+		flows:       make(map[int64]*flowEntry),
+		subs:        &cascadeFakeSubscriptions{pub: pub},
+		mlc:         NewMsgLogController(q),
+		idempotency: make(map[string]*flowIdempotencyEntry),
+		build: func(_ context.Context, flow database.Flow, _ newFlowWorkerCtx, _ func() error) (FlowWorker, error) {
+			return &noopFlowWorker{flowID: flow.ID}, nil
+		},
+	}
+
+	return fc, pub
+}
+
+func TestFlows_CreateFlow_ReturnsATypedCapacityErrorAtTheActiveLimit(t *testing.T) {
+	t.Setenv("OPSAGI_MAX_ACTIVE_FLOWS", "2")
+	q := &capacityFakeQuerier{active: 2}
+	fc, pub := newCapacityController(t, q)
+
+	flowID, err := fc.CreateFlow(context.Background(), 1, "scan it", "diagnosis", "off", "anthropic", "anthropic", nil)
+
+	assert.Zero(t, flowID)
+	var createErr *FlowCreateError
+	require.ErrorAs(t, err, &createErr)
+	assert.Equal(t, CodeFlowCapacityExceeded, createErr.Code)
+	assert.ErrorIs(t, err, ErrFlowCapacityExceeded)
+	assert.Empty(t, pub.created(), "a refused create must not announce a flow")
+	assert.Zero(t, q.creations)
+
+	stats, statsErr := fc.CapacityStats(context.Background())
+	require.NoError(t, statsErr)
+	assert.Equal(t, int64(2), stats.Active)
+	assert.Equal(t, 2, stats.MaxActiveFlows)
+	assert.Equal(t, int64(1), stats.CapacityRejections)
+	assert.Equal(t, CodeFlowCapacityExceeded, stats.LastFailureCode)
+}
+
+func TestFlows_CreateFlow_ReturnsATypedErrorWhenCapacityCannotBeChecked(t *testing.T) {
+	t.Setenv("OPSAGI_MAX_ACTIVE_FLOWS", "10")
+	q := &capacityFakeQuerier{countErr: errors.New("connection pool exhausted")}
+	fc, _ := newCapacityController(t, q)
+
+	_, err := fc.CreateFlow(context.Background(), 1, "scan it", "diagnosis", "off", "anthropic", "anthropic", nil)
+
+	var createErr *FlowCreateError
+	require.ErrorAs(t, err, &createErr)
+	assert.Equal(t, CodeFlowCapacityCheck, createErr.Code)
+	assert.ErrorIs(t, err, ErrFlowCapacityCheck)
+}
+
+func TestFlows_CreateFlow_ReturnsATypedErrorWhenReservationFails(t *testing.T) {
+	t.Setenv("OPSAGI_MAX_ACTIVE_FLOWS", "10")
+
+	for _, tc := range []struct {
+		name string
+		q    *capacityFakeQuerier
+	}{
+		{name: "the database refuses the insert", q: &capacityFakeQuerier{createErr: errors.New("database is down")}},
+		{name: "the insert returns no id", q: &capacityFakeQuerier{zeroID: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fc, pub := newCapacityController(t, tc.q)
+
+			flowID, err := fc.CreateFlow(context.Background(), 1, "scan it", "diagnosis", "off", "anthropic", "anthropic", nil)
+
+			assert.Zero(t, flowID)
+			var createErr *FlowCreateError
+			require.ErrorAs(t, err, &createErr)
+			assert.Equal(t, CodeFlowReservationFailed, createErr.Code)
+			assert.ErrorIs(t, err, ErrFlowReservationFailed)
+			assert.Empty(t, pub.created())
+		})
+	}
+}
+
+func TestFlows_CreateFlow_ReusesTheSameFlowForAnIdempotencyKey(t *testing.T) {
+	t.Setenv("OPSAGI_MAX_ACTIVE_FLOWS", "10")
+	q := &capacityFakeQuerier{}
+	fc, _ := newCapacityController(t, q)
+	ctx := WithFlowIdempotencyKey(context.Background(), "retry-0001")
+
+	first, err := fc.CreateFlow(ctx, 1, "scan it", "diagnosis", "off", "anthropic", "anthropic", nil)
+	require.NoError(t, err)
+	second, err := fc.CreateFlow(ctx, 1, "scan it", "diagnosis", "off", "anthropic", "anthropic", nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, first, second)
+	assert.Equal(t, 1, q.creations, "a retry must not create a second flow")
+
+	_, err = fc.CreateFlow(ctx, 1, "a different request", "diagnosis", "off", "anthropic", "anthropic", nil)
+	var createErr *FlowCreateError
+	require.ErrorAs(t, err, &createErr)
+	assert.Equal(t, CodeFlowIdempotency, createErr.Code)
+	assert.ErrorIs(t, err, ErrFlowIdempotency)
+	assert.Equal(t, 1, q.creations)
+}
+
+func TestFlows_CreateFlow_ConcurrentThreeHundredCreatesHaveNoEmptyResults(t *testing.T) {
+	t.Setenv("OPSAGI_MAX_ACTIVE_FLOWS", "1000")
+	q := &capacityFakeQuerier{}
+	fc, pub := newCapacityController(t, q)
+
+	const total = 300
+
+	start := make(chan struct{})
+	ids := make(chan int64, total)
+	errs := make(chan error, total)
+
+	var wait sync.WaitGroup
+	for index := 0; index < total; index++ {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			<-start
+
+			flowID, err := fc.CreateFlow(
+				context.Background(), 1, fmt.Sprintf("scan host %d", index),
+				"diagnosis", "off", "anthropic", "anthropic", nil,
+			)
+			ids <- flowID
+			errs <- err
+		}(index)
+	}
+
+	close(start)
+	wait.Wait()
+	close(ids)
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	seen := make(map[int64]struct{}, total)
+	for flowID := range ids {
+		assert.NotZero(t, flowID)
+		_, duplicate := seen[flowID]
+		assert.False(t, duplicate, "two concurrent creates returned flow %d", flowID)
+		seen[flowID] = struct{}{}
+	}
+
+	assert.Len(t, seen, total)
+	assert.Len(t, pub.created(), total)
+
+	require.Eventually(t, func() bool {
+		fc.mx.Lock()
+		defer fc.mx.Unlock()
+
+		if len(fc.flows) != total {
+			return false
+		}
+		for _, entry := range fc.flows {
+			if !entry.available() {
+				return false
+			}
+		}
+
+		return true
+	}, 5*time.Second, 10*time.Millisecond, "not every created flow finished preparing")
+}
+
+func TestFlows_flowForAssistant_RespectsTheActiveFlowLimit(t *testing.T) {
+	t.Setenv("OPSAGI_MAX_ACTIVE_FLOWS", "1")
+	q := &capacityFakeQuerier{active: 1}
+	fc, _ := newCapacityController(t, q)
+
+	_, _, _, err := fc.flowForAssistant(context.Background(), 0, newFlowWorkerCtx{userID: 1})
+
+	var createErr *FlowCreateError
+	require.ErrorAs(t, err, &createErr)
+	assert.Equal(t, CodeFlowCapacityExceeded, createErr.Code)
+}

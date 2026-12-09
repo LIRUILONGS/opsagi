@@ -25,3 +25,14 @@ func convertCapabilityMode(mode *model.CapabilityMode) string {
 
 	return string(*mode)
 }
+
+// An absent mode lets the controller apply the deployment default. The mode
+// package owns validation and the downgrade policy; the transport only carries
+// the requested value.
+func convertFlowMode(flowMode *model.FlowMode) string {
+	if flowMode == nil {
+		return ""
+	}
+
+	return string(*flowMode)
+}

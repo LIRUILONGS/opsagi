@@ -28,10 +28,10 @@ WHERE f.id = $1 AND f.user_id = $2 AND f.deleted_at IS NULL;
 
 -- name: CreateFlow :one
 INSERT INTO flows (
-  title, status, model, model_provider_name, model_provider_type, language, tool_call_id_template, user_id, flow_type, capability_mode
+  title, status, model, model_provider_name, model_provider_type, language, tool_call_id_template, user_id, flow_type, capability_mode, requested_mode, effective_mode, mode_reason
 )
 VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
 )
 RETURNING *;
 
@@ -46,6 +46,23 @@ UPDATE flows
 SET status = $1
 WHERE id = $2
 RETURNING *;
+
+-- name: UpdateFlowModes :one
+UPDATE flows
+SET effective_mode = $2, mode_reason = $3
+WHERE id = $1
+RETURNING *;
+
+-- name: CreateFlowModeTransition :one
+INSERT INTO flow_mode_transitions (flow_id, from_mode, to_mode, reason, actor, evidence, budget)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING *;
+
+-- name: GetFlowModeTransitions :many
+SELECT *
+FROM flow_mode_transitions
+WHERE flow_id = $1
+ORDER BY created_at ASC;
 
 -- name: UpdateFlowTitle :one
 UPDATE flows

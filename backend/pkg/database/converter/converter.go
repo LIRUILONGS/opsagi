@@ -9,6 +9,7 @@ import (
 	"opsagi/pkg/capability"
 	"opsagi/pkg/database"
 	"opsagi/pkg/graph/model"
+	"opsagi/pkg/mode"
 	"opsagi/pkg/providers/pconfig"
 	"opsagi/pkg/providers/provider"
 	"opsagi/pkg/providers/tester"
@@ -47,6 +48,9 @@ func ConvertFlow(flow database.Flow, containers []database.Container) *model.Flo
 		Type:   model.FlowType(flow.FlowType),
 
 		CapabilityMode: ConvertCapabilityMode(flow.CapabilityMode),
+		RequestedMode:  ConvertFlowMode(flow.RequestedMode),
+		EffectiveMode:  ConvertFlowMode(flow.EffectiveMode),
+		ModeReason:     nullableString(flow.ModeReason),
 		Terminals:      ConvertContainers(containers),
 		Provider:       provider,
 		CreatedAt:      flow.CreatedAt.Time,
@@ -63,6 +67,22 @@ func ConvertCapabilityMode(mode string) model.CapabilityMode {
 	}
 
 	return model.CapabilityMode(capability.ModeOff)
+}
+
+func ConvertFlowMode(value string) model.FlowMode {
+	if value == string(mode.Autonomous) {
+		return model.FlowModeAutonomous
+	}
+
+	return model.FlowModeHitl
+}
+
+func nullableString(value string) *string {
+	if value == "" {
+		return nil
+	}
+
+	return &value
 }
 
 func ConvertCapabilityDecisions(decisions []database.CapabilityDecision) []*model.CapabilityDecision {

@@ -307,8 +307,11 @@ type ComplexityRoot struct {
 	Flow struct {
 		CapabilityMode func(childComplexity int) int
 		CreatedAt      func(childComplexity int) int
+		EffectiveMode  func(childComplexity int) int
 		ID             func(childComplexity int) int
+		ModeReason     func(childComplexity int) int
 		Provider       func(childComplexity int) int
+		RequestedMode  func(childComplexity int) int
 		Status         func(childComplexity int) int
 		Terminals      func(childComplexity int) int
 		Title          func(childComplexity int) int
@@ -466,7 +469,7 @@ type ComplexityRoot struct {
 		CreateAPIToken          func(childComplexity int, input model.CreateAPITokenInput) int
 		CreateAssistant         func(childComplexity int, flowID int64, modelProvider string, input string, resourceIds []int64) int
 		CreateCredential        func(childComplexity int, input model.CredentialCreateInput) int
-		CreateFlow              func(childComplexity int, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, resourceIds []int64) int
+		CreateFlow              func(childComplexity int, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64) int
 		CreateFlowTemplate      func(childComplexity int, input model.CreateFlowTemplateInput) int
 		CreateKnowledgeDocument func(childComplexity int, input model.CreateKnowledgeDocumentInput) int
 		CreatePrompt            func(childComplexity int, typeArg model.PromptType, template string) int
@@ -893,7 +896,7 @@ type ComplexityRoot struct {
 }
 
 type MutationResolver interface {
-	CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, resourceIds []int64) (*model.Flow, error)
+	CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64) (*model.Flow, error)
 	PutUserInput(ctx context.Context, flowID int64, input string, modelProvider *string, resourceIds []int64) (model.ResultType, error)
 	StopFlow(ctx context.Context, flowID int64) (model.ResultType, error)
 	DecideCapabilityRequest(ctx context.Context, requestID int64, approve bool) (*model.CapabilityRequest, error)
@@ -2313,6 +2316,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Flow.CreatedAt(childComplexity), true
 
+	case "Flow.effectiveMode":
+		if e.complexity.Flow.EffectiveMode == nil {
+			break
+		}
+
+		return e.complexity.Flow.EffectiveMode(childComplexity), true
+
 	case "Flow.id":
 		if e.complexity.Flow.ID == nil {
 			break
@@ -2320,12 +2330,26 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Flow.ID(childComplexity), true
 
+	case "Flow.modeReason":
+		if e.complexity.Flow.ModeReason == nil {
+			break
+		}
+
+		return e.complexity.Flow.ModeReason(childComplexity), true
+
 	case "Flow.provider":
 		if e.complexity.Flow.Provider == nil {
 			break
 		}
 
 		return e.complexity.Flow.Provider(childComplexity), true
+
+	case "Flow.requestedMode":
+		if e.complexity.Flow.RequestedMode == nil {
+			break
+		}
+
+		return e.complexity.Flow.RequestedMode(childComplexity), true
 
 	case "Flow.status":
 		if e.complexity.Flow.Status == nil {
@@ -3088,7 +3112,7 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 			return 0, false
 		}
 
-		return e.complexity.Mutation.CreateFlow(childComplexity, args["modelProvider"].(string), args["input"].(string), args["flowType"].(*model.FlowType), args["capabilityMode"].(*model.CapabilityMode), args["resourceIds"].([]int64)), true
+		return e.complexity.Mutation.CreateFlow(childComplexity, args["modelProvider"].(string), args["input"].(string), args["flowType"].(*model.FlowType), args["capabilityMode"].(*model.CapabilityMode), args["mode"].(*model.FlowMode), args["allowModeDowngrade"].(*bool), args["resourceIds"].([]int64)), true
 
 	case "Mutation.createFlowTemplate":
 		if e.complexity.Mutation.CreateFlowTemplate == nil {
@@ -6319,11 +6343,21 @@ func (ec *executionContext) field_Mutation_createFlow_args(ctx context.Context, 
 		return nil, err
 	}
 	args["capabilityMode"] = arg3
-	arg4, err := ec.field_Mutation_createFlow_argsResourceIds(ctx, rawArgs)
+	arg4, err := ec.field_Mutation_createFlow_argsMode(ctx, rawArgs)
 	if err != nil {
 		return nil, err
 	}
-	args["resourceIds"] = arg4
+	args["mode"] = arg4
+	arg5, err := ec.field_Mutation_createFlow_argsAllowModeDowngrade(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["allowModeDowngrade"] = arg5
+	arg6, err := ec.field_Mutation_createFlow_argsResourceIds(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["resourceIds"] = arg6
 	return args, nil
 }
 func (ec *executionContext) field_Mutation_createFlow_argsModelProvider(
@@ -6411,6 +6445,50 @@ func (ec *executionContext) field_Mutation_createFlow_argsCapabilityMode(
 	}
 
 	var zeroVal *model.CapabilityMode
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_createFlow_argsMode(
+	ctx context.Context,
+	rawArgs map[string]interface{},
+) (*model.FlowMode, error) {
+	// We won't call the directive if the argument is null.
+	// Set call_argument_directives_with_null to true to call directives
+	// even if the argument is null.
+	_, ok := rawArgs["mode"]
+	if !ok {
+		var zeroVal *model.FlowMode
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("mode"))
+	if tmp, ok := rawArgs["mode"]; ok {
+		return ec.unmarshalOFlowMode2ᚖopsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx, tmp)
+	}
+
+	var zeroVal *model.FlowMode
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_createFlow_argsAllowModeDowngrade(
+	ctx context.Context,
+	rawArgs map[string]interface{},
+) (*bool, error) {
+	// We won't call the directive if the argument is null.
+	// Set call_argument_directives_with_null to true to call directives
+	// even if the argument is null.
+	_, ok := rawArgs["allowModeDowngrade"]
+	if !ok {
+		var zeroVal *bool
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("allowModeDowngrade"))
+	if tmp, ok := rawArgs["allowModeDowngrade"]; ok {
+		return ec.unmarshalOBoolean2ᚖbool(ctx, tmp)
+	}
+
+	var zeroVal *bool
 	return zeroVal, nil
 }
 
@@ -18819,6 +18897,135 @@ func (ec *executionContext) fieldContext_Flow_capabilityMode(_ context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _Flow_requestedMode(ctx context.Context, field graphql.CollectedField, obj *model.Flow) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Flow_requestedMode(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (interface{}, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RequestedMode, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.FlowMode)
+	fc.Result = res
+	return ec.marshalNFlowMode2opsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Flow_requestedMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Flow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type FlowMode does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Flow_effectiveMode(ctx context.Context, field graphql.CollectedField, obj *model.Flow) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Flow_effectiveMode(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (interface{}, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.EffectiveMode, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.FlowMode)
+	fc.Result = res
+	return ec.marshalNFlowMode2opsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Flow_effectiveMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Flow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type FlowMode does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Flow_modeReason(ctx context.Context, field graphql.CollectedField, obj *model.Flow) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Flow_modeReason(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (interface{}, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ModeReason, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Flow_modeReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Flow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Flow_terminals(ctx context.Context, field graphql.CollectedField, obj *model.Flow) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Flow_terminals(ctx, field)
 	if err != nil {
@@ -19065,6 +19272,12 @@ func (ec *executionContext) fieldContext_FlowAssistant_flow(_ context.Context, f
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -23124,7 +23337,7 @@ func (ec *executionContext) _Mutation_createFlow(ctx context.Context, field grap
 	}()
 	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (interface{}, error) {
 		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Mutation().CreateFlow(rctx, fc.Args["modelProvider"].(string), fc.Args["input"].(string), fc.Args["flowType"].(*model.FlowType), fc.Args["capabilityMode"].(*model.CapabilityMode), fc.Args["resourceIds"].([]int64))
+		return ec.resolvers.Mutation().CreateFlow(rctx, fc.Args["modelProvider"].(string), fc.Args["input"].(string), fc.Args["flowType"].(*model.FlowType), fc.Args["capabilityMode"].(*model.CapabilityMode), fc.Args["mode"].(*model.FlowMode), fc.Args["allowModeDowngrade"].(*bool), fc.Args["resourceIds"].([]int64))
 	})
 	if err != nil {
 		ec.Error(ctx, err)
@@ -23161,6 +23374,12 @@ func (ec *executionContext) fieldContext_Mutation_createFlow(ctx context.Context
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -28412,6 +28631,12 @@ func (ec *executionContext) fieldContext_Query_flows(_ context.Context, field gr
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -28478,6 +28703,12 @@ func (ec *executionContext) fieldContext_Query_flow(ctx context.Context, field g
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -33387,6 +33618,12 @@ func (ec *executionContext) fieldContext_Subscription_flowCreated(_ context.Cont
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -33467,6 +33704,12 @@ func (ec *executionContext) fieldContext_Subscription_flowDeleted(_ context.Cont
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -33547,6 +33790,12 @@ func (ec *executionContext) fieldContext_Subscription_flowUpdated(_ context.Cont
 				return ec.fieldContext_Flow_type(ctx, field)
 			case "capabilityMode":
 				return ec.fieldContext_Flow_capabilityMode(ctx, field)
+			case "requestedMode":
+				return ec.fieldContext_Flow_requestedMode(ctx, field)
+			case "effectiveMode":
+				return ec.fieldContext_Flow_effectiveMode(ctx, field)
+			case "modeReason":
+				return ec.fieldContext_Flow_modeReason(ctx, field)
 			case "terminals":
 				return ec.fieldContext_Flow_terminals(ctx, field)
 			case "provider":
@@ -45807,6 +46056,18 @@ func (ec *executionContext) _Flow(ctx context.Context, sel ast.SelectionSet, obj
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "requestedMode":
+			out.Values[i] = ec._Flow_requestedMode(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "effectiveMode":
+			out.Values[i] = ec._Flow_effectiveMode(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "modeReason":
+			out.Values[i] = ec._Flow_modeReason(ctx, field, obj)
 		case "terminals":
 			out.Values[i] = ec._Flow_terminals(ctx, field, obj)
 		case "provider":
@@ -51752,6 +52013,16 @@ func (ec *executionContext) marshalNFlowFile2ᚖopsagiᚋpkgᚋgraphᚋmodelᚐF
 	return ec._FlowFile(ctx, sel, v)
 }
 
+func (ec *executionContext) unmarshalNFlowMode2opsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx context.Context, v interface{}) (model.FlowMode, error) {
+	var res model.FlowMode
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNFlowMode2opsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx context.Context, sel ast.SelectionSet, v model.FlowMode) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) marshalNFlowRoleActivity2opsagiᚋpkgᚋgraphᚋmodelᚐFlowRoleActivity(ctx context.Context, sel ast.SelectionSet, v model.FlowRoleActivity) graphql.Marshaler {
 	return ec._FlowRoleActivity(ctx, sel, &v)
 }
@@ -53835,6 +54106,22 @@ func (ec *executionContext) marshalOFlow2ᚕᚖopsagiᚋpkgᚋgraphᚋmodelᚐFl
 	}
 
 	return ret
+}
+
+func (ec *executionContext) unmarshalOFlowMode2ᚖopsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx context.Context, v interface{}) (*model.FlowMode, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var res = new(model.FlowMode)
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOFlowMode2ᚖopsagiᚋpkgᚋgraphᚋmodelᚐFlowMode(ctx context.Context, sel ast.SelectionSet, v *model.FlowMode) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return v
 }
 
 func (ec *executionContext) marshalOFlowTemplate2ᚖopsagiᚋpkgᚋgraphᚋmodelᚐFlowTemplate(ctx context.Context, sel ast.SelectionSet, v *model.FlowTemplate) graphql.Marshaler {

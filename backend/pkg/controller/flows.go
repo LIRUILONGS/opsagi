@@ -2,16 +2,23 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"opsagi/pkg/config"
 	"opsagi/pkg/database"
 	"opsagi/pkg/docker"
 	"opsagi/pkg/graph/subscriptions"
+	"opsagi/pkg/mode"
 	"opsagi/pkg/providers"
 	"opsagi/pkg/providers/provider"
 
@@ -23,7 +30,72 @@ var (
 	ErrFlowAlreadyStopped = fmt.Errorf("flow already stopped")
 
 	errFlowAbandoned = errors.New("flow was closed while it was preparing")
+
+	ErrFlowCapacityExceeded  = errors.New("flow capacity exceeded")
+	ErrFlowCapacityCheck     = errors.New("flow capacity check failed")
+	ErrFlowReservationFailed = errors.New("flow reservation failed")
+	ErrFlowIdempotency       = errors.New("flow idempotency conflict")
 )
+
+const (
+	CodeFlowCapacityExceeded  = "FLOW_CAPACITY_EXCEEDED"
+	CodeFlowCapacityCheck     = "FLOW_CAPACITY_CHECK_FAILED"
+	CodeFlowReservationFailed = "FLOW_RESERVATION_FAILED"
+	CodeFlowIdempotency       = "FLOW_IDEMPOTENCY_CONFLICT"
+
+	defaultMaxActiveFlows = 100
+	flowIdempotencyTTL    = 24 * time.Hour
+)
+
+// FlowCreateError is the typed failure createFlow returns instead of a null
+// flow. The code is stable for callers; the wrapped cause keeps database and
+// context errors inspectable.
+type FlowCreateError struct {
+	Code    string
+	Message string
+	Cause   error
+}
+
+func (e *FlowCreateError) Error() string {
+	if e.Message == "" {
+		return e.Code
+	}
+
+	return e.Code + ": " + e.Message
+}
+
+func (e *FlowCreateError) Unwrap() error {
+	return e.Cause
+}
+
+func newFlowCreateError(code, message string, cause error) *FlowCreateError {
+	return &FlowCreateError{Code: code, Message: message, Cause: cause}
+}
+
+// FlowCapacityStats exposes the active-flow budget and the last refused create
+// so an operator can tell capacity pressure from a database fault.
+type FlowCapacityStats struct {
+	Active             int64
+	MaxActiveFlows     int
+	Reservations       int
+	CreateFailures     int64
+	CapacityRejections int64
+	LastFailureCode    string
+	LastFailureAt      time.Time
+}
+
+type flowCreateFailure struct {
+	code string
+	at   time.Time
+}
+
+type flowIdempotencyEntry struct {
+	ready       chan struct{}
+	fingerprint string
+	flowID      int64
+	err         error
+	createdAt   time.Time
+}
 
 type FlowController interface {
 	CreateFlow(
@@ -32,6 +104,18 @@ type FlowController interface {
 		input string,
 		flowType string,
 		capabilityMode string,
+		prvname provider.ProviderName,
+		prvtype provider.ProviderType,
+		resources []database.UserResource,
+	) (int64, error)
+	CreateFlowWithMode(
+		ctx context.Context,
+		userID int64,
+		input string,
+		flowType string,
+		capabilityMode string,
+		requestedMode string,
+		allowModeDowngrade bool,
 		prvname provider.ProviderName,
 		prvtype provider.ProviderType,
 		resources []database.UserResource,
@@ -52,6 +136,7 @@ type FlowController interface {
 	FinishFlow(ctx context.Context, flowID int64) error
 	RenameFlow(ctx context.Context, flowID int64, title string) error
 	ReportFlow(ctx context.Context, flowID int64, budget time.Duration) error
+	CapacityStats(ctx context.Context) (FlowCapacityStats, error)
 	StartWatchdog(ctx context.Context)
 	StopWatched(ctx context.Context)
 	RenameFlowsProvider(ctx context.Context, userID int64, oldName, newName provider.ProviderName) error
@@ -145,6 +230,16 @@ type flowController struct {
 
 	watchdog *flowWatchdog
 
+	capacityMX           sync.Mutex
+	capacityReservations int
+	createFailures       atomic.Int64
+	capacityRejections   atomic.Int64
+	failureMX            sync.Mutex
+	lastCreateFailure    flowCreateFailure
+
+	idempotencyMX sync.Mutex
+	idempotency   map[string]*flowIdempotencyEntry
+
 	// watched is the set of flows the watchdog has replayed in this process.
 	// Boot uses it to stop them before restore replays them a second time.
 	watchedMX sync.Mutex
@@ -159,23 +254,24 @@ func NewFlowController(
 	subs subscriptions.SubscriptionsController,
 ) FlowController {
 	fc := &flowController{
-		db:      db,
-		mx:      &sync.Mutex{},
-		cfg:     cfg,
-		flows:   make(map[int64]*flowEntry),
-		docker:  docker,
-		provs:   provs,
-		subs:    subs,
-		alc:     NewAgentLogController(db),
-		mlc:     NewMsgLogController(db),
-		aslc:    NewAssistantLogController(db),
-		slc:     NewSearchLogController(db),
-		tlc:     NewTermLogController(db),
-		vslc:    NewVectorStoreLogController(db),
-		tclc:    NewToolCallLogController(db),
-		sc:      NewScreenshotController(db),
-		build:   buildFlowWorker,
-		watched: make(map[int64]struct{}),
+		db:          db,
+		mx:          &sync.Mutex{},
+		cfg:         cfg,
+		flows:       make(map[int64]*flowEntry),
+		docker:      docker,
+		provs:       provs,
+		subs:        subs,
+		alc:         NewAgentLogController(db),
+		mlc:         NewMsgLogController(db),
+		aslc:        NewAssistantLogController(db),
+		slc:         NewSearchLogController(db),
+		tlc:         NewTermLogController(db),
+		vslc:        NewVectorStoreLogController(db),
+		tclc:        NewToolCallLogController(db),
+		sc:          NewScreenshotController(db),
+		build:       buildFlowWorker,
+		watched:     make(map[int64]struct{}),
+		idempotency: make(map[string]*flowIdempotencyEntry),
 	}
 	fc.watchdog = newFlowWatchdog(fc)
 
@@ -393,30 +489,354 @@ func (fc *flowController) CreateFlow(
 	prvtype provider.ProviderType,
 	resources []database.UserResource,
 ) (int64, error) {
+	return fc.CreateFlowWithMode(
+		ctx, userID, input, flowType, capabilityMode, fc.defaultFlowMode(), true, prvname, prvtype, resources,
+	)
+}
+
+// CreateFlowWithMode is the creation door for callers that expose the operating
+// mode. The requested mode is intent; reserveFlow decides the effective one.
+func (fc *flowController) CreateFlowWithMode(
+	ctx context.Context,
+	userID int64,
+	input string,
+	flowType string,
+	capabilityMode string,
+	requestedMode string,
+	allowModeDowngrade bool,
+	prvname provider.ProviderName,
+	prvtype provider.ProviderType,
+	resources []database.UserResource,
+) (int64, error) {
+	if strings.TrimSpace(requestedMode) == "" {
+		requestedMode = fc.defaultFlowMode()
+	}
+
 	fwc := newFlowWorkerCtx{
-		userID:         userID,
-		input:          input,
-		flowType:       flowType,
-		capabilityMode: capabilityMode,
-		prvname:        prvname,
-		prvtype:        prvtype,
-		resources:      resources,
-		flowWorkerCtx:  fc.flowWorkerCtx(),
+		userID:             userID,
+		input:              input,
+		flowType:           flowType,
+		capabilityMode:     capabilityMode,
+		requestedMode:      requestedMode,
+		allowModeDowngrade: allowModeDowngrade,
+		prvname:            prvname,
+		prvtype:            prvtype,
+		resources:          resources,
+		flowWorkerCtx:      fc.flowWorkerCtx(),
 	}
 
-	flow, err := reserveFlow(ctx, fwc)
+	if key := flowIdempotencyKeyFromContext(ctx); key != "" {
+		return fc.createFlowIdempotent(ctx, key, fwc)
+	}
+
+	return fc.createFlow(ctx, fwc)
+}
+
+func (fc *flowController) defaultFlowMode() string {
+	if fc.cfg == nil {
+		return string(mode.Autonomous)
+	}
+	value := strings.TrimSpace(fc.cfg.FlowDefaultMode)
+	if value == "" {
+		return string(mode.Autonomous)
+	}
+	if _, err := mode.Parse(value); err != nil {
+		return string(mode.Autonomous)
+	}
+
+	return strings.ToLower(value)
+}
+
+// WithFlowIdempotencyKey binds a client retry key to the request context.
+// Transport layers that receive an Idempotency-Key header should attach it
+// here; the controller then returns the first flow instead of creating a
+// duplicate one.
+func WithFlowIdempotencyKey(ctx context.Context, key string) context.Context {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ctx
+	}
+
+	return context.WithValue(ctx, flowIdempotencyKeyContextKey{}, key)
+}
+
+type flowIdempotencyKeyContextKey struct{}
+
+func flowIdempotencyKeyFromContext(ctx context.Context) string {
+	key, _ := ctx.Value(flowIdempotencyKeyContextKey{}).(string)
+
+	return strings.TrimSpace(key)
+}
+
+func (fc *flowController) createFlow(ctx context.Context, fwc newFlowWorkerCtx) (int64, error) {
+	flow, err := fc.reserveNewFlow(ctx, fwc)
 	if err != nil {
-		return 0, fmt.Errorf("failed to create flow: %w", err)
+		return 0, err
 	}
 
-	entry, _ := fc.reserveEntry(flow.ID)
-	fc.subs.NewFlowPublisher(userID, flow.ID).FlowCreated(ctx, flow, nil)
+	entry, installed := fc.reserveEntry(flow.ID)
+	if !installed || entry == nil {
+		cause := fmt.Errorf("flow %d already has a preparation slot", flow.ID)
+		fc.recordCreateFailure(CodeFlowReservationFailed, -1, maxActiveFlows())
+		fc.failFlow(context.WithoutCancel(ctx), flow, cause)
+
+		return 0, newFlowCreateError(
+			CodeFlowReservationFailed, cause.Error(), errors.Join(ErrFlowReservationFailed, cause),
+		)
+	}
+
+	fc.subs.NewFlowPublisher(fwc.userID, flow.ID).FlowCreated(ctx, flow, nil)
 
 	go fc.prepareFlow(ctx, entry, flow, func(c context.Context, commit func() error) (FlowWorker, error) {
 		return fc.build(c, flow, fwc, commit)
 	})
 
 	return flow.ID, nil
+}
+
+func (fc *flowController) reserveNewFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, error) {
+	release, err := fc.reserveCapacity(ctx)
+	if err != nil {
+		return database.Flow{}, err
+	}
+	defer release()
+
+	flow, err := reserveFlow(ctx, fwc)
+	if err != nil {
+		code := modeErrorCode(err)
+		fc.recordCreateFailure(code, -1, maxActiveFlows())
+
+		return database.Flow{}, newFlowCreateError(
+			code,
+			fmt.Sprintf("failed to reserve a flow for user %d: %v", fwc.userID, err),
+			errors.Join(ErrFlowReservationFailed, err),
+		)
+	}
+	if flow.ID <= 0 {
+		fc.recordCreateFailure(CodeFlowReservationFailed, -1, maxActiveFlows())
+
+		return database.Flow{}, newFlowCreateError(
+			CodeFlowReservationFailed,
+			fmt.Sprintf("flow reservation returned id %d", flow.ID),
+			ErrFlowReservationFailed,
+		)
+	}
+
+	return flow, nil
+}
+
+func (fc *flowController) createFlowIdempotent(
+	ctx context.Context, key string, fwc newFlowWorkerCtx,
+) (int64, error) {
+	fingerprint := flowCreateFingerprint(fwc)
+	lockKey := strconv.FormatInt(fwc.userID, 10) + ":" + key
+
+	fc.idempotencyMX.Lock()
+	if fc.idempotency == nil {
+		fc.idempotency = make(map[string]*flowIdempotencyEntry)
+	}
+	for staleKey, stale := range fc.idempotency {
+		if time.Since(stale.createdAt) <= flowIdempotencyTTL {
+			continue
+		}
+		select {
+		case <-stale.ready:
+			delete(fc.idempotency, staleKey)
+		default:
+		}
+	}
+
+	if existing, ok := fc.idempotency[lockKey]; ok {
+		if existing.fingerprint != fingerprint {
+			fc.idempotencyMX.Unlock()
+
+			return 0, newFlowCreateError(
+				CodeFlowIdempotency,
+				"the idempotency key was already used with a different request",
+				ErrFlowIdempotency,
+			)
+		}
+		fc.idempotencyMX.Unlock()
+
+		select {
+		case <-existing.ready:
+			return existing.flowID, existing.err
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+
+	entry := &flowIdempotencyEntry{
+		ready:       make(chan struct{}),
+		fingerprint: fingerprint,
+		createdAt:   time.Now(),
+	}
+	fc.idempotency[lockKey] = entry
+	fc.idempotencyMX.Unlock()
+
+	flowID, err := fc.createFlow(ctx, fwc)
+
+	fc.idempotencyMX.Lock()
+	entry.flowID = flowID
+	entry.err = err
+	if err != nil && fc.idempotency[lockKey] == entry {
+		delete(fc.idempotency, lockKey)
+	}
+	close(entry.ready)
+	fc.idempotencyMX.Unlock()
+
+	return flowID, err
+}
+
+func flowCreateFingerprint(fwc newFlowWorkerCtx) string {
+	payload, err := json.Marshal(struct {
+		UserID             int64                   `json:"user_id"`
+		Input              string                  `json:"input"`
+		FlowType           string                  `json:"flow_type"`
+		CapabilityMode     string                  `json:"capability_mode"`
+		RequestedMode      string                  `json:"requested_mode"`
+		AllowModeDowngrade bool                    `json:"allow_mode_downgrade"`
+		ProviderName       string                  `json:"provider_name"`
+		ProviderType       string                  `json:"provider_type"`
+		Resources          []database.UserResource `json:"resources"`
+	}{
+		UserID:             fwc.userID,
+		Input:              fwc.input,
+		FlowType:           fwc.flowType,
+		CapabilityMode:     fwc.capabilityMode,
+		RequestedMode:      fwc.requestedMode,
+		AllowModeDowngrade: fwc.allowModeDowngrade,
+		ProviderName:       fwc.prvname.String(),
+		ProviderType:       fwc.prvtype.String(),
+		Resources:          fwc.resources,
+	})
+	if err != nil {
+		payload = []byte(fmt.Sprintf("%d\x00%s\x00%s", fwc.userID, fwc.input, fwc.flowType))
+	}
+
+	return fmt.Sprintf("%x", sha256.Sum256(payload))
+}
+
+func modeErrorCode(err error) string {
+	switch {
+	case errors.Is(err, mode.ErrAutonomousNotReady):
+		return "AUTONOMOUS_NOT_READY"
+	case errors.Is(err, mode.ErrHITLNotReady):
+		return "HITL_NOT_READY"
+	case errors.Is(err, mode.ErrInvalidMode):
+		return "INVALID_FLOW_MODE"
+	default:
+		return CodeFlowReservationFailed
+	}
+}
+
+func (fc *flowController) reserveCapacity(ctx context.Context) (func(), error) {
+	fc.capacityMX.Lock()
+	defer fc.capacityMX.Unlock()
+
+	limit := maxActiveFlows()
+	active, err := fc.db.CountActiveFlows(ctx)
+	if err != nil {
+		fc.recordCreateFailure(CodeFlowCapacityCheck, -1, limit)
+
+		return nil, newFlowCreateError(
+			CodeFlowCapacityCheck,
+			fmt.Sprintf("failed to count active flows: %v", err),
+			errors.Join(ErrFlowCapacityCheck, err),
+		)
+	}
+
+	reserved := int64(fc.capacityReservations)
+	if active+reserved >= int64(limit) {
+		fc.recordCreateFailure(CodeFlowCapacityExceeded, active, limit)
+
+		return nil, newFlowCreateError(
+			CodeFlowCapacityExceeded,
+			fmt.Sprintf("active flows %d (including %d pending reservations) reached the limit of %d", active, reserved, limit),
+			ErrFlowCapacityExceeded,
+		)
+	}
+
+	fc.capacityReservations++
+
+	released := false
+	return func() {
+		fc.capacityMX.Lock()
+		defer fc.capacityMX.Unlock()
+
+		if released {
+			return
+		}
+		released = true
+		fc.capacityReservations--
+	}, nil
+}
+
+func maxActiveFlows() int {
+	raw := strings.TrimSpace(os.Getenv("OPSAGI_MAX_ACTIVE_FLOWS"))
+	if raw == "" {
+		return defaultMaxActiveFlows
+	}
+
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit <= 0 {
+		logrus.WithField("value", raw).
+			Warn("invalid OPSAGI_MAX_ACTIVE_FLOWS; using the default")
+
+		return defaultMaxActiveFlows
+	}
+
+	return limit
+}
+
+func (fc *flowController) recordCreateFailure(code string, active int64, limit int) {
+	fc.createFailures.Add(1)
+	if code == CodeFlowCapacityExceeded {
+		fc.capacityRejections.Add(1)
+	}
+
+	now := time.Now()
+	fc.failureMX.Lock()
+	fc.lastCreateFailure = flowCreateFailure{code: code, at: now}
+	fc.failureMX.Unlock()
+
+	fields := logrus.Fields{
+		"code":             code,
+		"max_active_flows": limit,
+	}
+	if active >= 0 {
+		fields["active_flows"] = active
+	}
+	logrus.WithFields(fields).Warn("flow creation failed")
+}
+
+func (fc *flowController) CapacityStats(ctx context.Context) (FlowCapacityStats, error) {
+	fc.capacityMX.Lock()
+	reservations := fc.capacityReservations
+	fc.capacityMX.Unlock()
+
+	active, err := fc.db.CountActiveFlows(ctx)
+	if err != nil {
+		return FlowCapacityStats{}, newFlowCreateError(
+			CodeFlowCapacityCheck,
+			fmt.Sprintf("failed to count active flows: %v", err),
+			errors.Join(ErrFlowCapacityCheck, err),
+		)
+	}
+
+	stats := FlowCapacityStats{
+		Active:             active,
+		MaxActiveFlows:     maxActiveFlows(),
+		Reservations:       reservations,
+		CreateFailures:     fc.createFailures.Load(),
+		CapacityRejections: fc.capacityRejections.Load(),
+	}
+	fc.failureMX.Lock()
+	stats.LastFailureCode = fc.lastCreateFailure.code
+	stats.LastFailureAt = fc.lastCreateFailure.at
+	fc.failureMX.Unlock()
+
+	return stats, nil
 }
 
 func (fc *flowController) prepareFlow(
@@ -574,12 +994,21 @@ func (fc *flowController) flowForAssistant(
 	ctx context.Context, flowID int64, fwc newFlowWorkerCtx,
 ) (*flowEntry, int64, func(context.Context), error) {
 	if flowID == 0 {
-		flow, err := reserveFlow(ctx, fwc)
+		flow, err := fc.reserveNewFlow(ctx, fwc)
 		if err != nil {
-			return nil, 0, nil, fmt.Errorf("failed to create flow: %w", err)
+			return nil, 0, nil, err
 		}
 
-		entry, _ := fc.reserveEntry(flow.ID)
+		entry, installed := fc.reserveEntry(flow.ID)
+		if !installed || entry == nil {
+			cause := fmt.Errorf("flow %d already has a preparation slot", flow.ID)
+			fc.recordCreateFailure(CodeFlowReservationFailed, -1, maxActiveFlows())
+			fc.failFlow(context.WithoutCancel(ctx), flow, cause)
+
+			return nil, 0, nil, newFlowCreateError(
+				CodeFlowReservationFailed, cause.Error(), errors.Join(ErrFlowReservationFailed, cause),
+			)
+		}
 		fc.subs.NewFlowPublisher(fwc.userID, flow.ID).FlowCreated(ctx, flow, nil)
 
 		return entry, flow.ID, func(c context.Context) {

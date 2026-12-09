@@ -304,6 +304,9 @@ type Flow struct {
 	Status         StatusType     `json:"status"`
 	Type           FlowType       `json:"type"`
 	CapabilityMode CapabilityMode `json:"capabilityMode"`
+	RequestedMode  FlowMode       `json:"requestedMode"`
+	EffectiveMode  FlowMode       `json:"effectiveMode"`
+	ModeReason     *string        `json:"modeReason,omitempty"`
 	Terminals      []*Terminal    `json:"terminals,omitempty"`
 	Provider       *Provider      `json:"provider"`
 	CreatedAt      time.Time      `json:"createdAt"`
@@ -1070,6 +1073,47 @@ func (e *CredentialKind) UnmarshalGQL(v interface{}) error {
 }
 
 func (e CredentialKind) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type FlowMode string
+
+const (
+	FlowModeHitl       FlowMode = "hitl"
+	FlowModeAutonomous FlowMode = "autonomous"
+)
+
+var AllFlowMode = []FlowMode{
+	FlowModeHitl,
+	FlowModeAutonomous,
+}
+
+func (e FlowMode) IsValid() bool {
+	switch e {
+	case FlowModeHitl, FlowModeAutonomous:
+		return true
+	}
+	return false
+}
+
+func (e FlowMode) String() string {
+	return string(e)
+}
+
+func (e *FlowMode) UnmarshalGQL(v interface{}) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = FlowMode(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid FlowMode", str)
+	}
+	return nil
+}
+
+func (e FlowMode) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 

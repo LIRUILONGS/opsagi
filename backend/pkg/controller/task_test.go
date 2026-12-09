@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"opsagi/pkg/database"
+	"opsagi/pkg/mode"
 	"opsagi/pkg/providers"
 	"opsagi/pkg/tools"
 
@@ -535,6 +536,8 @@ type settleFakeQuerier struct {
 	database.Querier
 
 	taskStatus []database.UpdateTaskStatusParams
+	flow       database.Flow
+	flowErr    error
 }
 
 func (q *settleFakeQuerier) UpdateTaskStatus(
@@ -550,6 +553,10 @@ func (q *settleFakeQuerier) UpdateTaskStatus(
 
 func (*settleFakeQuerier) GetTaskSubtasks(context.Context, int64) ([]database.Subtask, error) {
 	return nil, nil
+}
+
+func (q *settleFakeQuerier) GetFlow(context.Context, int64) (database.Flow, error) {
+	return q.flow, q.flowErr
 }
 
 // writeUpFakeQuerier records the result and status writes a closing task makes,
@@ -647,6 +654,23 @@ func TestTaskWorker_SetStatus_DoesNotReopenAFlowOverAClosedTask(t *testing.T) {
 
 		assert.Empty(t, got, "a subtask of a closed task moved the flow to %v, which re-runs the task that is already done", status)
 	}
+}
+
+func TestTaskWorker_SetStatus_DoesNotWriteAClosedTaskBackToRunning(t *testing.T) {
+	t.Parallel()
+
+	q := &settleFakeQuerier{}
+	worker := &taskWorker{
+		mx:        &sync.RWMutex{},
+		taskCtx:   &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 41},
+		updater:   &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:       waitingQuestions{},
+		completed: true,
+	}
+
+	require.NoError(t, worker.SetStatus(context.Background(), database.TaskStatusRunning))
+	assert.Empty(t, q.taskStatus,
+		"a late sibling must not write the closed task row back to a non-terminal status")
 }
 
 func TestTaskWorker_SetStatus_StillBackPropagatesForAnOpenTask(t *testing.T) {
@@ -836,4 +860,263 @@ func TestTaskWorker_writeResult_PointsAtTheSubtasksWhenASuccessfulWriteUpIsBlank
 	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[0].Status)
 }
 
+type lifecycleSubtask struct {
+	SubtaskWorker
 
+	mx       sync.Mutex
+	id       int64
+	result   string
+	terminal bool
+	block    bool
+	runErr   error
+	canceled chan struct{}
+}
+
+func (s *lifecycleSubtask) GetSubtaskID() int64 { return s.id }
+
+func (s *lifecycleSubtask) Run(ctx context.Context) error {
+	if s.block {
+		<-ctx.Done()
+		if s.canceled != nil {
+			close(s.canceled)
+		}
+
+		return ctx.Err()
+	}
+	if s.runErr != nil {
+		return s.runErr
+	}
+
+	s.mx.Lock()
+	defer s.mx.Unlock()
+	s.terminal = true
+
+	return nil
+}
+
+func (s *lifecycleSubtask) terminalResult() (string, bool) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	return s.result, s.terminal
+}
+
+func (s *lifecycleSubtask) IsCompleted() bool {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	return s.terminal
+}
+
+func (s *lifecycleSubtask) GetResult(context.Context) (string, error) {
+	return s.result, nil
+}
+
+func (s *lifecycleSubtask) Finish(context.Context) error {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+	s.terminal = true
+
+	return nil
+}
+
+type taskBatchController struct {
+	SubtaskController
+
+	batches     [][]SubtaskWorker
+	refineCalls int
+}
+
+func (c *taskBatchController) PopSubtasks(context.Context, TaskUpdater, int) ([]SubtaskWorker, error) {
+	if len(c.batches) == 0 {
+		return nil, nil
+	}
+
+	batch := c.batches[0]
+	c.batches = c.batches[1:]
+
+	return batch, nil
+}
+
+func (c *taskBatchController) ListSubtasks(context.Context) []SubtaskWorker {
+	var subtasks []SubtaskWorker
+	for _, batch := range c.batches {
+		subtasks = append(subtasks, batch...)
+	}
+
+	return subtasks
+}
+
+func (c *taskBatchController) RefineSubtasks(context.Context) error {
+	c.refineCalls++
+
+	return nil
+}
+
+type taskLifecycleQuerier struct {
+	settleFakeQuerier
+
+	finished []database.UpdateTaskFinishedResultParams
+	failed   []database.UpdateTaskFailedResultParams
+}
+
+func (q *taskLifecycleQuerier) UpdateTaskFinishedResult(
+	ctx context.Context, arg database.UpdateTaskFinishedResultParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	q.finished = append(q.finished, arg)
+
+	return database.Task{ID: arg.ID, Status: database.TaskStatusFinished, Result: arg.Result}, nil
+}
+
+func (q *taskLifecycleQuerier) UpdateTaskFailedResult(
+	ctx context.Context, arg database.UpdateTaskFailedResultParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	q.failed = append(q.failed, arg)
+
+	return database.Task{ID: arg.ID, Status: database.TaskStatusFailed, Result: arg.Result}, nil
+}
+
+func runLifecycleTask(t *testing.T, worker *taskWorker) error {
+	t.Helper()
+
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(context.Background()) }()
+
+	return controllerReceive(t, done, "the task to converge")
+}
+
+func TestTaskWorker_Run_FinishesAOneShotFlowFromDiagnosisExit(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	require.Len(t, q.finished, 1, "the task must close from the exit tool result without asking the reporter")
+	assert.Equal(t, "diagnosis: root cause found", q.finished[0].Result)
+	assert.True(t, worker.IsCompleted())
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
+}
+
+func TestTaskWorker_Run_DoesNotWaitForABlockedSiblingAfterDiagnosisExit(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: slow query located"}
+	blocked := &lifecycleSubtask{id: 2, block: true, canceled: make(chan struct{})}
+	controller := &taskBatchController{batches: [][]SubtaskWorker{{terminal, blocked}}}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     controller,
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	select {
+	case <-blocked.canceled:
+	default:
+		t.Fatal("the blocked sibling was not cancelled after the terminal diagnosis")
+	}
+	assert.Zero(t, controller.refineCalls, "a concluded diagnosis must not be re-planned")
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, "diagnosis: slow query located", q.finished[0].Result)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
+}
+
+func TestTaskWorker_Run_KeepsAnAutoFlowWaitingForTheNextTurn(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.FlowTypeAuto}
+	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusWaiting}, updater.status)
+}
+
+func TestTaskWorker_Run_FinishesAnAutonomousAutoFlowFromItsExit(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.FlowTypeAuto, EffectiveMode: string(mode.Autonomous)}
+	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status,
+		"an autonomous auto flow must converge instead of waiting for a next turn nobody will send")
+}
+
+func TestTaskWorker_Run_ClosesABrokenBatchWithAFailureResult(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	broken := &lifecycleSubtask{id: 3, runErr: errors.New("model endpoint refused the chain")}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{broken}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	err := runLifecycleTask(t, worker)
+
+	require.Error(t, err)
+	require.Len(t, q.failed, 1, "a broken batch must not leave the task running with an empty result")
+	assert.Contains(t, q.failed[0].Result, "model endpoint refused the chain")
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFailed}, updater.status)
+}
+
+func TestTaskWorker_Run_DoesNotWaitForABlockedSiblingAfterABrokenSubtask(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	broken := &lifecycleSubtask{id: 3, runErr: errors.New("model endpoint refused the chain")}
+	blocked := &lifecycleSubtask{id: 4, block: true, canceled: make(chan struct{})}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{broken, blocked}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	err := runLifecycleTask(t, worker)
+
+	require.Error(t, err)
+	select {
+	case <-blocked.canceled:
+	default:
+		t.Fatal("the blocked sibling was not cancelled after the broken subtask")
+	}
+	require.Len(t, q.failed, 1, "a broken batch must close the task")
+	assert.Contains(t, q.failed[0].Result, "model endpoint refused the chain")
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFailed}, updater.status)
+}

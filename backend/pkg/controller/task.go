@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"opsagi/pkg/database"
+	"opsagi/pkg/mode"
 	obs "opsagi/pkg/observability"
 	"opsagi/pkg/providers"
 	"opsagi/pkg/tools"
@@ -40,12 +41,29 @@ type TaskWorker interface {
 }
 
 type taskWorker struct {
-	mx        *sync.RWMutex
-	stc       SubtaskController
-	taskCtx   *TaskContext
-	updater   FlowUpdater
-	completed bool
-	waiting   bool
+	mx             *sync.RWMutex
+	stc            SubtaskController
+	taskCtx        *TaskContext
+	updater        FlowUpdater
+	completed      bool
+	waiting        bool
+	terminalReport string
+}
+
+// terminalSubtask is the extra signal an exit-tool conclusion carries. A plain
+// finished subtask is not enough to conclude its task because a task may have
+// further planned steps that still need to run.
+type terminalSubtask interface {
+	terminalResult() (string, bool)
+}
+
+func terminalResultOf(subtask SubtaskWorker) (string, bool) {
+	terminal, ok := subtask.(terminalSubtask)
+	if !ok {
+		return "", false
+	}
+
+	return terminal.terminalResult()
 }
 
 func NewTaskWorker(
@@ -274,6 +292,19 @@ func (tw *taskWorker) setStatus(ctx context.Context, status database.TaskStatus,
 		reason = ""
 	}
 
+	// A late status from a sibling subtask must not move a task that has
+	// already finished or failed. Check before the write: writing first and
+	// checking afterwards leaves the row reopened even when the in-memory
+	// flag says the task is closed.
+	if tw.reportsAClosedTask(status) {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"task_id":          tw.taskCtx.TaskID,
+			"requested_status": status,
+		}).Debug("a closed task reported a status back; the flow keeps its own")
+
+		return nil
+	}
+
 	task, err := tw.taskCtx.DB.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
 		Status:        status,
 		WaitingReason: reason,
@@ -317,27 +348,9 @@ func (tw *taskWorker) setStatus(ctx context.Context, status database.TaskStatus,
 	// reads the task as closed rather than as one it still has to close.
 	defer tw.settleStatus(status)
 
-	if tw.reportsAClosedTask(status) {
-		logrus.WithContext(ctx).WithFields(logrus.Fields{
-			"task_id":          tw.taskCtx.TaskID,
-			"requested_status": status,
-		}).Debug("a closed task reported a status back; the flow keeps its own")
-
-		return nil
-	}
-
-	var flowStatus database.FlowStatus
-	switch status {
-	case database.TaskStatusRunning:
-		flowStatus = database.FlowStatusRunning
-	case database.TaskStatusWaiting:
-		flowStatus = database.FlowStatusWaiting
-	case database.TaskStatusFinished, database.TaskStatusFailed:
-		// the last task was done, set flow status to Waiting new user input
-		flowStatus = database.FlowStatusWaiting
-	default:
-		// status Created is not possible to set by this call
-		return fmt.Errorf("unsupported task status: %s", status)
+	flowStatus, err := tw.flowStatusForTask(ctx, status)
+	if err != nil {
+		return err
 	}
 
 	if err := tw.updater.SetStatus(ctx, flowStatus); err != nil {
@@ -345,6 +358,50 @@ func (tw *taskWorker) setStatus(ctx context.Context, status database.TaskStatus,
 	}
 
 	return nil
+}
+
+// flowStatusForTask separates one-shot investigations from conversational flows:
+// a diagnosis or optimization flow has no next input to wait for, so its last
+// task closing is the flow's terminal state. Auto flows keep waiting because the
+// next user turn is their normal continuation.
+func (tw *taskWorker) flowStatusForTask(ctx context.Context, status database.TaskStatus) (database.FlowStatus, error) {
+	switch status {
+	case database.TaskStatusRunning:
+		return database.FlowStatusRunning, nil
+	case database.TaskStatusWaiting:
+		return database.FlowStatusWaiting, nil
+	case database.TaskStatusFinished, database.TaskStatusFailed:
+		effectiveAutonomous := strings.EqualFold(strings.TrimSpace(tw.taskCtx.EffectiveMode), string(mode.Autonomous))
+		flow, err := tw.taskCtx.DB.GetFlow(ctx, tw.taskCtx.FlowID)
+		if err != nil {
+			logrus.WithContext(ctx).WithError(err).WithField("flow_id", tw.taskCtx.FlowID).
+				Warn("failed to read the flow type; leaving the flow waiting")
+
+			if effectiveAutonomous {
+				if status == database.TaskStatusFailed {
+					return database.FlowStatusFailed, nil
+				}
+
+				return database.FlowStatusFinished, nil
+			}
+
+			return database.FlowStatusWaiting, nil
+		}
+
+		oneShot := flow.FlowType == tools.PlanModeDiagnosis || flow.FlowType == tools.PlanModeOptimization
+		autonomous := strings.EqualFold(strings.TrimSpace(flow.EffectiveMode), string(mode.Autonomous))
+		if !oneShot && !autonomous {
+			return database.FlowStatusWaiting, nil
+		}
+		if status == database.TaskStatusFailed {
+			return database.FlowStatusFailed, nil
+		}
+
+		return database.FlowStatusFinished, nil
+	default:
+		// status Created is not possible to set by this call
+		return "", fmt.Errorf("unsupported task status: %s", status)
+	}
 }
 
 // reportsAClosedTask reports whether status would move a task that has already
@@ -464,7 +521,8 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 
 		ranAny = true
 
-		if err := tw.runBatch(ctx, batch); err != nil {
+		terminal, err := tw.runBatch(ctx, batch)
+		if err != nil {
 			tw.handleInterrupting(err)
 
 			// A batch that broke without a cancellation closes the task. Leaving it
@@ -477,7 +535,8 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 				if ctx.Err() != nil {
 					writeCtx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 				}
-				if setErr := tw.SetStatus(writeCtx, status); setErr != nil {
+				result := fmt.Sprintf("This task failed because a subtask stopped on an error: %s", err)
+				if setErr := tw.closeTaskWithResult(writeCtx, status, result); setErr != nil {
 					logrus.WithError(setErr).WithField("task_id", tw.taskCtx.TaskID).
 						Error("failed to close a task whose batch broke; it will keep reading as running")
 				}
@@ -487,6 +546,13 @@ func (tw *taskWorker) Run(ctx context.Context) error {
 			}
 
 			return err
+		}
+
+		// An exit tool concluded the subtask, so the task has its answer already.
+		// Refining or waiting for siblings would make a completed diagnosis wait
+		// behind work whose result no longer matters.
+		if terminal != nil {
+			return tw.completeFromSubtask(ctx, terminal)
 		}
 
 		// pass through if task is waiting from back status propagation
@@ -594,14 +660,22 @@ func (tw *taskWorker) subtaskConcurrency() int {
 	return want
 }
 
-// runBatch runs the claimed subtasks and waits for all of them. A barrier, not a
-// race: the refiner re-plans from the result of the whole batch, and re-planning
-// while a sibling is still gathering evidence would let it delete the step that
-// step is working on. The first error wins; the rest are joined so a failure is
-// never silently dropped.
-func (tw *taskWorker) runBatch(ctx context.Context, batch []SubtaskWorker) error {
+// runBatch runs the claimed subtasks together. An exit-tool conclusion cancels
+// the siblings and returns immediately: their evidence cannot change a result
+// that is already accepted, and waiting for them is how a finished diagnosis
+// stays behind a running task. Without a terminal subtask the batch keeps the
+// barrier the refiner depends on, but a real subtask error cancels siblings so
+// one stuck chain cannot hold the task open.
+func (tw *taskWorker) runBatch(ctx context.Context, batch []SubtaskWorker) (SubtaskWorker, error) {
 	if len(batch) == 1 {
-		return batch[0].Run(ctx)
+		if err := batch[0].Run(ctx); err != nil {
+			return nil, err
+		}
+		if _, ok := terminalResultOf(batch[0]); ok {
+			return batch[0], nil
+		}
+
+		return nil, nil
 	}
 
 	ids := make([]int64, 0, len(batch))
@@ -615,9 +689,14 @@ func (tw *taskWorker) runBatch(ctx context.Context, batch []SubtaskWorker) error
 		"concurrency": len(ids),
 	}).Info("running subtasks concurrently")
 
+	batchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var wait sync.WaitGroup
 
 	errs := make([]error, len(batch))
+	terminals := make(chan SubtaskWorker, len(batch))
+	failures := make(chan error, len(batch))
 
 	for index, subtask := range batch {
 		wait.Add(1)
@@ -625,13 +704,206 @@ func (tw *taskWorker) runBatch(ctx context.Context, batch []SubtaskWorker) error
 		go func(index int, subtask SubtaskWorker) {
 			defer wait.Done()
 
-			errs[index] = subtask.Run(ctx)
+			errs[index] = subtask.Run(batchCtx)
+			if errs[index] == nil {
+				if _, ok := terminalResultOf(subtask); ok {
+					terminals <- subtask
+				}
+
+				return
+			}
+
+			if !errors.Is(errs[index], context.Canceled) && !errors.Is(errs[index], context.DeadlineExceeded) {
+				failures <- errs[index]
+			}
 		}(index, subtask)
 	}
 
-	wait.Wait()
+	allDone := make(chan struct{})
+	go func() {
+		wait.Wait()
+		close(allDone)
+	}()
 
-	return errors.Join(errs...)
+	waitForSiblings := func() {
+		// Cancellation is cooperative. Give an in-flight chain time to unwind
+		// without letting a chain that ignores it hold the task open forever.
+		select {
+		case <-allDone:
+		case <-time.After(5 * time.Second):
+			logrus.WithContext(ctx).WithFields(logrus.Fields{
+				"task_id":  tw.taskCtx.TaskID,
+				"subtasks": ids,
+			}).Warn("sibling subtasks did not stop after the batch ended; the task is closing without them")
+		}
+	}
+
+	select {
+	case terminal := <-terminals:
+		cancel()
+		waitForSiblings()
+
+		return terminal, nil
+	case failure := <-failures:
+		cancel()
+		select {
+		case terminal := <-terminals:
+			waitForSiblings()
+
+			return terminal, nil
+		default:
+		}
+		waitForSiblings()
+		select {
+		case terminal := <-terminals:
+			return terminal, nil
+		default:
+		}
+
+		return nil, failure
+	case <-allDone:
+		select {
+		case terminal := <-terminals:
+			return terminal, nil
+		default:
+		}
+		select {
+		case failure := <-failures:
+			return nil, failure
+		default:
+			return nil, errors.Join(errs...)
+		}
+	}
+}
+
+func (tw *taskWorker) completeFromSubtask(ctx context.Context, terminal SubtaskWorker) error {
+	result, _ := terminalResultOf(terminal)
+	if strings.TrimSpace(result) == "" {
+		result = fmt.Sprintf(
+			"Task %d finished from subtask %d, which reported no result. Its evidence remains in the agent message chain.",
+			tw.taskCtx.TaskID, terminal.GetSubtaskID(),
+		)
+	}
+
+	tw.rememberTerminalResult(result)
+
+	return tw.closeTaskWithResult(ctx, database.TaskStatusFinished, result)
+}
+
+func (tw *taskWorker) rememberTerminalResult(result string) {
+	tw.mx.Lock()
+	defer tw.mx.Unlock()
+
+	tw.terminalReport = result
+}
+
+func (tw *taskWorker) rememberedTerminalResult() string {
+	tw.mx.RLock()
+	defer tw.mx.RUnlock()
+
+	return tw.terminalReport
+}
+
+// fallbackResult finds text a task can publish without the reporter: the result
+// an exit tool already produced, or the last completed subtask that has one.
+func (tw *taskWorker) fallbackResult(ctx context.Context) string {
+	if result := tw.rememberedTerminalResult(); strings.TrimSpace(result) != "" {
+		return result
+	}
+
+	for _, subtask := range tw.stc.ListSubtasks(ctx) {
+		if !subtask.IsCompleted() {
+			continue
+		}
+		result, err := subtask.GetResult(ctx)
+		if err == nil && strings.TrimSpace(result) != "" {
+			return result
+		}
+	}
+
+	return ""
+}
+
+// closeTaskWithResult commits the task status and a non-empty result in one
+// statement, then settles the flow. The exit-tool path and a broken batch both
+// end here so neither can leave a running task with an empty result.
+func (tw *taskWorker) closeTaskWithResult(
+	ctx context.Context, status database.TaskStatus, result string,
+) error {
+	result = strings.TrimSpace(result)
+	if result == "" {
+		result = fmt.Sprintf("Task %d closed as %s without a result.", tw.taskCtx.TaskID, status)
+	}
+
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	var (
+		task database.Task
+		err  error
+	)
+	switch status {
+	case database.TaskStatusFinished:
+		task, err = tw.taskCtx.DB.UpdateTaskFinishedResult(writeCtx, database.UpdateTaskFinishedResultParams{
+			Result: database.SanitizeUTF8(result),
+			ID:     tw.taskCtx.TaskID,
+		})
+	case database.TaskStatusFailed:
+		task, err = tw.taskCtx.DB.UpdateTaskFailedResult(writeCtx, database.UpdateTaskFailedResultParams{
+			Result: database.SanitizeUTF8(result),
+			ID:     tw.taskCtx.TaskID,
+		})
+	default:
+		return fmt.Errorf("cannot close task %d with status %s and a result", tw.taskCtx.TaskID, status)
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			tw.mx.Lock()
+			tw.completed = true
+			tw.waiting = false
+			tw.mx.Unlock()
+
+			return nil
+		}
+
+		return fmt.Errorf("failed to close task %d as %s: %w", tw.taskCtx.TaskID, status, err)
+	}
+
+	tw.mx.Lock()
+	tw.completed = true
+	tw.waiting = false
+	tw.mx.Unlock()
+
+	// An exit tool concludes the task, not the sibling work that happened to be
+	// in flight at the same time. Close those rows before publishing so a
+	// finished task never leaves created or running siblings behind.
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	if err := tw.finishOutstandingSubtasks(cleanupCtx); err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Warn("failed to close outstanding subtasks after closing the task")
+	}
+	cancelCleanup()
+
+	subtasks, err := tw.taskCtx.DB.GetTaskSubtasks(writeCtx, tw.taskCtx.TaskID)
+	if err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Warn("failed to read the closed task's subtasks for publication")
+	} else if tw.taskCtx.Publisher != nil {
+		tw.taskCtx.Publisher.TaskUpdated(writeCtx, task, subtasks)
+	}
+
+	if tw.updater != nil {
+		flowStatus, flowErr := tw.flowStatusForTask(writeCtx, status)
+		if flowErr != nil {
+			logrus.WithError(flowErr).WithField("task_id", tw.taskCtx.TaskID).
+				Error("failed to resolve the flow status after closing a task")
+		} else if flowErr := tw.updater.SetStatus(writeCtx, flowStatus); flowErr != nil {
+			logrus.WithError(flowErr).WithField("task_id", tw.taskCtx.TaskID).
+				Error("failed to settle the flow after closing a task")
+		}
+	}
+
+	return nil
 }
 
 // ErrEmptyWriteUp is a reporter run that answered with no text. It is returned
@@ -650,18 +922,30 @@ var ErrEmptyWriteUp = errors.New("the writer returned no text to write up")
 func (tw *taskWorker) writeResult(ctx context.Context) error {
 	jobResult, err := tw.taskCtx.Provider.GetTaskResult(ctx, tw.taskCtx.TaskID)
 	if err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			return tw.closeWhenReporterIsUnavailable(
+				ctx, fmt.Errorf("failed to get task %d result: %w", tw.taskCtx.TaskID, err),
+			)
+		}
+
 		tw.handleInterrupting(err)
 		return fmt.Errorf("failed to get task %d result: %w", tw.taskCtx.TaskID, err)
 	}
 
 	if jobResult == nil {
-		return fmt.Errorf("failed to get task %d result: %w", tw.taskCtx.TaskID, ErrEmptyWriteUp)
+		return tw.closeWhenReporterIsUnavailable(
+			ctx, fmt.Errorf("failed to get task %d result: %w", tw.taskCtx.TaskID, ErrEmptyWriteUp),
+		)
 	}
 
 	if strings.TrimSpace(jobResult.Result) == "" {
 		// The reporter's own verdict on a blank write-up, which is a failure of
 		// the write-up rather than of the work it was meant to describe.
 		if !jobResult.Success.Bool() {
+			if result := tw.fallbackResult(ctx); strings.TrimSpace(result) != "" {
+				return tw.closeTaskWithResult(ctx, database.TaskStatusFinished, result)
+			}
+
 			tw.closeWithoutWriteUp(ctx, ErrEmptyWriteUp)
 
 			return fmt.Errorf("task %d: %w", tw.taskCtx.TaskID, ErrEmptyWriteUp)
@@ -707,6 +991,22 @@ func (tw *taskWorker) writeResult(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// closeWhenReporterIsUnavailable keeps a reporter failure from stranding a task
+// in running. A subtask conclusion is already the answer the operator needs;
+// without one the task closes failed with the reporter error in its result.
+func (tw *taskWorker) closeWhenReporterIsUnavailable(ctx context.Context, cause error) error {
+	if result := tw.fallbackResult(ctx); strings.TrimSpace(result) != "" {
+		logrus.WithContext(ctx).WithError(cause).WithField("task_id", tw.taskCtx.TaskID).
+			Warn("reporter is unavailable; closing the task with its completed subtask result")
+
+		return tw.closeTaskWithResult(ctx, database.TaskStatusFinished, result)
+	}
+
+	tw.closeWithoutWriteUp(ctx, cause)
+
+	return fmt.Errorf("task %d: %w", tw.taskCtx.TaskID, cause)
 }
 
 // closeWithoutWriteUp closes a task whose write-up came back empty, and puts the
@@ -836,6 +1136,24 @@ func (tw *taskWorker) handleInterrupting(err error) {
 func (tw *taskWorker) Finish(ctx context.Context) error {
 	if tw.IsCompleted() {
 		return fmt.Errorf("task has already completed")
+	}
+
+	result, err := tw.GetResult(ctx)
+	if err != nil {
+		logrus.WithError(err).WithField("task_id", tw.taskCtx.TaskID).
+			Warn("failed to read the task result before finishing it")
+	}
+	if strings.TrimSpace(result) == "" {
+		result = tw.fallbackResult(ctx)
+	}
+	if strings.TrimSpace(result) == "" {
+		result = fmt.Sprintf(
+			"Task %d was closed without a write-up. Its subtasks and message log record what the run did.",
+			tw.taskCtx.TaskID,
+		)
+	}
+	if err := tw.SetResult(ctx, result); err != nil {
+		return err
 	}
 
 	for _, st := range tw.stc.ListSubtasks(ctx) {

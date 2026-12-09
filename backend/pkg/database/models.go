@@ -1017,6 +1017,21 @@ type Flow struct {
 	ToolCallIDTemplate string         `json:"tool_call_id_template"`
 	FlowType           string         `json:"flow_type"`
 	CapabilityMode     string         `json:"capability_mode"`
+	RequestedMode      string         `json:"requested_mode"`
+	EffectiveMode      string         `json:"effective_mode"`
+	ModeReason         string         `json:"mode_reason"`
+}
+
+type FlowModeTransition struct {
+	ID        int64           `json:"id"`
+	FlowID    int64           `json:"flow_id"`
+	FromMode  string          `json:"from_mode"`
+	ToMode    string          `json:"to_mode"`
+	Reason    string          `json:"reason"`
+	Actor     string          `json:"actor"`
+	Evidence  json.RawMessage `json:"evidence"`
+	Budget    json.RawMessage `json:"budget"`
+	CreatedAt sql.NullTime    `json:"created_at"`
 }
 
 type FlowTemplate struct {

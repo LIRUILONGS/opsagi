@@ -33,7 +33,7 @@ import (
 )
 
 // CreateFlow is the resolver for the createFlow field.
-func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, resourceIds []int64) (*model.Flow, error) {
+func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64) (*model.Flow, error) {
 	uid, _, err := validatePermission(ctx, "flows.create")
 	if err != nil {
 		return nil, err
@@ -68,7 +68,23 @@ func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string,
 	}
 	prvtype := prv.Type()
 
-	flowID, err := r.Controller.CreateFlow(ctx, uid, input, convertFlowType(flowType), convertCapabilityMode(capabilityMode), prvname, prvtype, dbResources)
+	allowDowngrade := true
+	if allowModeDowngrade != nil {
+		allowDowngrade = *allowModeDowngrade
+	}
+
+	flowID, err := r.Controller.CreateFlowWithMode(
+		ctx,
+		uid,
+		input,
+		convertFlowType(flowType),
+		convertCapabilityMode(capabilityMode),
+		convertFlowMode(mode),
+		allowDowngrade,
+		prvname,
+		prvtype,
+		dbResources,
+	)
 	if err != nil {
 		return nil, err
 	}

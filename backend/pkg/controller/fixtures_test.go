@@ -396,6 +396,8 @@ type createFakeQuerier struct {
 	flow         database.Flow
 	createParams database.CreateFlowParams
 	createErr    error
+	activeFlows  int64
+	countErr     error
 	statuses     []database.FlowStatus
 	messages     []database.CreateMsgLogParams
 	results      []database.CreateResultMsgLogParams
@@ -419,8 +421,23 @@ func (f *createFakeQuerier) CreateFlow(ctx context.Context, arg database.CreateF
 	}
 	f.createParams = arg
 	f.flow = database.Flow{ID: reservedFlowID, UserID: arg.UserID, Status: arg.Status, Title: arg.Title}
+	f.activeFlows++
 
 	return f.flow, nil
+}
+
+func (f *createFakeQuerier) CountActiveFlows(ctx context.Context) (int64, error) {
+	f.mx.Lock()
+	defer f.mx.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+
+	return f.activeFlows, nil
 }
 
 func (f *createFakeQuerier) GetFlow(context.Context, int64) (database.Flow, error) {

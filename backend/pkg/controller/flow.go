@@ -19,6 +19,7 @@ import (
 	"opsagi/pkg/flowfiles"
 	"opsagi/pkg/graph/model"
 	"opsagi/pkg/graph/subscriptions"
+	"opsagi/pkg/mode"
 	obs "opsagi/pkg/observability"
 	"opsagi/pkg/observability/langfuse"
 	"opsagi/pkg/providers"
@@ -70,6 +71,7 @@ type flowWorker struct {
 	reportMX  sync.Mutex
 	reportST  context.CancelFunc
 	finalized atomic.Bool
+	statusMX  sync.Mutex
 	taskCMX   sync.Mutex
 	taskCCH   chan struct{}
 	input     chan flowInput
@@ -85,10 +87,14 @@ type newFlowWorkerCtx struct {
 	// capabilityMode is the per-flow switch: off keeps the runtime exactly as it
 	// was, shadow records what a lease would refuse, enforce refuses.
 	capabilityMode string
-	dryRun         bool
-	prvname        provider.ProviderName
-	prvtype        provider.ProviderType
-	resources      []database.UserResource
+	// requestedMode is the caller's intent; the admission gate decides the
+	// effective mode and records why it changed.
+	requestedMode      string
+	allowModeDowngrade bool
+	dryRun             bool
+	prvname            provider.ProviderName
+	prvtype            provider.ProviderType
+	resources          []database.UserResource
 
 	flowWorkerCtx
 }
@@ -146,6 +152,15 @@ func reserveFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, erro
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "controller.reserveFlow")
 	defer span.End()
 
+	requested, err := mode.Parse(fwc.requestedMode)
+	if err != nil {
+		return database.Flow{}, err
+	}
+	admission, err := mode.Admit(requested, fwc.allowModeDowngrade, flowModeReadiness(fwc.cfg))
+	if err != nil {
+		return database.Flow{}, err
+	}
+
 	flow, err := fwc.db.CreateFlow(ctx, database.CreateFlowParams{
 		Title:              "untitled",
 		Status:             database.FlowStatusCreated,
@@ -157,6 +172,9 @@ func reserveFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, erro
 		UserID:             fwc.userID,
 		FlowType:           fwc.flowType,
 		CapabilityMode:     string(capability.ParseMode(fwc.capabilityMode)),
+		RequestedMode:      string(admission.Requested),
+		EffectiveMode:      string(admission.Effective),
+		ModeReason:         admission.Reason,
 	})
 	if err != nil {
 		obs.LogErrorOrCancel(logrus.WithContext(ctx), err, "failed to create flow in DB")
@@ -164,13 +182,39 @@ func reserveFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, erro
 	}
 
 	logrus.WithContext(ctx).WithFields(logrus.Fields{
-		"flow_id":       flow.ID,
-		"user_id":       fwc.userID,
-		"provider_name": fwc.prvname.String(),
-		"provider_type": fwc.prvtype.String(),
+		"flow_id":        flow.ID,
+		"user_id":        fwc.userID,
+		"provider_name":  fwc.prvname.String(),
+		"provider_type":  fwc.prvtype.String(),
+		"requested_mode": admission.Requested,
+		"effective_mode": admission.Effective,
+		"mode_reason":    admission.Reason,
 	}).Info("flow created in DB")
 
 	return flow, nil
+}
+
+func flowModeReadiness(cfg *config.Config) mode.Readiness {
+	readiness := mode.Readiness{
+		ApprovalChannelReady: true,
+		OnCallReady:          true,
+		Deadline:             30 * time.Minute,
+	}
+	if cfg == nil {
+		return readiness
+	}
+
+	readiness.AutonomousEnabled = cfg.FlowAutonomousEnabled
+	readiness.KillSwitchActive = cfg.FlowAutonomousKillSwitch
+	readiness.KPIsGreen = cfg.FlowAutonomousKPIsGreen
+	readiness.MaxWriteActions = cfg.FlowAutonomousMaxWriteActions
+	readiness.ApprovalChannelReady = cfg.FlowApprovalChannelReady || os.Getenv("OPSAGI_APPROVAL_CHANNEL_READY") == ""
+	readiness.OnCallReady = cfg.FlowOnCallReady || os.Getenv("OPSAGI_ONCALL_READY") == ""
+	if cfg.FlowDefaultDeadlineMinutes > 0 {
+		readiness.Deadline = time.Duration(cfg.FlowDefaultDeadlineMinutes) * time.Minute
+	}
+
+	return readiness
 }
 
 func buildFlowWorker(
@@ -275,6 +319,7 @@ func buildFlowWorker(
 		Screenshot: workers.sw,
 
 		SubtaskConcurrency: fwc.cfg.SubtaskConcurrency,
+		EffectiveMode:      flow.EffectiveMode,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx, _ = obs.Observer.NewObservation(ctx, langfuse.WithObservationTraceID(observation.TraceID()))
@@ -458,6 +503,7 @@ func LoadFlowWorker(ctx context.Context, flow database.Flow, fwc flowWorkerCtx) 
 		Screenshot: workers.sw,
 
 		SubtaskConcurrency: fwc.cfg.SubtaskConcurrency,
+		EffectiveMode:      flow.EffectiveMode,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx, _ = obs.Observer.NewObservation(ctx, langfuse.WithObservationTraceID(observation.TraceID()))
@@ -583,6 +629,9 @@ func (fw *flowWorker) GetStatus(ctx context.Context) (database.FlowStatus, error
 }
 
 func (fw *flowWorker) SetStatus(ctx context.Context, status database.FlowStatus) error {
+	fw.statusMX.Lock()
+	defer fw.statusMX.Unlock()
+
 	if !fw.takeStatus(status) {
 		return nil
 	}
@@ -592,6 +641,10 @@ func (fw *flowWorker) SetStatus(ctx context.Context, status database.FlowStatus)
 		ID:     fw.flowCtx.FlowID,
 	})
 	if err != nil {
+		if status == database.FlowStatusFinished || status == database.FlowStatusFailed {
+			fw.finalized.Store(false)
+		}
+
 		return fmt.Errorf("failed to set flow %d status: %w", fw.flowCtx.FlowID, err)
 	}
 

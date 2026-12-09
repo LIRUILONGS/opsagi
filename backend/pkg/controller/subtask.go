@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,12 +41,14 @@ type SubtaskWorker interface {
 }
 
 type subtaskWorker struct {
-	mx           *sync.RWMutex
-	subtaskCtx   *SubtaskContext
-	updater      TaskUpdater
-	completed    bool
-	waiting      bool
-	waitingSince time.Time
+	mx             *sync.RWMutex
+	subtaskCtx     *SubtaskContext
+	updater        TaskUpdater
+	completed      bool
+	waiting        bool
+	waitingSince   time.Time
+	terminalDone   bool
+	terminalReport string
 }
 
 func NewSubtaskWorker(
@@ -170,6 +173,66 @@ func (stw *subtaskWorker) IsCompleted() bool {
 	return stw.completed
 }
 
+// terminalResult reports a subtask that an exit tool concluded and the text its
+// task should publish. Failed and waiting subtasks have no terminal result.
+func (stw *subtaskWorker) terminalResult() (string, bool) {
+	stw.mx.RLock()
+	defer stw.mx.RUnlock()
+
+	return stw.terminalReport, stw.terminalDone
+}
+
+func (stw *subtaskWorker) markTerminalDone(result string) {
+	stw.mx.Lock()
+	defer stw.mx.Unlock()
+
+	stw.terminalDone = true
+	stw.terminalReport = result
+	stw.completed = true
+	stw.waiting = false
+	stw.waitingSince = time.Time{}
+}
+
+// finishFromCommittedExit reads back the exit result and confirms the finished
+// status. The provider commits both in one statement, so a chain that errors
+// while unwinding after that commit must not replace the conclusion with a
+// failed status.
+func (stw *subtaskWorker) finishFromCommittedExit(ctx context.Context) (string, error) {
+	subtaskID := stw.subtaskCtx.SubtaskID
+	doneCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	result, err := stw.GetResult(doneCtx)
+	if err != nil || strings.TrimSpace(result) == "" {
+		if err != nil {
+			logrus.WithError(err).WithField("subtask_id", subtaskID).
+				Warn("failed to read the terminal subtask result")
+		}
+
+		result = fmt.Sprintf(
+			"Subtask %d finished without a written result. Its evidence remains in the agent message chain.",
+			subtaskID,
+		)
+		if setErr := stw.SetResult(doneCtx, result); setErr != nil {
+			logrus.WithError(setErr).WithField("subtask_id", subtaskID).
+				Error("failed to record a fallback result for a terminal subtask")
+		}
+	}
+
+	if err := stw.SetStatus(doneCtx, database.SubtaskStatusFinished); err != nil {
+		if status, statusErr := stw.GetStatus(doneCtx); statusErr == nil && status == database.SubtaskStatusFinished {
+			logrus.WithError(err).WithField("subtask_id", subtaskID).
+				Warn("subtask status write failed after the exit tool had already committed it")
+		} else {
+			return "", fmt.Errorf("failed to set subtask %d status to finished: %w", subtaskID, err)
+		}
+	}
+
+	stw.markTerminalDone(result)
+
+	return result, nil
+}
+
 func (stw *subtaskWorker) IsWaiting() bool {
 	stw.mx.RLock()
 	defer stw.mx.RUnlock()
@@ -196,6 +259,20 @@ func (stw *subtaskWorker) GetStatus(ctx context.Context) (database.SubtaskStatus
 }
 
 func (stw *subtaskWorker) SetStatus(ctx context.Context, status database.SubtaskStatus) error {
+	// A sibling can still be unwinding after an exit tool closed the task.
+	// Do not let it move its own row back to running or waiting under a task
+	// that is already terminal; the task's close path will mark it finished.
+	if status == database.SubtaskStatusRunning || status == database.SubtaskStatusWaiting {
+		if checker, ok := stw.updater.(interface{ IsCompleted() bool }); ok && checker.IsCompleted() {
+			logrus.WithContext(ctx).WithFields(logrus.Fields{
+				"subtask_id":       stw.subtaskCtx.SubtaskID,
+				"requested_status": status,
+			}).Debug("a sibling subtask tried to reopen its task; ignored")
+
+			return nil
+		}
+	}
+
 	_, err := stw.subtaskCtx.DB.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
 		Status: status,
 		ID:     stw.subtaskCtx.SubtaskID,
@@ -334,6 +411,26 @@ func (stw *subtaskWorker) Run(ctx context.Context) error {
 
 	performResult, err := stw.subtaskCtx.Provider.PerformAgentChain(ctx, taskID, subtaskID, msgChainID)
 	if err != nil {
+		// The provider commits the exit result before the chain unwinds. A
+		// later chain error must not turn that accepted conclusion into a
+		// failure.
+		if stw.subtaskCtx.DB != nil {
+			readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			committedStatus, statusErr := stw.GetStatus(readCtx)
+			cancelRead()
+			if statusErr == nil && committedStatus == database.SubtaskStatusFinished {
+				if _, finishErr := stw.finishFromCommittedExit(ctx); finishErr != nil {
+					logrus.WithError(finishErr).WithField("subtask_id", subtaskID).
+						Error("failed to finalize a subtask that the exit tool had already finished")
+					return fmt.Errorf("failed to finalize subtask %d after the exit tool committed it: %w", subtaskID, finishErr)
+				}
+				logrus.WithError(err).WithField("subtask_id", subtaskID).
+					Warn("chain reported an error after the exit tool committed the subtask; keeping the committed conclusion")
+
+				return nil
+			}
+		}
+
 		if errors.Is(err, context.Canceled) {
 			ctx = context.Background()
 		}
@@ -378,9 +475,9 @@ func (stw *subtaskWorker) Run(ctx context.Context) error {
 			return err
 		}
 	case providers.PerformResultDone:
-		if err := stw.SetStatus(ctx, database.SubtaskStatusFinished); err != nil {
+		if _, err := stw.finishFromCommittedExit(ctx); err != nil {
 			stw.handleInterrupting(err)
-			return fmt.Errorf("failed to set subtask %d status to finished: %w", subtaskID, err)
+			return fmt.Errorf("failed to finish subtask %d: %w", subtaskID, err)
 		}
 	case providers.PerformResultError:
 		if err := stw.SetStatus(ctx, database.SubtaskStatusFailed); err != nil {

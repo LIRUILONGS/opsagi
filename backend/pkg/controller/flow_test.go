@@ -811,3 +811,67 @@ func TestFlow_PutInput_ReachesTheTaskItJustCreated(t *testing.T) {
 
 	close(task.release)
 }
+
+type orderedFlowStatusQuerier struct {
+	database.Querier
+
+	mx       sync.Mutex
+	entered  chan struct{}
+	release  chan struct{}
+	statuses []database.FlowStatus
+}
+
+func (q *orderedFlowStatusQuerier) UpdateFlowStatus(
+	ctx context.Context, arg database.UpdateFlowStatusParams,
+) (database.Flow, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Flow{}, err
+	}
+	if arg.Status == database.FlowStatusWaiting {
+		q.entered <- struct{}{}
+		<-q.release
+	}
+
+	q.mx.Lock()
+	q.statuses = append(q.statuses, arg.Status)
+	q.mx.Unlock()
+
+	return database.Flow{ID: arg.ID, Status: arg.Status}, nil
+}
+
+func (*orderedFlowStatusQuerier) GetFlowContainers(context.Context, int64) ([]database.Container, error) {
+	return nil, nil
+}
+
+func TestFlow_SetStatus_SerializesAWaitingWriteBeforeAFinishedWrite(t *testing.T) {
+	q := &orderedFlowStatusQuerier{
+		entered: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	fw := &flowWorker{
+		ctx:     context.Background(),
+		flowCtx: &FlowContext{FlowID: 42, DB: q, Publisher: &cascadeFakePublisher{}},
+	}
+
+	waitingDone := make(chan error, 1)
+	go func() { waitingDone <- fw.SetStatus(context.Background(), database.FlowStatusWaiting) }()
+	<-q.entered
+
+	finishedDone := make(chan error, 1)
+	go func() { finishedDone <- fw.SetStatus(context.Background(), database.FlowStatusFinished) }()
+
+	select {
+	case <-finishedDone:
+		t.Fatal("the finished write did not wait for the in-flight waiting write")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(q.release)
+	require.NoError(t, <-waitingDone)
+	require.NoError(t, <-finishedDone)
+
+	q.mx.Lock()
+	defer q.mx.Unlock()
+	require.Len(t, q.statuses, 2)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusWaiting, database.FlowStatusFinished}, q.statuses)
+}
