@@ -277,16 +277,6 @@ type AnalystExecutorConfig struct {
 	Capability *CapabilityGuard
 }
 
-// analystToolset is the evidence a role may read. The split is the role's
-// definition: an analyst that can read everything stops being an analyst, and
-// the commander stays the only one that sees the whole picture.
-var analystToolset = map[string][]string{
-	TriageToolName:         {OpsContainersToolName, OpsSystemToolName, OpsLogsToolName, OpsExecToolName, K8sGetToolName},
-	LogAnalystToolName:     {OpsLogsToolName, OpsContainersToolName, K8sGetToolName},
-	MetricsAnalystToolName: {OpsSystemToolName, OpsContainersToolName, PromQueryToolName, K8sGetToolName},
-	ChangeAnalystToolName:  {OpsContainersToolName, OpsSystemToolName, OpsExecToolName, K8sGetToolName},
-}
-
 type FlowToolsExecutor interface {
 	SetUserID(userID int64)
 	SetFlowID(flowID int64)
@@ -870,12 +860,12 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 	ops := fte.newOpsTools()
 	if ops.IsAvailable() {
 		definitions = append(definitions,
-			registryDefinitions[OpsSystemToolName],
-			registryDefinitions[OpsContainersToolName],
-			registryDefinitions[OpsLogsToolName],
-			registryDefinitions[OpsBaselineToolName],
-			registryDefinitions[OpsDiffToolName],
-			registryDefinitions[OpsExecToolName],
+			targetScopedDefinition(registryDefinitions[OpsSystemToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsContainersToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsLogsToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsBaselineToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsDiffToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsExecToolName], ops.TargetIDs()),
 		)
 		handlers[OpsSystemToolName] = ops.HandleSystem
 		handlers[OpsContainersToolName] = ops.HandleContainers
@@ -946,14 +936,14 @@ func (fte *flowToolsExecutor) GetCommanderExecutor(cfg CommanderExecutorConfig) 
 	// with the tools that do not need a shell instead of refusing to start.
 	if ops := fte.newOpsTools(); ops.IsAvailable() {
 		definitions = append(definitions,
-			registryDefinitions[OpsContainersToolName],
-			registryDefinitions[OpsLogsToolName],
-			registryDefinitions[OpsSystemToolName],
-			registryDefinitions[OpsBaselineToolName],
-			registryDefinitions[OpsDiffToolName],
-			registryDefinitions[OpsExecToolName],
-			registryDefinitions[OpsWatchToolName],
-			registryDefinitions[OpsSandboxToolName],
+			targetScopedDefinition(registryDefinitions[OpsContainersToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsLogsToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsSystemToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsBaselineToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsDiffToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsExecToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsWatchToolName], ops.TargetIDs()),
+			targetScopedDefinition(registryDefinitions[OpsSandboxToolName], ops.TargetIDs()),
 		)
 		handlers[OpsContainersToolName] = ops.HandleContainers
 		handlers[OpsLogsToolName] = ops.HandleLogs
@@ -964,11 +954,11 @@ func (fte *flowToolsExecutor) GetCommanderExecutor(cfg CommanderExecutorConfig) 
 		handlers[OpsWatchToolName] = ops.HandleWatch
 		handlers[OpsSandboxToolName] = ops.HandleSandbox
 		if fte.capabilityEnforcing() {
-			definitions = append(definitions, registryDefinitions[OpsApplyToolName])
+			definitions = append(definitions, targetScopedDefinition(registryDefinitions[OpsApplyToolName], ops.TargetIDs()))
 			handlers[OpsApplyToolName] = ops.WithWrites(true).HandleApply
 		}
 		if ops.TraceAvailable() {
-			definitions = append(definitions, registryDefinitions[OpsTraceToolName])
+			definitions = append(definitions, targetScopedDefinition(registryDefinitions[OpsTraceToolName], ops.TargetIDs()))
 			handlers[OpsTraceToolName] = ops.HandleTrace
 		}
 	}
@@ -1053,9 +1043,14 @@ func (fte *flowToolsExecutor) GetAnalystExecutor(cfg AnalystExecutorConfig) (Con
 	if !ok {
 		return nil, fmt.Errorf("unknown analyst role %q", cfg.Role)
 	}
+	roleGuard, err := NewRoleGuard(cfg.Role)
+	if err != nil {
+		return nil, err
+	}
 
 	opsHandlers := map[string]ExecutorHandler{}
-	if ops := fte.newOpsTools(); ops.IsAvailable() {
+	ops := fte.newOpsTools()
+	if ops.IsAvailable() {
 		opsHandlers[OpsContainersToolName] = ops.HandleContainers
 		opsHandlers[OpsLogsToolName] = ops.HandleLogs
 		opsHandlers[OpsSystemToolName] = ops.HandleSystem
@@ -1082,7 +1077,7 @@ func (fte *flowToolsExecutor) GetAnalystExecutor(cfg AnalystExecutorConfig) (Con
 			}
 			return nil, fmt.Errorf("analyst role %q wants an unknown evidence tool %q", cfg.Role, name)
 		}
-		definitions = append(definitions, registryDefinitions[name])
+		definitions = append(definitions, targetScopedDefinition(registryDefinitions[name], ops.TargetIDs()))
 		handlers[name] = handler
 	}
 
@@ -1098,6 +1093,7 @@ func (fte *flowToolsExecutor) GetAnalystExecutor(cfg AnalystExecutorConfig) (Con
 	}
 
 	handlers = cfg.Capability.Apply(handlers, barriers)
+	handlers = roleGuard.Apply(handlers, barriers)
 
 	return &customExecutor{
 		userID:      fte.userID,

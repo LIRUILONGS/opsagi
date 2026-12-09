@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -23,6 +24,104 @@ import (
 // runtime has no tool for is not a source: the model would cite it and no one
 // could reproduce the excerpt.
 var evidenceSources = []string{"host", "containers", "logs", "metrics", "changes", "k8s"}
+
+// evidenceSourceAliases maps the names models actually send to the canonical
+// source enum. ops_* are tool names, not evidence sources: a model that has just
+// run ops_system writes that tool name into source, and refusing it bought a
+// correction round without making the evidence less true.
+var evidenceSourceAliases = map[string]string{
+	"host":           "host",
+	"ops_system":     "host",
+	"ops_exec":       "host",
+	"ops_sandbox":    "host",
+	"containers":     "containers",
+	"ops_containers": "containers",
+	"logs":           "logs",
+	"ops_logs":       "logs",
+	"metrics":        "metrics",
+	"changes":        "changes",
+	"k8s":            "k8s",
+}
+
+// evidenceSourceSchemaValues is what the schema advertises. It includes the
+// aliases as well as the canonical names, so a model that follows the schema
+// and one that follows its own tool names both pass the first attempt.
+func evidenceSourceSchemaValues() []string {
+	values := make([]string, 0, len(evidenceSourceAliases)+2)
+	values = append(values, evidenceSources...)
+	aliases := make([]string, 0, len(evidenceSourceAliases))
+	for alias := range evidenceSourceAliases {
+		if !slices.Contains(evidenceSources, alias) {
+			aliases = append(aliases, alias)
+		}
+	}
+	sort.Strings(aliases)
+	values = append(values, aliases...)
+	values = append(values, "host=ops_system")
+
+	return values
+}
+
+// evidenceSourceSchemaValuesForRole narrows the advertised source vocabulary
+// to the sources the given role can actually cite. A schema that advertises
+// metrics to a log analyst is an invitation to submit a finding its validator
+// will reject, spending a correction round on a choice the schema made.
+func evidenceSourceSchemaValuesForRole(role string) []string {
+	allowed := RoleAllowedEvidenceSources(role)
+	toolset := RoleToolset(role)
+	values := make([]string, 0, len(allowed)+len(evidenceSourceAliases)+1)
+	values = append(values, allowed...)
+
+	aliasTool := map[string]string{
+		"ops_system":     OpsSystemToolName,
+		"ops_exec":       OpsExecToolName,
+		"ops_sandbox":    OpsSandboxToolName,
+		"ops_containers": OpsContainersToolName,
+		"ops_logs":       OpsLogsToolName,
+	}
+	aliases := make([]string, 0, len(evidenceSourceAliases))
+	for alias, canonical := range evidenceSourceAliases {
+		if !slices.Contains(allowed, canonical) || slices.Contains(allowed, alias) {
+			continue
+		}
+		if tool, ok := aliasTool[alias]; ok && !slices.Contains(toolset, tool) {
+			continue
+		}
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	values = append(values, aliases...)
+
+	if slices.Contains(allowed, "host") && slices.Contains(toolset, OpsSystemToolName) {
+		values = append(values, "host=ops_system")
+	}
+
+	return values
+}
+
+// normalizeEvidenceSource accepts source=<canonical-or-alias>, key=value forms
+// and case differences. It returns the trimmed input unchanged when nothing
+// matches so the enum error still quotes what the model wrote.
+func normalizeEvidenceSource(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	value = strings.TrimPrefix(value, "source=")
+	value = strings.Trim(value, " \t\r\n\"'")
+
+	if canonical, ok := evidenceSourceAliases[value]; ok {
+		return canonical
+	}
+
+	if left, right, found := strings.Cut(value, "="); found {
+		left, right = strings.TrimSpace(left), strings.TrimSpace(right)
+		for _, candidate := range []string{left, right} {
+			if canonical, ok := evidenceSourceAliases[candidate]; ok {
+				return canonical
+			}
+		}
+	}
+
+	return strings.TrimSpace(raw)
+}
 
 // quotedFieldLimit caps a submitted value quoted back in an error message. Run a
 // diagnosis only once delivers its whole evidence array in one call, and an
@@ -53,9 +152,54 @@ var evidenceToolIDs = func() map[string]struct{} {
 
 type EvidenceItem struct {
 	Source    string `json:"source" jsonschema:"required,type=string" jsonschema_description:"证据来自哪一路：host=主机快照，containers=容器状态与重启次数，logs=容器或系统日志，metrics=指标，changes=发布与配置变更，k8s=集群对象"`
-	Query     string `json:"query" jsonschema:"required" jsonschema_description:"你实际调用的工具及其参数，必须以工具 id 开头（例如 ops_logs source=opslab-broken lines=200 或 ops_exec command=pg_locks container=opslab-db database=lockdb），别人靠它复现这条证据"`
+	Query     string `json:"query" jsonschema:"required" jsonschema_description:"你实际调用的工具及其参数，必须以工具 id 开头（例如 ops_logs source=opslab-broken lines=200 或 ops_exec command=pg_locks container=opslab-db database=lockdb），别人靠它复现这条证据；题目已给出的事实写成 fact:<id>，这种证据不可复现"`
 	Timestamp string `json:"timestamp" jsonschema:"required" jsonschema_description:"证据对应的时刻（RFC3339，或与告警同一时区的 HH:MM:SS），必须与告警时间对齐"`
 	Excerpt   string `json:"excerpt" jsonschema:"required" jsonschema_description:"工具返回的原文片段，可截断到 500 字以内；不要转述、不要改写、不要补全"`
+}
+
+// EvidenceItems requires a JSON array. A single string containing a serialized
+// array is the shape that used to slip through as one opaque excerpt; naming
+// the required item fields is what lets the model repair it in one round.
+type EvidenceItems []EvidenceItem
+
+func (items *EvidenceItems) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*items = nil
+
+		return nil
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		return fmt.Errorf("evidence 必须是数组（JSON array），每项含 source/query/timestamp/excerpt；收到的是长度为 %d 的字符串，不要先把整个数组编码成字符串", len([]rune(trimmed)))
+	}
+
+	var parsed []EvidenceItem
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
+	if err := decoder.Decode(&parsed); err != nil {
+		return fmt.Errorf("evidence 必须是数组，每项含 source/query/timestamp/excerpt：%w", err)
+	}
+	*items = EvidenceItems(parsed)
+
+	return nil
+}
+
+// IsFactQuery reports whether a query cites a fact supplied by the task rather
+// than a tool call. Such evidence is accepted, but it cannot be reproduced.
+func (e EvidenceItem) IsFactQuery() bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.Query)), "fact:")
+}
+
+func (items EvidenceItems) HasOnlyFactQueries() bool {
+	if len(items) == 0 {
+		return false
+	}
+	for _, item := range items {
+		if !item.IsFactQuery() {
+			return false
+		}
+	}
+
+	return true
 }
 
 type DiagnosisRecommendation struct {
@@ -64,9 +208,23 @@ type DiagnosisRecommendation struct {
 	Rollback string `json:"rollback" jsonschema:"required" jsonschema_description:"怎么撤销这次建议动作；无需撤销也要写「无需撤销」"`
 }
 
+// UnmarshalJSON accepts recommendation as an object or as a JSON string that
+// contains the object. Serialising the nested object is a model slip, not a
+// wrong recommendation, and unwrapping it here saves the whole call.
+func (r *DiagnosisRecommendation) UnmarshalJSON(data []byte) error {
+	type plain DiagnosisRecommendation
+	var parsed plain
+	if err := decodeNestedObject(data, &parsed); err != nil {
+		return fmt.Errorf("recommendation 必须是对象，含 action/risk/rollback：%w", err)
+	}
+	*r = DiagnosisRecommendation(parsed)
+
+	return nil
+}
+
 type Diagnosis struct {
 	RootCause      string                  `json:"root_cause" jsonschema:"required" jsonschema_description:"一句话根因：哪个组件、什么机制失效；不要复述现象，也不要写「可能是」"`
-	Evidence       []EvidenceItem          `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少两条能靠 query 复现的证据；结论里的每一句判断都要能追到其中一条"`
+	Evidence       EvidenceItems           `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少两条能靠 query 复现的证据；结论里的每一句判断都要能追到其中一条"`
 	Confidence     *float64                `json:"confidence" jsonschema:"type=number" jsonschema_description:"0 到 1 之间的置信度，诚实填写；0.4 分但写清还缺什么证据，比 0.9 分却是错的更有用"`
 	BlastRadius    string                  `json:"blast_radius" jsonschema:"required" jsonschema_description:"影响谁、多大范围、从哪一刻开始"`
 	Recommendation DiagnosisRecommendation `json:"recommendation" jsonschema:"required" jsonschema_description:"给人看的处置建议，不是你要执行的动作"`
@@ -88,44 +246,44 @@ type OptimizationResult struct {
 	MeasuredValue   *float64 `json:"measured_value,omitempty" jsonschema_description:"复测到的指标数值，单位与目标一致（目标写 200ms 就填毫秒数）。flow 声明了带数字的目标且 verdict 不是 unverified 时必填：这个数用来和目标做算术比较"`
 	TargetMet       *Bool    `json:"target_met,omitempty" jsonschema_description:"复测结果是否满足声明的目标。你判断，代码用 measured_value 与目标重算一遍并对照；两边不一致会被拒绝"`
 
-	Verdict    string         `json:"verdict" jsonschema:"required,type=string" jsonschema_description:"结论：improved=有可测量改善，no_measurable_effect=测过但没变化（这是合法结论），degraded=变差了，unverified=没有复测条件"`
-	Rollback   string         `json:"rollback" jsonschema:"required" jsonschema_description:"怎么把这次改动改回去；无需回滚也要写「无需回滚」"`
-	Evidence   []EvidenceItem `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少两条能靠 query 复现的证据：基线一条、结论一条"`
-	Confidence *float64       `json:"confidence" jsonschema:"type=number" jsonschema_description:"0 到 1 之间的置信度，按基线与复测的可信度给，不要按改动的自信程度给"`
-	Message    string         `json:"message,omitempty" jsonschema_description:"一句话交代这次优化的结论走向，写入性能记录"`
+	Verdict    string        `json:"verdict" jsonschema:"required,type=string" jsonschema_description:"结论：improved=有可测量改善，no_measurable_effect=测过但没变化（这是合法结论），degraded=变差了，unverified=没有复测条件"`
+	Rollback   string        `json:"rollback" jsonschema:"required" jsonschema_description:"怎么把这次改动改回去；无需回滚也要写「无需回滚」"`
+	Evidence   EvidenceItems `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少两条能靠 query 复现的证据：基线一条、结论一条"`
+	Confidence *float64      `json:"confidence" jsonschema:"type=number" jsonschema_description:"0 到 1 之间的置信度，按基线与复测的可信度给，不要按改动的自信程度给"`
+	Message    string        `json:"message,omitempty" jsonschema_description:"一句话交代这次优化的结论走向，写入性能记录"`
 }
 
 type TriageResult struct {
-	Severity     string         `json:"severity" jsonschema:"required,type=string" jsonschema_description:"分级：critical / high / medium / low / info"`
-	BlastRadius  string         `json:"blast_radius" jsonschema:"required" jsonschema_description:"影响谁、多大范围、从哪一刻开始"`
-	KnownPattern *Bool          `json:"known_pattern" jsonschema:"type=boolean" jsonschema_description:"是否命中已知故障模式；命中时在 result 里写出模式名或历史事故号"`
-	Result       string         `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：判断、依据、还缺什么。这段文字是事故指挥唯一能看到的内容"`
-	Evidence     []EvidenceItem `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
-	Message      string         `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
+	Severity     string        `json:"severity" jsonschema:"required,type=string" jsonschema_description:"分级：critical / high / medium / low / info"`
+	BlastRadius  string        `json:"blast_radius" jsonschema:"required" jsonschema_description:"影响谁、多大范围、从哪一刻开始"`
+	KnownPattern *Bool         `json:"known_pattern" jsonschema:"type=boolean" jsonschema_description:"是否命中已知故障模式；命中时在 result 里写出模式名或历史事故号"`
+	Result       string        `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：判断、依据、还缺什么。这段文字是事故指挥唯一能看到的内容"`
+	Evidence     EvidenceItems `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
+	Message      string        `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
 }
 
 type LogFinding struct {
-	Pattern  string         `json:"pattern" jsonschema:"required" jsonschema_description:"错误模式：正则可直接匹配的原文特征，而不是「报错很多」这类概括"`
-	Onset    string         `json:"onset" jsonschema:"required" jsonschema_description:"这个错误模式首次出现的时刻，必须与告警时间对齐"`
-	Result   string         `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：查了哪些日志、模式是什么、首次出现时间、与告警的先后关系"`
-	Evidence []EvidenceItem `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
-	Message  string         `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
+	Pattern  string        `json:"pattern" jsonschema:"required" jsonschema_description:"错误模式：正则可直接匹配的原文特征，而不是「报错很多」这类概括"`
+	Onset    string        `json:"onset" jsonschema:"required" jsonschema_description:"这个错误模式首次出现的时刻，必须与告警时间对齐"`
+	Result   string        `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：查了哪些日志、模式是什么、首次出现时间、与告警的先后关系"`
+	Evidence EvidenceItems `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
+	Message  string        `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
 }
 
 type MetricFinding struct {
-	Metric   string         `json:"metric" jsonschema:"required" jsonschema_description:"指标名与标签，例如 container_memory_working_set_bytes{pod=\"payments-api\"}"`
-	Onset    string         `json:"onset" jsonschema:"required" jsonschema_description:"拐点时刻（数值开始异常的那一点），不是发现异常的时刻"`
-	Result   string         `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：查了哪些指标、拐点前后数值、与告警的先后关系"`
-	Evidence []EvidenceItem `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
-	Message  string         `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
+	Metric   string        `json:"metric" jsonschema:"required" jsonschema_description:"指标名与标签，例如 container_memory_working_set_bytes{pod=\"payments-api\"}"`
+	Onset    string        `json:"onset" jsonschema:"required" jsonschema_description:"拐点时刻（数值开始异常的那一点），不是发现异常的时刻"`
+	Result   string        `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：查了哪些指标、拐点前后数值、与告警的先后关系"`
+	Evidence EvidenceItems `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
+	Message  string        `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
 }
 
 type ChangeFinding struct {
-	Change   string         `json:"change" jsonschema:"required" jsonschema_description:"谁在什么时候改了什么：发布版本、配置项、依赖升级或扩缩容"`
-	Onset    string         `json:"onset" jsonschema:"required" jsonschema_description:"变更生效时刻；与告警时间的间隔要写进 result"`
-	Result   string         `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：查了哪些变更记录、时间线、与告警的先后关系"`
-	Evidence []EvidenceItem `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
-	Message  string         `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
+	Change   string        `json:"change" jsonschema:"required" jsonschema_description:"谁在什么时候改了什么：发布版本、配置项、依赖升级或扩缩容"`
+	Onset    string        `json:"onset" jsonschema:"required" jsonschema_description:"变更生效时刻；与告警时间的间隔要写进 result"`
+	Result   string        `json:"result" jsonschema:"required" jsonschema_description:"完整技术报告：查了哪些变更记录、时间线、与告警的先后关系"`
+	Evidence EvidenceItems `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少一条能靠 query 复现的证据"`
+	Message  string        `json:"message,omitempty" jsonschema_description:"一句话交给事故指挥"`
 }
 
 func (d Diagnosis) Validate() error {
@@ -217,7 +375,32 @@ func validateFindingBody(role string, allowed []string, result string, evidence 
 	if err := validateEvidence(evidence, 1); err != nil {
 		return err
 	}
+	if guard, err := NewRoleGuard(findingRoleName(role)); err == nil {
+		for i, item := range evidence {
+			if !guard.AllowsEvidenceSource(item.Source) {
+				return fmt.Errorf(
+					"evidence[%d].source=%q 不在 %s 允许的来源里：%s。只改这一条，同一次调用里的其余字段原样保留",
+					i, item.Source, guard.Role(), strings.Join(RoleAllowedEvidenceSources(guard.Role()), " / "),
+				)
+			}
+		}
+	}
 	return validateCitedTools(role, allowed, evidence)
+}
+
+func findingRoleName(role string) string {
+	switch role {
+	case "triage":
+		return TriageToolName
+	case "log":
+		return LogAnalystToolName
+	case "metric":
+		return MetricsAnalystToolName
+	case "change":
+		return ChangeAnalystToolName
+	default:
+		return role
+	}
 }
 
 // validateCitedTools holds a specialist to the tools its role has: a finding
@@ -226,6 +409,9 @@ func validateFindingBody(role string, allowed []string, result string, evidence 
 // have tested.
 func validateCitedTools(role string, allowed []string, evidence []EvidenceItem) error {
 	for i, item := range evidence {
+		if item.IsFactQuery() {
+			continue
+		}
 		cited := citedTools(item.Query)
 		if len(cited) == 0 {
 			return fmt.Errorf(
@@ -252,15 +438,56 @@ func validateCitedTools(role string, allowed []string, evidence []EvidenceItem) 
 // paragraph about one.
 func validateCitedToolNames(evidence []EvidenceItem) error {
 	for i, item := range evidence {
+		if item.IsFactQuery() {
+			continue
+		}
 		if len(citedTools(item.Query)) == 0 {
+			// Name the ids instead of describing them. A flow died here because
+			// the analyst wrote "metrics_analyst start=-6h ..." — its own role,
+			// not a tool — and the refusal only said "以工具 id 开头", so every
+			// retry reproduced the same mistake until the chain hit its limit.
+			// Quoting the role confusion and the concrete ids turns that into a
+			// correction it can make.
 			return fmt.Errorf(
-				"evidence[%d].query 没有点名工具（原文：%s）：写成“工具 id 加参数”，例如 ops_logs source=<容器名>；现在只有一句叙述，没法核对它是谁取的。只改这一条，同一次调用里的其余字段原样保留",
-				i, quoteField(item.Query),
+				"evidence[%d].query 没有点名工具（原文：%s）：以工具 id 开头，例如 ops_logs source=<容器名>、prom_query metric=<指标名>；角色名（如 metrics_analyst、log_analyst）不是工具 id。可用的工具 id 是 %s。只改这一条，同一次调用里的其余字段原样保留",
+				i, quoteField(item.Query), strings.Join(sortedEvidenceToolIDs(), " / "),
 			)
 		}
 	}
 
 	return nil
+}
+
+// sortedEvidenceToolIDs is the key list of evidenceToolIDs in a stable order, so
+// a refusal quotes the same ids in the same order every time instead of following
+// Go's map iteration.
+func sortedEvidenceToolIDs() []string {
+	ids := make([]string, 0, len(evidenceToolIDs))
+	for id := range evidenceToolIDs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// sortedEvidenceToolIDsForRole is the role-scoped form of the same list. The
+// exit schema is read by one role, so its examples must name only tools that
+// role can run; the commander sees the union because it may quote any analyst.
+func sortedEvidenceToolIDsForRole(role string) []string {
+	allowed := RoleToolset(role)
+	if len(allowed) == 0 {
+		return sortedEvidenceToolIDs()
+	}
+
+	ids := make([]string, 0, len(allowed))
+	for id := range evidenceToolIDs {
+		if slices.Contains(allowed, id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+
+	return ids
 }
 
 // citedTools lists the tool ids a query names, in the order they appear.
@@ -303,11 +530,15 @@ func validateEvidence(evidence []EvidenceItem, want int) error {
 		return fmt.Errorf("evidence 只有 %d 条，至少 %d 条：每条要能在同名 source 上用 query 复现", len(evidence), want)
 	}
 	for i, item := range evidence {
-		if err := validateEnum(fmt.Sprintf("evidence[%d].source", i), item.Source, evidenceSources); err != nil {
+		evidence[i].Source = normalizeEvidenceSource(item.Source)
+		if err := validateEnum(fmt.Sprintf("evidence[%d].source", i), evidence[i].Source, evidenceSources); err != nil {
 			return err
 		}
 		if strings.TrimSpace(item.Query) == "" {
 			return fmt.Errorf("evidence[%d].query 为空：写你实际调用的工具和参数；只改这一条，同一次调用里的其余字段原样保留", i)
+		}
+		if item.IsFactQuery() && factQueryID(item.Query) == "" {
+			return fmt.Errorf("evidence[%d].query=%q 缺少事实 id：fact:<id> 里的 <id> 不能为空；只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Query))
 		}
 		if strings.TrimSpace(item.Timestamp) == "" {
 			return fmt.Errorf("evidence[%d].timestamp 为空：写证据对应的时刻，与告警时间对齐；只改这一条，同一次调用里的其余字段原样保留", i)
@@ -320,8 +551,46 @@ func validateEvidence(evidence []EvidenceItem, want int) error {
 	return nil
 }
 
+func factQueryID(query string) string {
+	trimmed := strings.TrimSpace(query)
+	if len(trimmed) < len("fact:") || !strings.EqualFold(trimmed[:len("fact:")], "fact:") {
+		return ""
+	}
+
+	return strings.TrimSpace(trimmed[len("fact:"):])
+}
+
+var riskLevels = []string{"low", "medium", "high", "unknown"}
+
+// validateRisk accepts a level prefix and keeps the explanation that follows
+// it: "low — restarting a single worker" is a valid risk statement, and
+// refusing the whole sentence cost two scenarios without making the advice
+// safer. A bare level is still the common case.
 func validateRisk(risk string) error {
-	return validateEnum("recommendation.risk", risk, []string{"low", "medium", "high", "unknown"})
+	trimmed := strings.TrimSpace(risk)
+	lower := strings.ToLower(trimmed)
+	for _, level := range riskLevels {
+		if lower == level {
+			return nil
+		}
+		if strings.HasPrefix(lower, level) && riskPrefixBoundary(lower[len(level):]) {
+			return nil
+		}
+	}
+
+	return validateEnum("recommendation.risk", risk, riskLevels)
+}
+
+func riskPrefixBoundary(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	r := []rune(rest)[0]
+	if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' {
+		return false
+	}
+
+	return true
 }
 
 // validateEnum reports an out-of-set value together with the set itself, so the

@@ -129,10 +129,23 @@ type customExecutor struct {
 	containerMX sync.Mutex
 	containerID int64
 
+	failureOnce sync.Once
+	failures    *FieldFailureBreaker
+
 	definitions []llms.FunctionDefinition
 	handlers    map[string]ExecutorHandler
 	barriers    map[string]struct{}
 	summarizer  SummarizeHandler
+}
+
+func (ce *customExecutor) failureBreaker() *FieldFailureBreaker {
+	ce.failureOnce.Do(func() {
+		if ce.failures == nil {
+			ce.failures = NewFieldFailureBreaker()
+		}
+	})
+
+	return ce.failures
 }
 
 // recordToolActivity mirrors what an agent did into the flow's terminal log: the
@@ -472,6 +485,21 @@ func (ce *customExecutor) Execute(
 				return reason, resultFormat, nil
 			}
 
+			field, count, tripped := ce.failureBreaker().Record(name, err)
+			if tripped {
+				answer := fieldFailureAnswer(name, field, count, err)
+				if logErr := ce.tclp.UpdateLogFailed(persistCtx, tcID, answer, durationDelta); logErr != nil {
+					obs.LogErrorOrCancel(logger, logErr, "failed to record a tripped field breaker")
+				} else {
+					closeRow()
+				}
+				if telemetryName(name) {
+					ce.recordToolActivity(persistCtx, name, args, "熔断："+answer)
+				}
+
+				return answer, resultFormat, nil
+			}
+
 			failureResult := fmt.Sprintf("failed to execute handler: %s", err.Error())
 			if logErr := ce.tclp.UpdateLogFailed(persistCtx, tcID, failureResult, durationDelta); logErr != nil {
 				obs.LogErrorOrCancel(logger, logErr, "failed to record a failed tool call")
@@ -480,6 +508,8 @@ func (ce *customExecutor) Execute(
 			}
 			return "", resultFormat, fmt.Errorf("failed to execute handler: %w", err)
 		}
+
+		ce.failureBreaker().Reset(name)
 
 		result = database.SanitizeUTF8(result)
 		allowSummarize := slices.Contains(allowedSummarizingToolsResult, name)

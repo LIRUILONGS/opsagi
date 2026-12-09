@@ -283,7 +283,7 @@ func TestArgs_SubtaskPatch_NamesTheOperationItRefusesAndWhy(t *testing.T) {
 		{
 			name:    "modify without title or description",
 			ops:     []SubtaskOperation{{Op: SubtaskOpModify, ID: &id}},
-			wantErr: "operation 0: modify requires at least title or description",
+			wantErr: "operation 0: modify requires at least one of title, description, mode, assigned_to or expected_signal",
 		},
 		{
 			name: "reorder with id",
@@ -1398,9 +1398,10 @@ func planOf(entries int) []SubtaskInfo {
 
 func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *testing.T) {
 	tests := []struct {
-		name     string
-		subtasks []SubtaskInfo
-		wantErr  string
+		name           string
+		subtasks       []SubtaskInfo
+		wantErr        string
+		wantAssignedTo string
 	}{
 		{
 			name: "a complete plan",
@@ -1448,13 +1449,13 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 			wantErr:  "不是可用的执行者",
 		},
 		{
-			name: "a lock hypothesis handed to the log analyst, which cannot run ops_exec",
+			name: "a lock hypothesis handed to the log analyst is reassigned to a role that can run ops_exec",
 			subtasks: []SubtaskInfo{{
 				Mode: PlanModeDiagnosis, Title: "锁竞争", AssignedTo: "log_analyst",
 				Description:    "如果 lock competition 是原因，pg_locks / pg_stat_activity 的实时读数应显示有锁等待关系",
 				ExpectedSignal: "pg_locks 里 granted=false 的行",
 			}},
-			wantErr: "工具表里没有 ops_exec",
+			wantAssignedTo: "triage",
 		},
 		{
 			name: "the same lock hypothesis handed to a role that does hold ops_exec",
@@ -1495,6 +1496,12 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 				t.Errorf("refusal %q does not say %q", err, tc.wantErr)
 			}
 		})
+		if tc.wantAssignedTo != "" && tc.subtasks[0].AssignedTo != tc.wantAssignedTo {
+			t.Errorf("assigned_to = %q, want %q", tc.subtasks[0].AssignedTo, tc.wantAssignedTo)
+		}
+		if tc.wantAssignedTo != "" && !strings.Contains(tc.subtasks[0].Description, "已自动改派") {
+			t.Errorf("the plan does not record the reassignment reason: %q", tc.subtasks[0].Description)
+		}
 	}
 }
 

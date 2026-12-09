@@ -8,6 +8,7 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"github.com/vxcontrol/langchaingo/llms"
+	"github.com/wk8/go-ordered-map/v2"
 )
 
 const (
@@ -186,6 +187,96 @@ func opsExecParameters() any {
 		command.Enum = append(command.Enum, id)
 	}
 	return schema
+}
+
+// targetScopedDefinition returns a copy of a tool definition whose target
+// property enumerates the hosts this deployment actually has. The registry
+// schema is process-wide, but TargetIDs is per configuration, so a definition
+// is never mutated in place.
+func targetScopedDefinition(definition llms.FunctionDefinition, ids []string) llms.FunctionDefinition {
+	if len(ids) == 0 {
+		return definition
+	}
+
+	schema, ok := definition.Parameters.(*jsonschema.Schema)
+	if !ok || schema.Properties == nil {
+		return definition
+	}
+	target, ok := schema.Properties.Get("target")
+	if !ok {
+		return definition
+	}
+
+	clonedSchema := *schema
+	clonedSchema.Properties = orderedmap.New[string, *jsonschema.Schema]()
+	for pair := schema.Properties.Oldest(); pair != nil; pair = pair.Next() {
+		if pair.Key != "target" {
+			clonedSchema.Properties.Set(pair.Key, pair.Value)
+			continue
+		}
+
+		clonedTarget := *target
+		clonedTarget.Enum = make([]any, 0, len(ids))
+		for _, id := range ids {
+			clonedTarget.Enum = append(clonedTarget.Enum, id)
+		}
+		clonedTarget.Examples = nil
+		clonedSchema.Properties.Set(pair.Key, &clonedTarget)
+	}
+
+	definition.Parameters = &clonedSchema
+
+	return definition
+}
+
+// applyEvidenceSchemaHints puts the accepted source and query vocabulary into
+// the exit schemas. Runtime validation still normalises aliases; the schema is
+// what stops the first invalid attempt from being spent at all.
+func applyEvidenceSchemaHints() {
+	rolesByExit := map[string]string{
+		DiagnosisToolName:          CommanderRoleName,
+		OptimizationResultToolName: CommanderRoleName,
+		TriageResultToolName:       TriageToolName,
+		LogFindingToolName:         LogAnalystToolName,
+		MetricFindingToolName:      MetricsAnalystToolName,
+		ChangeFindingToolName:      ChangeAnalystToolName,
+	}
+
+	for name, role := range rolesByExit {
+		definition, ok := registryDefinitions[name]
+		if !ok {
+			continue
+		}
+		schema, ok := definition.Parameters.(*jsonschema.Schema)
+		if !ok || schema.Properties == nil {
+			continue
+		}
+		evidence, ok := schema.Properties.Get("evidence")
+		if !ok || evidence.Items == nil || evidence.Items.Properties == nil {
+			continue
+		}
+		toolIDs := sortedEvidenceToolIDsForRole(role)
+		queryExamples := append(append([]string(nil), toolIDs...), "fact:<id>")
+		sourceValues := evidenceSourceSchemaValuesForRole(role)
+		if source, ok := evidence.Items.Properties.Get("source"); ok {
+			source.Enum = make([]any, 0, len(sourceValues))
+			for _, value := range sourceValues {
+				source.Enum = append(source.Enum, value)
+			}
+		}
+		if query, ok := evidence.Items.Properties.Get("query"); ok {
+			query.Examples = make([]any, 0, len(queryExamples))
+			for _, value := range queryExamples {
+				query.Examples = append(query.Examples, value)
+			}
+			query.Description += " 可用的工具 id 有 " + strings.Join(toolIDs, " / ") +
+				"；题目已给出的事实写成 fact:<id>，这种证据不可复现。"
+		}
+	}
+}
+
+func init() {
+	applyEvidenceSchemaHints()
 }
 
 // A rendered browser page routinely exceeds the result size limit; a tool off this list hands it over whole.
@@ -447,7 +538,7 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	},
 	OpsLogsToolName: {
 		Name: OpsLogsToolName,
-		Description: "读取目标主机的日志尾部。source 填容器名时读取该容器的 docker logs；source 留空时读取最近 30 分钟的系统错误日志（journalctl -p err）。" +
+		Description: "读取目标主机的日志尾部。source 只能填容器名，读取该容器的 docker logs；source 留空时读取最近 30 分钟的系统错误日志（journalctl -p err）。不支持 systemd 单元、通配符或日志路径。" +
 			"日志通常是定位根因最直接的证据，优先用它确认报错文本与时间点。",
 		Parameters: reflector.Reflect(&OpsLogsArgs{}),
 	},

@@ -19,13 +19,13 @@ import (
 // resolved from OPSAGI_TARGETS; an unknown id is answered with the list of
 // configured ids rather than a connection error.
 type OpsTargetArgs struct {
-	Target string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 }
 
 // OpsLogsArgs narrows a log query to one container or systemd unit.
 type OpsLogsArgs struct {
 	Target string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机"`
-	Source string `json:"source,omitempty" jsonschema:"description=容器名或 systemd 单元名；留空读取系统错误日志,example=nginx"`
+	Source string `json:"source,omitempty" jsonschema:"description=容器名；留空读取最近 30 分钟的系统错误日志。只支持容器名，不支持 systemd 单元、通配符或日志路径,example=nginx"`
 	Lines  int    `json:"lines,omitempty" jsonschema:"description=返回最近多少行，默认 100，上限 500；单次结果约 8KB，超出时只保留末尾并在开头写明总行数,example=100"`
 }
 
@@ -167,28 +167,68 @@ func (o *opsTools) Samples() *baselineSamples {
 
 // TargetIDs lists the configured targets, sorted, so a prompt can name the ids
 // a model may pass as `target` instead of leaving it to guess.
-func (o *opsTools) TargetIDs() []string { return o.order }
+func (o *opsTools) TargetIDs() []string {
+	if len(o.order) > 0 {
+		return append([]string(nil), o.order...)
+	}
+	if len(o.targets) == 0 {
+		return nil
+	}
+
+	ids := make([]string, 0, len(o.targets))
+	for id := range o.targets {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	return ids
+}
+
+func (o *opsTools) defaultTarget() (opsremote.Target, bool) {
+	ids := o.TargetIDs()
+	if len(ids) == 0 {
+		return opsremote.Target{}, false
+	}
+
+	target, ok := o.targets[ids[0]]
+
+	return target, ok
+}
 
 func (o *opsTools) resolve(id string) (opsremote.Target, error) {
 	if len(o.targets) == 0 {
 		return opsremote.Target{}, fmt.Errorf("未配置任何运维目标主机（OPSAGI_TARGETS 为空）")
 	}
 	if id == "" {
-		return o.targets[o.order[0]], nil
+		if target, ok := o.defaultTarget(); ok {
+			return target, nil
+		}
+
+		return opsremote.Target{}, fmt.Errorf("未配置任何运维目标主机（OPSAGI_TARGETS 为空）")
 	}
 	if target, ok := o.targets[id]; ok {
 		return target, nil
 	}
 	// A model that has read an address out of the task names the address, not
 	// the id the operator gave the host; both name one machine.
-	for _, alias := range o.order {
+	for _, alias := range o.TargetIDs() {
 		target := o.targets[alias]
 		if target.Host == id {
 			return target, nil
 		}
 	}
 
-	return opsremote.Target{}, fmt.Errorf("未知的目标主机 %q，可用目标：%s", id, strings.Join(o.order, ", "))
+	// A single-host deployment has only one possible answer. Falling back with
+	// a warn keeps a model that repeated an old example name from losing the
+	// whole chain, while the warning still records the mistake.
+	if ids := o.TargetIDs(); len(ids) == 1 {
+		logrus.WithFields(logrus.Fields{"target": id, "fallback": ids[0]}).
+			Warn("unknown ops target; falling back to the only configured target")
+
+		return o.targets[ids[0]], nil
+	}
+
+	return opsremote.Target{}, fmt.Errorf("未知的目标主机 %q，可用目标：%s", id, strings.Join(o.TargetIDs(), ", "))
 }
 
 func (o *opsTools) dial(ctx context.Context, args json.RawMessage) (*opsremote.Client, opsremote.Target, error) {
@@ -244,7 +284,7 @@ func (o *opsTools) HandleSystem(ctx context.Context, name string, args json.RawM
 // filter exists so a count comes from the tool: a model that counts rows by eye
 // gets the number wrong on a list of fifty.
 type OpsContainersArgs struct {
-	Target string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Filter string `json:"filter,omitempty" jsonschema:"description=只看名字里包含这段文字的容器（子串匹配，不是正则）,example=seal-engraver-"`
 }
 
@@ -306,21 +346,22 @@ func (o *opsTools) HandleLogs(ctx context.Context, name string, args json.RawMes
 		return formatLogs(target, "系统错误日志（最近 30 分钟）", res), nil
 	}
 
-	if !opsremote.ValidName(parsed.Source) {
-		return "", fmt.Errorf("非法的日志来源 %q：只允许字母、数字、下划线、点和短横线", parsed.Source)
+	source := strings.TrimSpace(parsed.Source)
+	if !opsremote.ValidName(source) {
+		return "", fmt.Errorf("非法的日志来源 %q：source 只能是容器名（字母、数字、下划线、点、短横线），不能包含空白、引号、通配符或 shell 元字符；要读系统错误日志请留空 source", parsed.Source)
 	}
 
-	res, err := client.ContainerLogs(ctx, parsed.Source, lines)
+	res, err := client.ContainerLogs(ctx, source, lines)
 	if err != nil {
-		return "", fmt.Errorf("读取 %s 的日志失败：%w", parsed.Source, err)
+		return "", fmt.Errorf("读取 %s 的日志失败：%w", source, err)
 	}
-	return formatLogs(target, "容器 "+parsed.Source+" 日志", res), nil
+	return formatLogs(target, "容器 "+source+" 日志", res), nil
 }
 
 // OpsExecArgs runs one entry of the read-only command catalogue. The agent picks
 // the entry and its arguments; the command line itself comes from the catalogue.
 type OpsExecArgs struct {
-	Target    string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target    string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Command   string `json:"command" jsonschema:"description=只读命令 ID，取值见工具描述；不接受自由文本,example=listen_ports"`
 	Unit      string `json:"unit,omitempty" jsonschema:"description=systemd 单元名，unit_status 与 unit_logs 必填,example=nginx.service"`
 	Container string `json:"container,omitempty" jsonschema:"description=容器名，docker_inspect 必填,example=opslab-broken"`
@@ -344,7 +385,7 @@ func (o *opsTools) HandleExec(ctx context.Context, name string, args json.RawMes
 
 	// Rendered before dialing: an unknown id or a value carrying a shell is a
 	// mistake the model can fix, and a 20s connection timeout teaches it nothing.
-	command, err := opsremote.Render(parsed.Command, execArgs)
+	command, err := renderExecCommand(parsed.Command, execArgs)
 	if err != nil {
 		return "", err
 	}
@@ -380,7 +421,7 @@ func (o *opsTools) HandleExec(ctx context.Context, name string, args json.RawMes
 // for a command: the model names what to fix, and the text that runs on the host
 // comes from opsremote's fixed templates.
 type OpsApplyArgs struct {
-	Target    string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target    string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Action    string `json:"action" jsonschema:"description=写操作 ID，只能是 unit_restart、container_restart、config_restore、disk_cleanup、k8s_rollout_restart 之一,example=container_restart"`
 	Unit      string `json:"unit,omitempty" jsonschema:"description=systemd 单元名，unit_restart 必填,example=nginx.service"`
 	Container string `json:"container,omitempty" jsonschema:"description=容器名，container_restart 必填,example=opslab-broken"`
@@ -421,7 +462,7 @@ func (o *opsTools) HandleApply(ctx context.Context, name string, args json.RawMe
 		return "", fmt.Errorf("未知的写操作 %q，可用操作：%s", parsed.Action, strings.Join(opsremote.ActionIDs(), ", "))
 	}
 
-	command, instance, err := opsremote.RenderAction(parsed.Action, applyArgs(parsed))
+	command, instance, err := renderApplyCommand(parsed.Action, applyArgs(parsed))
 	if err != nil {
 		return "", err
 	}
@@ -599,7 +640,7 @@ func applyArgs(args OpsApplyArgs) map[string]string {
 // script is free text: the guarantee is the container it runs in, not a list of
 // permitted commands.
 type OpsSandboxArgs struct {
-	Target  string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target  string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Script  string `json:"script" jsonschema:"description=在采集容器里执行的 shell 脚本。容器只读、无网络、无特权；宿主机的进程与网络要通过 /host/proc/<pid> 读，例如 /host/proc/1/net/tcp。脚本走 stdin，不经过目标机的 shell,example=cat /host/proc/pressure/io"`
 	Image   string `json:"image,omitempty" jsonschema:"description=容器镜像，由你决定：要装工具就选一个有包管理器的（debian/ubuntu 用 apt、alpine 用 apk）。留空用 debian:latest；目标机上没有而操作员没放开拉取时，报错里会列出目标机上已有的镜像,example=alpine:latest"`
 	Mode    string `json:"mode,omitempty" jsonschema:"description=容器形状：probe（默认，无网络且只读根文件系统，只能读）或 workshop（可写自己的容器层、允许出网，用来装你要的工具——宿主机仍然只读）。workshop 需要操作员放开出网,example=probe"`
@@ -615,20 +656,16 @@ func (o *opsTools) HandleSandbox(ctx context.Context, name string, args json.Raw
 		return "", fmt.Errorf("缺少 script：要执行的只读脚本")
 	}
 
-	image, err := opsremote.ValidateSandboxImage(parsed.Image)
+	mode := opsremote.SandboxMode(parsed.Mode)
+	// Refuse everything that can be decided without the host before dialling:
+	// an invalid shape used to be caught only while building the command line,
+	// after an image had already been pulled for a box that could never run.
+	image, err := opsremote.PreflightSandbox(parsed.Image, mode, opsremote.SandboxCapabilities{
+		Network: o.sandboxNetwork,
+		Pull:    o.sandboxPull,
+	})
 	if err != nil {
 		return "", Refuse("%s", err.Error())
-	}
-
-	mode := opsremote.SandboxMode(parsed.Mode)
-	// Refuse an unknown shape before dialling: the check used to happen when the
-	// command line was built, which is after EnsureSandboxImage had already pulled
-	// an image onto the host for a box that would never run.
-	if err := opsremote.ValidateSandboxMode(mode); err != nil {
-		return "", Refuse("%s", err.Error())
-	}
-	if mode == opsremote.SandboxModeWorkshop && !o.sandboxNetwork {
-		return "", Refuse("作业形状需要出网，而操作员没有放开（OPSAGI_SANDBOX_NETWORK=false）：用 ask 申请安装，或继续用 probe 形状")
 	}
 
 	client, target, err := o.dial(ctx, args)
@@ -678,7 +715,7 @@ const maxSandboxTimeout = 300 * time.Second
 // program is a constant in opsremote: what the model chooses is which question
 // to ask the kernel, never the code that runs with BPF capabilities.
 type OpsTraceArgs struct {
-	Target  string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target  string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Script  string `json:"script" jsonschema:"description=要跑的 eBPF 程序 ID（目录见工具说明）,example=runqlat"`
 	Seconds int    `json:"seconds,omitempty" jsonschema:"description=采样窗口秒数，3 到 30，默认 10,example=10"`
 	Image   string `json:"image,omitempty" jsonschema:"description=带 bpftrace 的镜像，留空用操作员配置的 OPSAGI_BPF_IMAGE,example=debian:bookworm"`
@@ -752,7 +789,7 @@ const traceOverhead = 60 * time.Second
 // is a catalogue id, not a shell line: what the model chooses is which evidence
 // and how often, never what gets executed.
 type OpsWatchArgs struct {
-	Target    string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机,example=lab"`
+	Target    string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Command   string `json:"command" jsonschema:"description=要重复采样的只读命令 ID（与 ops_exec 同一套目录）,example=mysql_connections"`
 	Container string `json:"container,omitempty" jsonschema:"description=命令需要的容器名,example=wp-db"`
 	Database  string `json:"database,omitempty" jsonschema:"description=命令需要的库名（Postgres 命令用）,example=orders"`
@@ -771,7 +808,7 @@ func (o *opsTools) HandleWatch(ctx context.Context, name string, args json.RawMe
 		return "", fmt.Errorf("解析参数失败：%w", err)
 	}
 
-	command, err := opsremote.RenderWatch(parsed.Command, catalogueArgsOf(parsed), parsed.Samples, parsed.Interval)
+	command, err := renderWatchCommand(parsed.Command, catalogueArgsOf(parsed), parsed.Samples, parsed.Interval)
 	if err != nil {
 		return "", Refuse("%s", err.Error())
 	}
@@ -1051,6 +1088,9 @@ func formatSystem(target opsremote.Target, snap opsremote.SystemSnapshot) string
 	fmt.Fprintf(&b, "内存：已用 %d MB / 共 %d MB（%.0f%%），Swap 已用 %d MB / 共 %d MB\n",
 		snap.Memory.TotalMB-snap.Memory.AvailableMB, snap.Memory.TotalMB,
 		snap.Memory.PercentUsed(), snap.Memory.SwapUsedMB, snap.Memory.SwapTotalMB)
+	if snap.MemoryError != "" {
+		fmt.Fprintf(&b, "内存采集失败：%s\n", snap.MemoryError)
+	}
 
 	b.WriteString("\n磁盘：\n")
 	for _, fs := range snap.Filesystems {
@@ -1107,6 +1147,9 @@ func formatContainers(target opsremote.Target, all, shown []opsremote.Container,
 		anomaly := containerAnomaly(c)
 		fmt.Fprintf(&b, "  容器 %s：状态=%s 重启=%d 次 退出码=%d 镜像=%s%s\n",
 			c.Name, c.State, c.RestartCount, c.ExitCode, c.Image, anomaly)
+		if c.StateError != "" {
+			fmt.Fprintf(&b, "    状态错误：%s\n", c.StateError)
+		}
 	}
 
 	if len(failedUnits) > 0 {
@@ -1197,6 +1240,121 @@ func formatExec(target opsremote.Target, label string, res opsremote.Result) str
 	}
 
 	return b.String() + body
+}
+
+// validResourceName accepts systemd unit names, log paths and wildcards while
+// refusing whitespace and shell metacharacters. opsremote's older validator
+// predates user@1000.service and var/log/containers; the relaxed check here is
+// the one callers can rely on, and the value is shell-quoted before use.
+func validResourceName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || len(trimmed) > 255 {
+		return false
+	}
+
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+		switch r {
+		case ' ', '\t', '\n', '\r', '"', '\'', '`', '$', ';', '&', '|', '<', '>', '(', ')', '{', '}', '[', ']', '\\', '!', '#':
+			return false
+		}
+	}
+
+	return true
+}
+
+// shellQuote wraps a value in single quotes so every shell metacharacter is
+// literal. Only called for names validResourceName has already accepted.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// relaxedCatalogArgs replaces a ParamName that opsremote would reject but
+// validResourceName accepts with a sentinel, then returns the shell-quoted
+// replacements to apply after rendering.
+func relaxedCatalogArgs(params []opsremote.Param, args map[string]string) (map[string]string, map[string]string) {
+	rewritten := make(map[string]string, len(args))
+	for key, value := range args {
+		rewritten[key] = value
+	}
+
+	replacements := make(map[string]string)
+	for i, param := range params {
+		if param.Kind != opsremote.ParamName {
+			continue
+		}
+		raw := strings.TrimSpace(args[param.Template])
+		if raw == "" || opsremote.ValidName(raw) || !validResourceName(raw) {
+			continue
+		}
+
+		sentinel := fmt.Sprintf("__opsagi_relaxed_name_%d__", i)
+		rewritten[param.Template] = sentinel
+		replacements[sentinel] = shellQuote(raw)
+	}
+
+	return rewritten, replacements
+}
+
+// renderExecCommand renders a read command while accepting the wider systemd /
+// log-source name grammar P2-2 allows.
+func renderExecCommand(id string, args map[string]string) (string, error) {
+	entry, ok := opsremote.Lookup(id)
+	if !ok {
+		return opsremote.Render(id, args)
+	}
+
+	rewritten, replacements := relaxedCatalogArgs(entry.Params, args)
+	rendered, err := opsremote.Render(id, rewritten)
+	if err != nil {
+		return "", err
+	}
+	for sentinel, quoted := range replacements {
+		rendered = strings.ReplaceAll(rendered, sentinel, quoted)
+	}
+
+	return rendered, nil
+}
+
+// renderWatchCommand applies the same relaxed name handling around the
+// sampling wrapper RenderWatch adds.
+func renderWatchCommand(id string, args map[string]string, samples, interval int) (string, error) {
+	entry, ok := opsremote.Lookup(id)
+	if !ok {
+		return opsremote.RenderWatch(id, args, samples, interval)
+	}
+
+	rewritten, replacements := relaxedCatalogArgs(entry.Params, args)
+	rendered, err := opsremote.RenderWatch(id, rewritten, samples, interval)
+	if err != nil {
+		return "", err
+	}
+	for sentinel, quoted := range replacements {
+		rendered = strings.ReplaceAll(rendered, sentinel, quoted)
+	}
+
+	return rendered, nil
+}
+
+// renderApplyCommand is renderExecCommand for the write catalogue.
+func renderApplyCommand(id string, args map[string]string) (string, string, error) {
+	action, ok := opsremote.LookupAction(id)
+	if !ok {
+		return opsremote.RenderAction(id, args)
+	}
+
+	rewritten, replacements := relaxedCatalogArgs(action.Params, args)
+	rendered, _, err := opsremote.RenderAction(id, rewritten)
+	if err != nil {
+		return "", "", err
+	}
+	for sentinel, quoted := range replacements {
+		rendered = strings.ReplaceAll(rendered, sentinel, quoted)
+	}
+
+	return rendered, opsremote.ActionCall(id, args), nil
 }
 
 // catalogueArgs maps the tool's fields onto the placeholders the catalogue

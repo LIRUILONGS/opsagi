@@ -3,9 +3,11 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"opsagi/pkg/database/knowledge/limits"
 	"opsagi/pkg/graph/model"
@@ -403,14 +405,16 @@ const (
 
 // aiopsSpecialists is the set of subtask owners the planner may name. It is a
 // closed set rather than free text so a typo reaches the model as a refusal
-// instead of becoming a specialist that does not exist.
-var aiopsSpecialists = map[string]struct{}{
-	"commander":       {},
-	"triage":          {},
-	"log_analyst":     {},
-	"metrics_analyst": {},
-	"change_analyst":  {},
-}
+// instead of becoming a specialist that does not exist. The set is derived from
+// the role matrix so adding a role does not require a second edit here.
+var aiopsSpecialists = func() map[string]struct{} {
+	roles := make(map[string]struct{}, len(roleOrder))
+	for _, role := range roleOrder {
+		roles[role] = struct{}{}
+	}
+
+	return roles
+}()
 
 // planModePrefix used to open every plan description; the mode now lives in the
 // subtasks.plan_mode column and this prefix survives only in rows written before
@@ -425,43 +429,90 @@ var evidenceTools = []struct {
 	tool    string
 	markers []string
 }{
-	{OpsExecToolName, []string{"pg_locks", "pg_stat_activity", "pg_stat_statements", "pg_explain", "pg_stat_user_tables"}},
+	{OpsExecToolName, []string{"ops_exec", "pg_locks", "pg_stat_activity", "pg_stat_statements", "pg_explain", "pg_stat_user_tables"}},
 	{PromQueryToolName, []string{"prom_query"}},
-	{OpsSystemToolName, []string{"runqlat", "biolatency", "vmstat", "iostat"}},
-	{OpsLogsToolName, []string{"journalctl", "docker logs"}},
+	{OpsSystemToolName, []string{"ops_system", "runqlat", "biolatency", "vmstat", "iostat"}},
+	{OpsLogsToolName, []string{"ops_logs", "journalctl", "docker logs"}},
 	{K8sGetToolName, []string{"kubectl", "k8s_get"}},
+	{OpsBaselineToolName, []string{"ops_baseline"}},
+	{OpsDiffToolName, []string{"ops_diff"}},
+	{OpsWatchToolName, []string{"ops_watch"}},
+	{OpsSandboxToolName, []string{"ops_sandbox"}},
+	{OpsTraceToolName, []string{"ops_trace"}},
 }
 
-// missingEvidenceTool reports the tool a delegated subtask needs and the role
-// cannot use, together with the roles that can.
-func missingEvidenceTool(info SubtaskInfo) (tool string, canDo []string, ok bool) {
-	if info.AssignedTo == "" || info.AssignedTo == "commander" {
-		return "", nil, false
-	}
-
+// evidenceToolsNamedIn returns the evidence tools a subtask text asks for, in
+// catalogue order. A role mismatch is about the whole set: moving a subtask to
+// a role that can read one of its tools but not another just moves the failure.
+func evidenceToolsNamedIn(info SubtaskInfo) []string {
 	text := strings.ToLower(info.Description + "\n" + info.ExpectedSignal)
+	var tools []string
 	for _, entry := range evidenceTools {
-		named := false
 		for _, marker := range entry.markers {
 			if strings.Contains(text, marker) {
-				named = true
+				tools = append(tools, entry.tool)
 				break
 			}
 		}
-		if !named || slices.Contains(analystToolset[info.AssignedTo], entry.tool) {
+	}
+
+	return tools
+}
+
+func roleCanRunAll(role string, tools []string) bool {
+	toolset := RoleToolset(role)
+	for _, tool := range tools {
+		if !slices.Contains(toolset, tool) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// missingEvidenceTool reports the first evidence tool a delegated subtask needs
+// and its assigned role cannot use, together with roles that cover the whole
+// set. The candidate order is the role's declared fallback order first, then
+// the other analysts, then commander, so reassignment prefers a specialist.
+func missingEvidenceTool(info SubtaskInfo) (tool string, canDo []string, ok bool) {
+	if info.AssignedTo == "" || info.AssignedTo == CommanderRoleName {
+		return "", nil, false
+	}
+	roleTools := RoleToolset(info.AssignedTo)
+	if len(roleTools) == 0 {
+		return "", nil, false
+	}
+
+	required := evidenceToolsNamedIn(info)
+	var missing []string
+	for _, candidate := range required {
+		if !slices.Contains(roleTools, candidate) {
+			missing = append(missing, candidate)
+		}
+	}
+	if len(missing) == 0 {
+		return "", nil, false
+	}
+
+	candidates := append([]string(nil), RoleFallbacks(info.AssignedTo)...)
+	candidates = append(candidates, TriageToolName, LogAnalystToolName, MetricsAnalystToolName, ChangeAnalystToolName, CommanderRoleName)
+	for _, role := range candidates {
+		if role == info.AssignedTo || slices.Contains(canDo, role) {
 			continue
 		}
-
-		canDo = []string{"commander"}
-		for _, role := range []string{TriageToolName, LogAnalystToolName, MetricsAnalystToolName, ChangeAnalystToolName} {
-			if slices.Contains(analystToolset[role], entry.tool) {
+		if roleCanRunAll(role, required) {
+			canDo = append(canDo, role)
+		}
+	}
+	if len(canDo) == 0 {
+		for _, role := range candidates {
+			if role != info.AssignedTo && slices.Contains(RoleToolset(role), missing[0]) && !slices.Contains(canDo, role) {
 				canDo = append(canDo, role)
 			}
 		}
-		return entry.tool, canDo, true
 	}
 
-	return "", nil, false
+	return missing[0], canDo, true
 }
 
 // PlanModeOf reads the legacy label. An unrecognised description is an incident
@@ -474,7 +525,54 @@ func PlanModeOf(description string) string {
 	return PlanModeDiagnosis
 }
 
-func validateSubtaskInfo(info SubtaskInfo, where string, requireMode bool) error {
+// autoReassignSubtask moves a subtask to the first role that can gather the
+// evidence it needs. The reason is appended to the plan text so the operator
+// can see why the planner's owner changed.
+func autoReassignSubtask(info *SubtaskInfo) bool {
+	tool, canDo, missing := missingEvidenceTool(*info)
+	if !missing || len(canDo) == 0 {
+		return false
+	}
+	if canDo[0] == info.AssignedTo {
+		return false
+	}
+
+	previous := info.AssignedTo
+	info.AssignedTo = canDo[0]
+	info.Description = strings.TrimSpace(info.Description) + "\n\n" +
+		fmt.Sprintf("已自动改派：%s 的工具表里没有 %s，改由 %s 执行（fallback_roles）。", previous, tool, info.AssignedTo)
+
+	return true
+}
+
+func normalizeSubtaskRoles(items []SubtaskInfo) {
+	for i := range items {
+		autoReassignSubtask(&items[i])
+	}
+}
+
+func normalizeSubtaskOperationRoles(operations []SubtaskOperation) {
+	for i := range operations {
+		operation := &operations[i]
+		if operation.Op != SubtaskOpAdd && operation.Op != SubtaskOpModify {
+			continue
+		}
+		info := SubtaskInfo{
+			Title:          operation.Title,
+			Description:    operation.Description,
+			Mode:           operation.Mode,
+			AssignedTo:     operation.AssignedTo,
+			ExpectedSignal: operation.ExpectedSignal,
+		}
+		if !autoReassignSubtask(&info) {
+			continue
+		}
+		operation.AssignedTo = info.AssignedTo
+		operation.Description = info.Description
+	}
+}
+
+func validateSubtaskInfo(info *SubtaskInfo, where string, requireMode bool) error {
 	if info.Mode == "" {
 		if requireMode {
 			return fmt.Errorf("%s: 缺少 mode：必须声明它属于 diagnosis（故障定位）还是 optimization（性能优化）", where)
@@ -489,19 +587,25 @@ func validateSubtaskInfo(info SubtaskInfo, where string, requireMode bool) error
 		return fmt.Errorf("%s: 缺少 description", where)
 	}
 	if info.AssignedTo != "" {
-		if _, ok := aiopsSpecialists[info.AssignedTo]; !ok {
-			return fmt.Errorf(
-				"%s: assigned_to=%q 不是可用的执行者，只能是 commander / triage / log_analyst / metrics_analyst / change_analyst，或留空",
-				where, info.AssignedTo,
-			)
+		if err := validateAssignedRole(info.AssignedTo, where); err != nil {
+			return err
 		}
-		if tool, canDo, missing := missingEvidenceTool(info); missing {
-			return fmt.Errorf(
-				"%s: assigned_to=%q 的工具表里没有 %s，但这条子任务的证据要靠它取；改派 %s，或留空由主 agent 决定",
-				where, info.AssignedTo, tool, strings.Join(canDo, " / "),
-			)
-		}
+		autoReassignSubtask(info)
 	}
+	return nil
+}
+
+func validateAssignedRole(value, where string) error {
+	if value == "" {
+		return nil
+	}
+	if _, ok := aiopsSpecialists[value]; !ok {
+		return fmt.Errorf(
+			"%s: assigned_to=%q 不是可用的执行者，只能是 %s，或留空",
+			where, value, strings.Join(RoleNames(), " / "),
+		)
+	}
+
 	return nil
 }
 
@@ -521,8 +625,8 @@ func (sl SubtaskList) Validate() error {
 			len(sl.Subtasks), maxSubtasksPerPlan)
 	}
 
-	for i, info := range sl.Subtasks {
-		if err := validateSubtaskInfo(info, fmt.Sprintf("第 %d 条子任务", i+1), true); err != nil {
+	for i := range sl.Subtasks {
+		if err := validateSubtaskInfo(&sl.Subtasks[i], fmt.Sprintf("第 %d 条子任务", i+1), true); err != nil {
 			return err
 		}
 	}
@@ -530,18 +634,22 @@ func (sl SubtaskList) Validate() error {
 }
 
 func (sp SubtaskPatch) Validate() error {
-	for i, op := range sp.Operations {
+	for i := range sp.Operations {
+		op := &sp.Operations[i]
 		switch op.Op {
 		case SubtaskOpAdd:
 			info := SubtaskInfo{
 				Title:          op.Title,
 				Description:    op.Description,
+				Mode:           op.Mode,
 				AssignedTo:     op.AssignedTo,
 				ExpectedSignal: op.ExpectedSignal,
 			}
-			if err := validateSubtaskInfo(info, fmt.Sprintf("operation %d", i), false); err != nil {
+			if err := validateSubtaskInfo(&info, fmt.Sprintf("operation %d", i), false); err != nil {
 				return err
 			}
+			op.AssignedTo = info.AssignedTo
+			op.Description = info.Description
 		case SubtaskOpRemove:
 			if op.ID == nil {
 				return fmt.Errorf("operation %d: remove requires id", i)
@@ -550,8 +658,28 @@ func (sp SubtaskPatch) Validate() error {
 			if op.ID == nil {
 				return fmt.Errorf("operation %d: modify requires id", i)
 			}
-			if op.Title == "" && op.Description == "" {
-				return fmt.Errorf("operation %d: modify requires at least title or description", i)
+			if op.Title == "" && op.Description == "" && op.Mode == "" && op.AssignedTo == "" && op.ExpectedSignal == "" {
+				return fmt.Errorf("operation %d: modify requires at least one of title, description, mode, assigned_to or expected_signal", i)
+			}
+			if op.Mode != "" {
+				if err := validateEnum("mode", op.Mode, []string{PlanModeDiagnosis, PlanModeOptimization}); err != nil {
+					return fmt.Errorf("operation %d: %w", i, err)
+				}
+			}
+			if err := validateAssignedRole(op.AssignedTo, fmt.Sprintf("operation %d", i)); err != nil {
+				return err
+			}
+			if op.Description != "" || op.AssignedTo != "" {
+				info := SubtaskInfo{
+					Title:          op.Title,
+					Description:    op.Description,
+					Mode:           op.Mode,
+					AssignedTo:     op.AssignedTo,
+					ExpectedSignal: op.ExpectedSignal,
+				}
+				autoReassignSubtask(&info)
+				op.AssignedTo = info.AssignedTo
+				op.Description = info.Description
 			}
 		case SubtaskOpReorder:
 			if op.ID == nil {
@@ -613,11 +741,17 @@ func (l *SubtaskInfos) UnmarshalJSON(data []byte) error {
 	directErr := json.Unmarshal(data, &direct)
 	if directErr == nil {
 		*l = direct
+		normalizeSubtaskRoles(*l)
 
 		return nil
 	}
 
-	return unwrapStringEncodedList(data, "subtasks", directErr, (*[]SubtaskInfo)(l))
+	if err := unwrapStringEncodedList(data, "subtasks", directErr, (*[]SubtaskInfo)(l)); err != nil {
+		return err
+	}
+	normalizeSubtaskRoles(*l)
+
+	return nil
 }
 
 // SubtaskOperations is the same leniency for the refiner's operation list.
@@ -640,11 +774,17 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 	directErr := json.Unmarshal(data, &direct)
 	if directErr == nil {
 		*o = direct
+		normalizeSubtaskOperationRoles(*o)
 
 		return nil
 	}
 
-	return unwrapStringEncodedList(data, "operations", directErr, (*[]SubtaskOperation)(o))
+	if err := unwrapStringEncodedList(data, "operations", directErr, (*[]SubtaskOperation)(o)); err != nil {
+		return err
+	}
+	normalizeSubtaskOperationRoles(*o)
+
+	return nil
 }
 
 // unwrapStringEncodedList is the tail both lenient list unmarshallers share: the
@@ -654,6 +794,18 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 func unwrapStringEncodedList[T any](data []byte, field string, directErr error, out *[]T) error {
 	var wrapped string
 	if err := json.Unmarshal(data, &wrapped); err != nil {
+		// The value may already be an object that repeats the field name
+		// instead of the array itself. Unwrap that shape too: it needs no
+		// string decoding and is otherwise just as harmless.
+		var envelope map[string]json.RawMessage
+		if envelopeErr := decodeLenientJSON(data, &envelope); envelopeErr == nil {
+			if raw, ok := envelope[field]; ok {
+				if rawErr := decodeLenientJSON(raw, out); rawErr == nil {
+					return nil
+				}
+			}
+		}
+
 		return directErr
 	}
 
@@ -666,24 +818,195 @@ func unwrapStringEncodedList[T any](data []byte, field string, directErr error, 
 	}
 
 	var direct []T
-	err := json.Unmarshal([]byte(wrapped), &direct)
-	if err == nil {
+	if err := decodeLenientJSON([]byte(wrapped), &direct); err == nil {
 		*out = direct
 
 		return nil
+	} else {
+		// Some models wrap the array in an object that repeats the field name.
+		// Recover that shape before spending the one generator attempt.
+		var envelope map[string]json.RawMessage
+		if envelopeErr := decodeLenientJSON([]byte(wrapped), &envelope); envelopeErr == nil {
+			if raw, ok := envelope[field]; ok {
+				if rawErr := decodeLenientJSON(raw, &direct); rawErr == nil {
+					*out = direct
+
+					return nil
+				}
+			}
+		}
+
+		return &DoubleEncodedListError{Field: field, Cause: err}
+	}
+}
+
+// decodeNestedObject accepts an object or a JSON string that contains one.
+func decodeNestedObject(data []byte, out any) error {
+	trimmed := strings.TrimSpace(string(data))
+	if strings.HasPrefix(trimmed, `"`) {
+		var inner string
+		if err := json.Unmarshal([]byte(trimmed), &inner); err != nil {
+			return err
+		}
+
+		return decodeLenientJSON([]byte(inner), out)
 	}
 
-	// Escaping for one nesting level instead of two is a serialisation slip, not
-	// a wrong plan, and the generator gets one attempt. Repair before refusing.
-	if repaired := repairJSONStringEscapes(wrapped); repaired != wrapped {
-		if json.Unmarshal([]byte(repaired), &direct) == nil {
-			*out = direct
+	return decodeLenientJSON(data, out)
+}
 
+// decodeLenientJSON walks up to three string-encoding layers and a handful of
+// common repair shapes before giving up. Every candidate is parsed with a real
+// decoder, so unknown fields stay allowed and the error that finally surfaces
+// is still the one that names the deepest offending field.
+func decodeLenientJSON(data []byte, out any) error {
+	start := strings.TrimSpace(string(data))
+	if start == "" {
+		return fmt.Errorf("empty JSON value")
+	}
+
+	queue := []string{start}
+	seen := make(map[string]struct{})
+	var lastErr error
+
+	for len(queue) > 0 && len(seen) < 32 {
+		candidate := queue[0]
+		queue = queue[1:]
+		if candidate == "" {
+			continue
+		}
+		if _, ok := seen[candidate]; ok {
+			continue
+		}
+		seen[candidate] = struct{}{}
+
+		if err := decodeJSONValue(candidate, out); err == nil {
 			return nil
+		} else {
+			lastErr = err
+		}
+
+		var nested string
+		if json.Unmarshal([]byte(candidate), &nested) == nil {
+			if nested = strings.TrimSpace(nested); nested != candidate {
+				queue = append(queue, nested)
+			}
+		}
+
+		for _, repaired := range []string{
+			repairJSONStringEscapes(candidate),
+			escapeJSONControlChars(candidate),
+			repairLatin1Mojibake(candidate),
+			extractJSONContainer(candidate),
+		} {
+			if repaired != "" && repaired != candidate {
+				queue = append(queue, repaired)
+			}
 		}
 	}
 
-	return &DoubleEncodedListError{Field: field, Cause: err}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no JSON value found")
+	}
+
+	return lastErr
+}
+
+func decodeJSONValue(candidate string, out any) error {
+	decoder := json.NewDecoder(strings.NewReader(candidate))
+	if err := decoder.Decode(out); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected trailing JSON value")
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// escapeJSONControlChars turns raw newlines/tabs/control bytes inside strings
+// into their JSON escape forms. Models that already decoded one layer often
+// leave these literal, and the decoder rejects them as invalid characters.
+func escapeJSONControlChars(s string) string {
+	var builder strings.Builder
+	builder.Grow(len(s) + 8)
+	inString := false
+	escaped := false
+
+	for _, r := range s {
+		if inString {
+			if escaped {
+				escaped = false
+				builder.WriteRune(r)
+
+				continue
+			}
+			switch r {
+			case '\\':
+				escaped = true
+				builder.WriteRune(r)
+			case '"':
+				inString = false
+				builder.WriteRune(r)
+			case '\n':
+				builder.WriteString(`\n`)
+			case '\r':
+				builder.WriteString(`\r`)
+			case '\t':
+				builder.WriteString(`\t`)
+			default:
+				if r < 0x20 {
+					builder.WriteString(fmt.Sprintf(`\u%04x`, r))
+				} else {
+					builder.WriteRune(r)
+				}
+			}
+			continue
+		}
+		if r == '"' {
+			inString = true
+		}
+		builder.WriteRune(r)
+	}
+
+	return builder.String()
+}
+
+// repairLatin1Mojibake turns "å..." back into the UTF-8 bytes it started as.
+// It only fires when every rune fits a byte and the result is valid UTF-8.
+func repairLatin1Mojibake(s string) string {
+	raw := make([]byte, 0, len(s))
+	for _, r := range s {
+		if r > 0xFF {
+			return s
+		}
+		raw = append(raw, byte(r))
+	}
+	if !utf8.Valid(raw) || string(raw) == s {
+		return s
+	}
+
+	return string(raw)
+}
+
+// extractJSONContainer pulls the outermost array or object out of prose that
+// surrounds it. The first opening bracket and the last matching close are the
+// boundaries a model reading its own output expects.
+func extractJSONContainer(s string) string {
+	for _, pair := range [][2]byte{{'[', ']'}, {'{', '}'}} {
+		start := strings.IndexByte(s, pair[0])
+		end := strings.LastIndexByte(s, pair[1])
+		if start >= 0 && end > start {
+			return strings.TrimSpace(s[start : end+1])
+		}
+	}
+
+	return s
 }
 
 // repairJSONStringEscapes doubles a backslash that begins no legal JSON escape.

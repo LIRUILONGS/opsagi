@@ -61,7 +61,13 @@ func TestOpsTools_HandleExec_RefusesAnArgumentCarryingAShellBeforeItDials(t *tes
 }
 
 func TestOpsTools_HandleExec_TakesTheHostAddressForTheIdItWasGiven(t *testing.T) {
-	tools := &opsTools{targets: map[string]opsremote.Target{"lab": {ID: "lab", Host: "192.0.2.10"}}, order: []string{"lab"}}
+	tools := &opsTools{
+		targets: map[string]opsremote.Target{
+			"lab":    {ID: "lab", Host: "192.0.2.10"},
+			"backup": {ID: "backup", Host: "192.0.2.11"},
+		},
+		order: []string{"backup", "lab"},
+	}
 
 	for _, given := range []string{"lab", "192.0.2.10"} {
 		target, err := tools.resolve(given)
@@ -75,6 +81,59 @@ func TestOpsTools_HandleExec_TakesTheHostAddressForTheIdItWasGiven(t *testing.T)
 
 	if _, err := tools.resolve("192.0.2.99"); err == nil {
 		t.Error("an address that belongs to no target was accepted")
+	}
+}
+
+func TestOpsTools_Resolve_FallsBackToTheOnlyConfiguredTarget(t *testing.T) {
+	tools := &opsTools{
+		targets: map[string]opsremote.Target{"lab": {ID: "lab", Host: "192.0.2.10"}},
+		order:   []string{"lab"},
+	}
+
+	target, err := tools.resolve("target-from-an-old-prompt")
+	if err != nil {
+		t.Fatalf("single target did not absorb an unknown id: %v", err)
+	}
+	if target.ID != "lab" {
+		t.Fatalf("resolve fell back to %q, want lab", target.ID)
+	}
+}
+
+func TestOpsTools_TargetSchemaEnumeratesConfiguredIDs(t *testing.T) {
+	definition := targetScopedDefinition(registryDefinitions[OpsSystemToolName], []string{"prod", "staging"})
+	raw, err := json.Marshal(definition.Parameters)
+	if err != nil {
+		t.Fatalf("marshal schema: %v", err)
+	}
+	if !strings.Contains(string(raw), `"enum":["prod","staging"]`) {
+		t.Fatalf("target schema has no configured enum: %s", raw)
+	}
+	if strings.Contains(string(raw), `"lab"`) {
+		t.Fatalf("target schema still hard-codes lab: %s", raw)
+	}
+}
+
+func TestOpsTools_ValidResourceNameAcceptsSystemdAndLogPaths(t *testing.T) {
+	for _, name := range []string{"user@1000.service", "*.service", "var/log/containers", "nginx", "opslab-broken"} {
+		if !validResourceName(name) {
+			t.Errorf("validResourceName(%q) = false, want true", name)
+		}
+	}
+
+	for _, name := range []string{"", "sshd; id", "nginx && reboot", "$(id)", "`id`", "a b", "x\ny"} {
+		if validResourceName(name) {
+			t.Errorf("validResourceName(%q) = true, want false", name)
+		}
+	}
+}
+
+func TestOpsTools_RenderExecCommandAcceptsASystemdInstanceName(t *testing.T) {
+	command, err := renderExecCommand("unit_status", map[string]string{"Unit": "user@1000.service"})
+	if err != nil {
+		t.Fatalf("a legal systemd instance name was refused: %v", err)
+	}
+	if !strings.Contains(command, "'user@1000.service'") {
+		t.Fatalf("command = %q, want the quoted unit name", command)
 	}
 }
 
