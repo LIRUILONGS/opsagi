@@ -58,6 +58,7 @@ describe('RetryMeasurement', () => {
         expect(createFlow).toHaveBeenCalledWith({
             capabilityMode: 'off',
             message: '把 caddy 容器的 p99 延迟降下来',
+            mode: 'autonomous',
             providerName: 'custom',
             resourceIds: [],
             targetType: 'optimization',
