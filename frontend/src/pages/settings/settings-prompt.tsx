@@ -672,7 +672,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>{t('settings.prompts.editTitle')}</AppHeaderTitle>
+                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>
+                    {t('settings.prompts.editTitle')}
+                </AppHeaderTitle>
             </AppHeaderContent>
             {promptInfo && (
                 <AppHeaderActions>
@@ -717,7 +719,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                                         onClick={handleReset}
                                     >
                                         {isDeleteLoading ? <Spinner variant="circle" /> : <RotateCcw />}
-                                        {isDeleteLoading ? t('settings.prompts.resetting') : t('settings.prompts.reset')}
+                                        {isDeleteLoading
+                                            ? t('settings.prompts.resetting')
+                                            : t('settings.prompts.reset')}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                 </>
@@ -781,7 +785,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                                 <AlertCircle className="text-destructive size-12" />
                             </EmptyMedia>
                             <EmptyTitle>{t('settings.prompts.notFoundTitle')}</EmptyTitle>
-                            <EmptyDescription>{t('settings.prompts.notFoundDescription', { name: promptId })}</EmptyDescription>
+                            <EmptyDescription>
+                                {t('settings.prompts.notFoundDescription', { name: promptId })}
+                            </EmptyDescription>
                         </EmptyHeader>
                     </Empty>
                 </div>
@@ -797,7 +803,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
             <div className="flex flex-col gap-2 text-center">
                 <h2 className="text-2xl font-semibold">{t('settings.prompts.editTitle')}</h2>
                 <p className="text-muted-foreground">
-                    {promptInfo.type === 'agent' ? t('settings.prompts.customizeAgentTemplate') : t('settings.prompts.customizeToolTemplate')}
+                    {promptInfo.type === 'agent'
+                        ? t('settings.prompts.customizeAgentTemplate')
+                        : t('settings.prompts.customizeToolTemplate')}
                 </p>
             </div>
 
@@ -811,7 +819,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                     {promptInfo.displayName}
                 </h3>
                 <p className="text-muted-foreground text-sm">
-                    {promptInfo.type === 'agent' ? t('settings.prompts.configureAgentPrompt') : t('settings.prompts.configureToolPrompt')}
+                    {promptInfo.type === 'agent'
+                        ? t('settings.prompts.configureAgentPrompt')
+                        : t('settings.prompts.configureToolPrompt')}
                 </p>
             </div>
 
@@ -843,7 +853,8 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
         </>
     );
 
-    const systemPlaceholder = promptInfo.type === 'tool' ? t('settings.prompts.toolPlaceholder') : t('settings.prompts.systemPlaceholder');
+    const systemPlaceholder =
+        promptInfo.type === 'tool' ? t('settings.prompts.toolPlaceholder') : t('settings.prompts.systemPlaceholder');
 
     const promptEditor = (
         <>
@@ -930,7 +941,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                 handleConfirm={handleConfirmReset}
                 handleOpenChange={setResetDialogOpen}
                 isOpen={resetDialogOpen}
-                itemName={activeTab === 'system' ? t('settings.prompts.systemPrompt') : t('settings.prompts.userPrompt')}
+                itemName={
+                    activeTab === 'system' ? t('settings.prompts.systemPrompt') : t('settings.prompts.userPrompt')
+                }
                 itemType={t('settings.prompts.template')}
                 title={t('settings.prompts.resetPromptTitle')}
             />
@@ -956,7 +969,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                             {t('settings.prompts.validationResult')}
                         </DialogTitle>
                         <DialogDescription>
-                            {activeTab === 'system' ? t('settings.prompts.validationDescriptionSystem') : t('settings.prompts.validationDescriptionHuman')}
+                            {activeTab === 'system'
+                                ? t('settings.prompts.validationDescriptionSystem')
+                                : t('settings.prompts.validationDescriptionHuman')}
                         </DialogDescription>
                     </DialogHeader>
 
@@ -969,19 +984,23 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                                     <XCircle className="size-4 text-red-500!" />
                                 )}
                                 <AlertTitle>
-                                    {validationResult.result === 'success' ? t('settings.prompts.templateValid') : t('settings.prompts.validationFailed')}
+                                    {validationResult.result === 'success'
+                                        ? t('settings.prompts.templateValid')
+                                        : t('settings.prompts.validationFailed')}
                                 </AlertTitle>
                                 <AlertDescription>
                                     <div className="whitespace-pre-line">
                                         {validationResult.message}
                                         {validationResult.details && (
                                             <div className="mt-2">
-                                                <strong>{t('settings.prompts.detailsLabel')}</strong> {validationResult.details}
+                                                <strong>{t('settings.prompts.detailsLabel')}</strong>{' '}
+                                                {validationResult.details}
                                             </div>
                                         )}
                                         {validationResult.line && (
                                             <div className="mt-1">
-                                                <strong>{t('settings.prompts.lineLabel')}</strong> {validationResult.line}
+                                                <strong>{t('settings.prompts.lineLabel')}</strong>{' '}
+                                                {validationResult.line}
                                             </div>
                                         )}
                                     </div>
@@ -989,7 +1008,9 @@ function SettingsPromptEditor({ promptId }: { promptId?: string }) {
                             </Alert>
 
                             <div className="flex justify-end">
-                                <Button onClick={() => setValidationDialogOpen(false)}>{t('settings.prompts.close')}</Button>
+                                <Button onClick={() => setValidationDialogOpen(false)}>
+                                    {t('settings.prompts.close')}
+                                </Button>
                             </div>
                         </div>
                     )}

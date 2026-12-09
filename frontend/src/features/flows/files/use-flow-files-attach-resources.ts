@@ -52,7 +52,8 @@ export function useFlowFilesAttachResources({
             } catch (error) {
                 // Non-numeric IDs indicate an upstream cache contract bug, not a user
                 // mistake. Surface a developer-friendly toast and bail out loudly.
-                const description = error instanceof Error ? error.message : i18n.t('flows.files.attach.errorInvalidId');
+                const description =
+                    error instanceof Error ? error.message : i18n.t('flows.files.attach.errorInvalidId');
 
                 toast.error(i18n.t('flows.files.attach.failedTitle'), { description });
 

@@ -189,9 +189,7 @@ export function DashboardOverview() {
                         <Table aria-label={t('dashboard.toolUsage.title')}>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead className="whitespace-nowrap">
-                                        {t('dashboard.table.function')}
-                                    </TableHead>
+                                    <TableHead className="whitespace-nowrap">{t('dashboard.table.function')}</TableHead>
                                     <TableHead className="whitespace-nowrap">{t('dashboard.table.type')}</TableHead>
                                     <TableHead className="text-right whitespace-nowrap">
                                         {t('dashboard.table.count')}

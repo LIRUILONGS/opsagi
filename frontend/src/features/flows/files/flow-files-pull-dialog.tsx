@@ -400,7 +400,9 @@ function FlowFilesPullDialogForm({ cachedFiles, flowId, onClose, onSuccess }: Fl
                 <div className="flex flex-col gap-3">
                     <div className="flex items-end gap-2">
                         <div className="flex-1">
-                            <Label className="mb-1.5 block text-sm font-normal">{t('flows.files.pull.pathLabel')}</Label>
+                            <Label className="mb-1.5 block text-sm font-normal">
+                                {t('flows.files.pull.pathLabel')}
+                            </Label>
                             <Autocomplete
                                 onCommit={navigateTo}
                                 onValueChange={setPathInputValue}

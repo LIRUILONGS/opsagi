@@ -706,7 +706,9 @@ export function FlowForm({
                                                                 {providerSearch && (
                                                                     <InputGroupAddon align="inline-end">
                                                                         <InputGroupButton
-                                                                            aria-label={t('flows.form.clearProviderSearch')}
+                                                                            aria-label={t(
+                                                                                'flows.form.clearProviderSearch',
+                                                                            )}
                                                                             onClick={(event) => {
                                                                                 event.stopPropagation();
                                                                                 setProviderSearch('');

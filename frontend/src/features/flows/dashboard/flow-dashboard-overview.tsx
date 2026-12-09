@@ -164,9 +164,7 @@ export function FlowDashboardOverview({ flowId }: { flowId: string }) {
                                     <TableHead className="w-40 whitespace-nowrap">
                                         {t('dashboard.table.model')}
                                     </TableHead>
-                                    <TableHead className="whitespace-nowrap">
-                                        {t('dashboard.table.provider')}
-                                    </TableHead>
+                                    <TableHead className="whitespace-nowrap">{t('dashboard.table.provider')}</TableHead>
                                     <TableHead className="w-36 whitespace-nowrap">{t('dashboard.agent')}</TableHead>
                                     <TableHead className="text-right whitespace-nowrap">
                                         {t('dashboard.tokensIn')}

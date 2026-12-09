@@ -101,7 +101,9 @@ function FlowReport() {
                         </h1>
                         <div className="mx-auto size-8 animate-spin rounded-full border-b-2 border-blue-600" />
                         <p className="max-w-md text-gray-600 dark:text-gray-400">
-                            {state === 'loading' ? t('flows.report.loadingDescription') : t('flows.report.generatingDescription')}
+                            {state === 'loading'
+                                ? t('flows.report.loadingDescription')
+                                : t('flows.report.generatingDescription')}
                         </p>
                     </div>
                 </div>

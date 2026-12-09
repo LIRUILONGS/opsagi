@@ -860,13 +860,11 @@ function DataTable<TData, TValue = unknown>({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
                 <div className="text-muted-foreground flex-1 text-xs text-nowrap">
-                    {totalRows > 0 ? (
-                        t('ui.dataTable.rangeSummary', { end: rangeEnd, start: rangeStart, total: totalRows })
-                    ) : empty?.entityName ? (
-                        t('ui.dataTable.emptyEntity', { entityName: empty.entityName })
-                    ) : (
-                        t('ui.dataTable.noData')
-                    )}
+                    {totalRows > 0
+                        ? t('ui.dataTable.rangeSummary', { end: rangeEnd, start: rangeStart, total: totalRows })
+                        : empty?.entityName
+                          ? t('ui.dataTable.emptyEntity', { entityName: empty.entityName })
+                          : t('ui.dataTable.noData')}
                 </div>
                 <div className="flex items-center gap-2">
                     <span className="text-xs font-medium">{t('ui.dataTable.rowsPerPage')}</span>

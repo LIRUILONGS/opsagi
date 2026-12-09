@@ -98,7 +98,9 @@ export function ImageEditForm({
                     >
                         <InputGroupButton
                             aria-label={
-                                isEditing ? t('shared.markdownEditor.applyImage') : t('shared.markdownEditor.insertImage')
+                                isEditing
+                                    ? t('shared.markdownEditor.applyImage')
+                                    : t('shared.markdownEditor.insertImage')
                             }
                             disabled={src === '' || isInvalid}
                             onClick={apply}

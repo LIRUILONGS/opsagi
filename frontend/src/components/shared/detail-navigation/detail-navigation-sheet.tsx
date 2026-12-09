@@ -472,7 +472,9 @@ export function DetailNavigationSheet<T extends { id: string }>({
                     </div>
                 ) : (
                     <div className="text-muted-foreground flex flex-1 items-center justify-center px-4 text-center text-sm">
-                        {trimmedQuery.length > 0 ? `No items match "${trimmedQuery}".` : t('shared.detailNavigation.noMatches')}
+                        {trimmedQuery.length > 0
+                            ? `No items match "${trimmedQuery}".`
+                            : t('shared.detailNavigation.noMatches')}
                     </div>
                 )}
             </SheetContent>

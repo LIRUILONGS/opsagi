@@ -30,7 +30,11 @@ const STATUS_KEYS: Record<number, string> = {
 export function localizedApiMessage(error: unknown): string {
     const candidate = error as
         | undefined
-        | { extensions?: { code?: unknown }; graphQLErrors?: { extensions?: { code?: unknown } }[]; statusCode?: number };
+        | {
+              extensions?: { code?: unknown };
+              graphQLErrors?: { extensions?: { code?: unknown } }[];
+              statusCode?: number;
+          };
 
     const code = candidate?.extensions?.code ?? candidate?.graphQLErrors?.[0]?.extensions?.code;
     const fromCode = localizedGraphqlMessage(code);

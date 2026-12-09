@@ -263,11 +263,19 @@ function SettingsPrompts() {
                 displayName: formatPromptLabel(key),
                 hasHuman: !!(prompts as AgentPrompts)?.human,
                 hasSystem: !!(prompts as AgentPrompts)?.system,
-                humanStatus: (prompts as AgentPrompts)?.human ? (hasCustomHuman ? 'custom' : 'default') : 'notApplicable',
+                humanStatus: (prompts as AgentPrompts)?.human
+                    ? hasCustomHuman
+                        ? 'custom'
+                        : 'default'
+                    : 'notApplicable',
                 humanTemplate: (prompts as AgentPrompts)?.human?.template,
                 humanType,
                 name: key,
-                systemStatus: (prompts as AgentPrompts)?.system ? (hasCustomSystem ? 'custom' : 'default') : 'notApplicable',
+                systemStatus: (prompts as AgentPrompts)?.system
+                    ? hasCustomSystem
+                        ? 'custom'
+                        : 'default'
+                    : 'notApplicable',
                 systemTemplate: (prompts as AgentPrompts)?.system?.template || '',
                 systemType,
             };
@@ -774,7 +782,9 @@ function SettingsPrompts() {
     const pageHeader = (
         <AppHeader>
             <AppHeaderContent>
-                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>{t('settings.prompts.title')}</AppHeaderTitle>
+                <AppHeaderTitle icon={<FileText className="size-4 shrink-0" />}>
+                    {t('settings.prompts.title')}
+                </AppHeaderTitle>
             </AppHeaderContent>
         </AppHeader>
     );
@@ -903,7 +913,9 @@ function SettingsPrompts() {
                 handleConfirm={handleResetPrompt}
                 handleOpenChange={setResetDialogOpen}
                 isOpen={resetDialogOpen}
-                title={t('settings.prompts.resetTitle', { name: resetOperation?.displayName || t('settings.prompts.title') })}
+                title={t('settings.prompts.resetTitle', {
+                    name: resetOperation?.displayName || t('settings.prompts.title'),
+                })}
             />
         </>
     );

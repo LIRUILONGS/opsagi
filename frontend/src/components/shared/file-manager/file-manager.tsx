@@ -513,11 +513,24 @@ export function FileManager({
                             className="-mx-0.5 size-4 shrink-0"
                         />
                     )}
-                    {renderSortableHeader('name', effectiveLabels.columnName ?? t('shared.fileManager.columnName'), isNameSortable)}
+                    {renderSortableHeader(
+                        'name',
+                        effectiveLabels.columnName ?? t('shared.fileManager.columnName'),
+                        isNameSortable,
+                    )}
                 </div>
-                {isSizeVisible && renderSortableHeader('size', effectiveLabels.columnSize ?? t('shared.fileManager.columnSize'), isSizeSortable)}
+                {isSizeVisible &&
+                    renderSortableHeader(
+                        'size',
+                        effectiveLabels.columnSize ?? t('shared.fileManager.columnSize'),
+                        isSizeSortable,
+                    )}
                 {isModifiedVisible &&
-                    renderSortableHeader('modified', effectiveLabels.columnModified ?? t('shared.fileManager.columnModified'), isModifiedSortable)}
+                    renderSortableHeader(
+                        'modified',
+                        effectiveLabels.columnModified ?? t('shared.fileManager.columnModified'),
+                        isModifiedSortable,
+                    )}
                 {hasActions && (
                     <span
                         aria-hidden="true"

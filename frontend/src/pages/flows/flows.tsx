@@ -526,7 +526,9 @@ function Flows() {
                         <>
                             <ContextMenuItem onClick={async () => toggleFavoriteFlow(flow.id)}>
                                 <Star />
-                                {isFavoriteFlow(flow.id) ? t('flows.action.removeFavorite') : t('flows.action.addFavorite')}
+                                {isFavoriteFlow(flow.id)
+                                    ? t('flows.action.removeFavorite')
+                                    : t('flows.action.addFavorite')}
                             </ContextMenuItem>
                             <ContextMenuSeparator />
                         </>
