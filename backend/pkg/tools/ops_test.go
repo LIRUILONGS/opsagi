@@ -589,6 +589,11 @@ func TestContainers_FilterContainersByFlow_KeepsOwnAndLabelledContainers(t *test
 	if len(filterContainersByFlow(all, 99)) != 0 {
 		t.Error("an unknown flow matched containers it does not own")
 	}
+
+	ownOnly := []opsremote.Container{{Name: "acme-opsagi-terminal-77"}, {Name: "sre-lab-f001-l3", Labels: map[string]string{"sre-lab": "1"}}}
+	if got := filterContainersByFlow(ownOnly, 77); len(got) != 0 {
+		t.Errorf("scoped = %+v, want no isolation when no container carries flow 77's label", got)
+	}
 }
 
 func TestRegistry_SandboxDescriptionStatesTheDeploymentSwitches(t *testing.T) {

@@ -1277,10 +1277,27 @@ func filterContainersByFlow(containers []opsremote.Container, flowID int64) []op
 	id := strconv.FormatInt(flowID, 10)
 	ownName := "opsagi-terminal-" + id
 	scoped := make([]opsremote.Container, 0, len(containers))
+	var own *opsremote.Container
 	for _, c := range containers {
-		if c.Labels["sre-lab"] == id || c.Labels["opsagi.flow_id"] == id || c.Labels["opsagi.flow-id"] == id || strings.HasSuffix(c.Name, ownName) {
+		if c.Labels["sre-lab"] == id || c.Labels["opsagi.flow_id"] == id || c.Labels["opsagi.flow-id"] == id {
 			scoped = append(scoped, c)
+			continue
 		}
+		if strings.HasSuffix(c.Name, ownName) {
+			copied := c
+			own = &copied
+		}
+	}
+	// The flow's own terminal exists on every host. Treating it as a match
+	// would activate the scoped view even when the lab still labels fixtures
+	// with a shared marker, hiding the very containers the incident is about.
+	// Isolation starts only when at least one container carries this flow's
+	// label; then the terminal is added for context.
+	if len(scoped) == 0 {
+		return nil
+	}
+	if own != nil {
+		scoped = append(scoped, *own)
 	}
 
 	return scoped
