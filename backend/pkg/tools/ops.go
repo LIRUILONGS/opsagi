@@ -705,7 +705,7 @@ func (o *opsTools) HandleSandbox(ctx context.Context, name string, args json.Raw
 // defaultSandboxTimeout is what the tool description promises when the model
 // gives no timeout: long enough for a sampling window, short enough that a
 // forgotten loop does not hold the host.
-const defaultSandboxTimeout = 60 * time.Second
+const defaultSandboxTimeout = 90 * time.Second
 
 // maxSandboxTimeout caps one probe run: a script that outlives it is a script
 // that is watching, and watching is what ops_baseline and ops_diff are for.
