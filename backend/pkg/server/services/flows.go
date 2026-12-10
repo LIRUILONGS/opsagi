@@ -1,11 +1,13 @@
 package services
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"opsagi/pkg/controller"
@@ -372,9 +374,17 @@ func (s *FlowService) CreateFlow(c *gin.Context) {
 	// This endpoint predates the flow type and the capability switch; callers that
 	// need either one use the GraphQL mutation, so the REST path keeps the
 	// planner-decided behaviour and leaves the lease off.
-	flowID, err := s.fc.CreateFlow(c, int64(uid), createFlow.Input, "auto", "off", prvname, prvtype, dbResources)
+	createCtx := context.Context(c)
+	if key := strings.TrimSpace(c.GetHeader("Idempotency-Key")); key != "" {
+		createCtx = controller.WithFlowIdempotencyKey(createCtx, key)
+	}
+
+	flowID, err := s.fc.CreateFlow(createCtx, int64(uid), createFlow.Input, "auto", "off", prvname, prvtype, dbResources)
 	if err != nil {
 		logger.FromContext(c).WithError(err).Errorf("error creating flow")
+		if respondFlowCreateError(c, err) {
+			return
+		}
 		response.Error(c, response.ErrInternal, err)
 		return
 	}

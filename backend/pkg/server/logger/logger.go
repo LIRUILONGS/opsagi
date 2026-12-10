@@ -117,7 +117,8 @@ func LevelForGqlCode(code string) logrus.Level {
 	switch code {
 	case "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "ALREADY_EXISTS", "INVALID_REFERENCE",
 		"BAD_USER_INPUT", errcode.ValidationFailed, errcode.ParseFailed,
-		"COMPLEXITY_LIMIT_EXCEEDED", "PERSISTED_QUERY_NOT_FOUND":
+		"COMPLEXITY_LIMIT_EXCEEDED", "PERSISTED_QUERY_NOT_FOUND",
+		"FLOW_CAPACITY_EXCEEDED", "FLOW_IDEMPOTENCY_CONFLICT":
 		return logrus.WarnLevel
 	default:
 		return logrus.ErrorLevel

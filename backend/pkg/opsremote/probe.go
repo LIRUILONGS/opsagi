@@ -17,7 +17,7 @@ const systemCommand = `echo "###opsagi:host"; hostname 2>/dev/null
 echo "###opsagi:uptime"; cat /proc/uptime 2>/dev/null
 echo "###opsagi:load"; cat /proc/loadavg 2>/dev/null
 echo "###opsagi:cores"; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo
-echo "###opsagi:cpustat"; head -1 /proc/stat; sleep 1; head -1 /proc/stat
+echo "###opsagi:cpustat"; grep '^cpu' /proc/stat; sleep 1; grep '^cpu' /proc/stat
 echo "###opsagi:mem"; LC_ALL=C free -m 2>/dev/null
 echo "###opsagi:df"; df -P -x tmpfs -x devtmpfs -x overlay 2>/dev/null || df -P
 echo "###opsagi:ps"; ps -eo pid,comm,pcpu,pmem,rss --sort=-pcpu --no-headers 2>/dev/null | awk -v self=$$ 'BEGIN { split("ps awk head sleep docker dockerd containerd containerd-shim docker-proxy runc", names, " "); for (i in names) skip[names[i]] = 1 } $1 != self && !($2 in skip)' | head -15`
@@ -74,6 +74,7 @@ func parseSystemSnapshot(output string) SystemSnapshot {
 	if v, err := ParseCPUStat(sections["cpustat"]); err == nil {
 		snap.CPUUsage = v
 	}
+	snap.CPUPerCore = ParseCPUPerCore(sections["cpustat"])
 	if mem, err := ParseMemInfo(sections["mem"]); err != nil {
 		snap.MemoryError = err.Error()
 	} else {

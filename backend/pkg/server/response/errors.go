@@ -116,6 +116,18 @@ var ErrFlowsInvalidRequest = NewHttpError(400, "Flows.InvalidRequest", "invalid 
 var ErrFlowsNotFound = NewHttpError(404, "Flows.NotFound", "flow not found")
 var ErrFlowsInvalidData = NewHttpError(500, "Flows.InvalidData", "invalid flow data")
 
+// The create endpoint used to answer every controller failure with a generic
+// 500, leaving a caller unable to tell capacity pressure from a reservation
+// fault. These carry the retry signal a load balancer and an operator can act on.
+var ErrFlowsCapacityExceeded = NewHttpError(429, "Flows.CapacityExceeded",
+	"the server is at its active flow limit; retry after the indicated delay")
+var ErrFlowsCapacityUnavailable = NewHttpError(503, "Flows.CapacityUnavailable",
+	"flow capacity could not be checked right now; retry after the indicated delay")
+var ErrFlowsIdempotencyConflict = NewHttpError(409, "Flows.IdempotencyConflict",
+	"the idempotency key was already used with a different request")
+var ErrFlowsCreateFailed = NewHttpError(503, "Flows.CreateFailed",
+	"the flow could not be created right now; retry after the indicated delay")
+
 // ErrFlowsInputNotAccepted answers a caller whose input never reached the
 // worker. It is separate from a generic failure because it is the one case
 // where sending the same input again cannot duplicate anything.

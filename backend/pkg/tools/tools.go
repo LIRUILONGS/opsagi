@@ -166,6 +166,9 @@ type flowToolsExecutor struct {
 	// executor builds so a sample taken in one commander chain can be diffed in
 	// the next.
 	opsSamples *baselineSamples
+	// opsExecCache is the flow's short-lived cache for expensive database
+	// probes, shared across commander chains and subtasks.
+	opsExecCache *execResultCache
 }
 
 // newOpsTools builds a probe toolset sharing this flow's baseline store.
@@ -174,8 +177,11 @@ func (fte *flowToolsExecutor) newOpsTools() *opsTools {
 	if fte.opsSamples == nil {
 		fte.opsSamples = tools.Samples()
 	}
+	if fte.opsExecCache == nil {
+		fte.opsExecCache = tools.ExecCache()
+	}
 
-	return tools.WithSamples(fte.opsSamples)
+	return tools.WithSamples(fte.opsSamples).WithExecCache(fte.opsExecCache)
 }
 
 type ContextToolsExecutor interface {

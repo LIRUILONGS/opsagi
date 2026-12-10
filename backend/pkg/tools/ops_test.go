@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"opsagi/pkg/config"
 	"opsagi/pkg/opsremote"
@@ -654,5 +655,79 @@ func TestOpsTools_WithWrites_IsTheSwitchTheHandlerObeys(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "rm_rf") {
 		t.Errorf("error = %q, want the catalogue refusal", err)
+	}
+}
+
+func TestExecResultCache_KeepsAProbeOnlyWithinItsTTL(t *testing.T) {
+	cache := newExecResultCache()
+	key := "lab\x00pg_stat_activity shop"
+
+	cache.put(key, "the same row")
+
+	got, ok := cache.get(key)
+	if !ok || got != "the same row" {
+		t.Fatalf("get = %q, %v; want the stored probe", got, ok)
+	}
+
+	cache.mx.Lock()
+	entry := cache.entries[key]
+	entry.at = time.Now().Add(-opsExecCacheTTL - time.Second)
+	cache.entries[key] = entry
+	cache.mx.Unlock()
+
+	if _, ok := cache.get(key); ok {
+		t.Fatal("a probe older than the TTL was served")
+	}
+}
+
+func TestExecResultCache_RefusesMoreDBProbesThanTheBudget(t *testing.T) {
+	cache := newExecResultCache()
+
+	for i := 0; i < dbProbeBudget; i++ {
+		if !cache.takeDBProbe() {
+			t.Fatalf("probe %d of %d was refused", i+1, dbProbeBudget)
+		}
+	}
+	if cache.takeDBProbe() {
+		t.Fatalf("probe %d was accepted past the budget", dbProbeBudget+1)
+	}
+}
+
+func TestIsCacheableExecCommand_CachesOnlyTheExpensiveDatabaseProbes(t *testing.T) {
+	for _, command := range []string{
+		"pg_stat_activity", "pg_stat_statements", "pg_locks", "pg_lock_wait_summary", "pg_explain",
+	} {
+		if !isCacheableExecCommand(command) {
+			t.Errorf("%s is not cached", command)
+		}
+	}
+	for _, command := range []string{"listen_ports", "disk_usage", "unit_status", "docker_ps", ""} {
+		if isCacheableExecCommand(command) {
+			t.Errorf("%s must not be cached", command)
+		}
+	}
+}
+
+func TestExecResultCache_DropsAnEntryWhenTheCacheIsFull(t *testing.T) {
+	cache := newExecResultCache()
+	for i := 0; i < opsExecCacheMax; i++ {
+		cache.put(fmt.Sprintf("key-%d", i), "value")
+	}
+
+	cache.put("new", "value")
+
+	if got := len(cache.entries); got != opsExecCacheMax {
+		t.Fatalf("cache holds %d entries, want %d", got, opsExecCacheMax)
+	}
+}
+
+func TestFormatSystem_ShowsPerCoreUsageSoASingleHotCoreCannotHide(t *testing.T) {
+	output := formatSystem(
+		opsremote.Target{ID: "lab", Host: "192.0.2.10", Port: 22},
+		opsremote.SystemSnapshot{CPUCores: 2, CPUUsage: 51, CPUPerCore: []float64{2, 100}},
+	)
+
+	if !strings.Contains(output, "CPU 每核使用率") || !strings.Contains(output, "cpu1 100%") {
+		t.Fatalf("system output hides the hot core: %s", output)
 	}
 }

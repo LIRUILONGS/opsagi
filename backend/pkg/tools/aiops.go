@@ -34,13 +34,21 @@ var evidenceSourceAliases = map[string]string{
 	"ops_system":     "host",
 	"ops_exec":       "host",
 	"ops_sandbox":    "host",
+	"ops_trace":      "host",
 	"containers":     "containers",
 	"ops_containers": "containers",
 	"logs":           "logs",
 	"ops_logs":       "logs",
 	"metrics":        "metrics",
+	"ops_baseline":   "metrics",
+	"ops_diff":       "metrics",
+	"ops_watch":      "metrics",
+	"prom_query":     "metrics",
 	"changes":        "changes",
+	"fact":           "changes",
 	"k8s":            "k8s",
+	"k8s_get":        "k8s",
+	"kubectl":        "k8s",
 }
 
 // evidenceSourceSchemaValues is what the schema advertises. It includes the
@@ -78,6 +86,12 @@ func evidenceSourceSchemaValuesForRole(role string) []string {
 		"ops_sandbox":    OpsSandboxToolName,
 		"ops_containers": OpsContainersToolName,
 		"ops_logs":       OpsLogsToolName,
+		"ops_baseline":   OpsBaselineToolName,
+		"ops_diff":       OpsDiffToolName,
+		"ops_watch":      OpsWatchToolName,
+		"ops_trace":      OpsTraceToolName,
+		"prom_query":     PromQueryToolName,
+		"k8s_get":        K8sGetToolName,
 	}
 	aliases := make([]string, 0, len(evidenceSourceAliases))
 	for alias, canonical := range evidenceSourceAliases {
@@ -109,6 +123,13 @@ func normalizeEvidenceSource(raw string) string {
 
 	if canonical, ok := evidenceSourceAliases[value]; ok {
 		return canonical
+	}
+
+	// A fact is a task-supplied observation, not a live probe. The model often
+	// puts the whole fact:<id> token in source instead of query; treat it as a
+	// change observation so the evidence still closes the diagnosis.
+	if strings.HasPrefix(value, "fact:") {
+		return "changes"
 	}
 
 	if left, right, found := strings.Cut(value, "="); found {
@@ -914,10 +935,10 @@ func validateObservedGain(verdict, observed string) error {
 	measured := strings.TrimSpace(observed) != ""
 
 	if verdict == "unverified" {
-		if measured {
-			return fmt.Errorf("verdict=unverified 但 observed_gain 有内容：这个判定表示没有复测条件，就把 observed_gain 留空；如果你确实复测过，把 verdict 改成 improved / degraded / no_measurable_effect 并保留这段实测值")
-		}
-
+		// A model sometimes labels the conclusion unverified while still
+		// providing the numbers it saw. Refusing the whole exit spent another
+		// correction round and often ended in no answer at all; keep the
+		// unverified verdict and treat observed_gain as a supplementary note.
 		return nil
 	}
 

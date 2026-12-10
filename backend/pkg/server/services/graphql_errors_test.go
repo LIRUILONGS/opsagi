@@ -156,6 +156,27 @@ func TestGraphqlErrors_RedactGqlError_AnswersEachClassWithAFixedMessageAndCode(t
 			wantCode: gqlCodeBadUserInput,
 			wantOk:   true,
 		},
+		{
+			name:     "a flow refused at the active limit",
+			err:      fmt.Errorf("error creating flow: %w", &controller.FlowCreateError{Code: controller.CodeFlowCapacityExceeded}),
+			wantMsg:  "flow capacity exceeded; retry later",
+			wantCode: controller.CodeFlowCapacityExceeded,
+			wantOk:   true,
+		},
+		{
+			name:     "a capacity check that could not reach the database",
+			err:      fmt.Errorf("error creating flow: %w", &controller.FlowCreateError{Code: controller.CodeFlowCapacityCheck}),
+			wantMsg:  "flow capacity is temporarily unavailable; retry later",
+			wantCode: controller.CodeFlowCapacityCheck,
+			wantOk:   true,
+		},
+		{
+			name:     "an idempotency key reused with another request",
+			err:      fmt.Errorf("error creating flow: %w", &controller.FlowCreateError{Code: controller.CodeFlowIdempotency}),
+			wantMsg:  "the idempotency key was already used with a different request",
+			wantCode: controller.CodeFlowIdempotency,
+			wantOk:   true,
+		},
 
 		{name: "validation message", err: errors.New("question is required")},
 		{name: "length message", err: errors.New("token name must not exceed 100 characters")},
@@ -217,6 +238,17 @@ func TestGraphqlErrors_NewGqlErrorPresenter_RedactsTheMessageAndShowsTheOriginal
 		assert.Equal(t, "not found", presented.Message)
 		assert.Equal(t, gqlCodeNotFound, presented.Extensions["code"])
 		assert.Equal(t, original.Error(), presented.Extensions["error"])
+	})
+
+	t.Run("marks a capacity refusal as retryable", func(t *testing.T) {
+		version.PackageVer = "1.0.0"
+		t.Cleanup(func() { version.PackageVer = "" })
+
+		presented := present(context.Background(), &controller.FlowCreateError{Code: controller.CodeFlowCapacityExceeded})
+
+		assert.Equal(t, "flow capacity exceeded; retry later", presented.Message)
+		assert.Equal(t, controller.CodeFlowCapacityExceeded, presented.Extensions["code"])
+		assert.Equal(t, true, presented.Extensions["retryable"])
 	})
 
 	t.Run("withholds the original error outside develop mode", func(t *testing.T) {

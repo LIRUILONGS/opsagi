@@ -523,8 +523,9 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	},
 	OpsSystemToolName: {
 		Name: OpsSystemToolName,
-		Description: "以只读方式采集目标主机的系统快照：主机名、运行时长、负载、CPU 使用率、内存与 Swap、文件系统使用率、CPU 占用最高的进程。" +
+		Description: "以只读方式采集目标主机的系统快照：主机名、运行时长、负载、总体与每核 CPU 使用率、内存与 Swap、文件系统使用率、CPU 占用最高的进程。" +
 			"用于判断是否存在资源饱和、内存泄漏、磁盘写满或热点进程。" +
+			"总体 CPU 不高但单核打满时仍可能是 CPU 瓶颈；否定 CPU 方向前必须引用每核明细。" +
 			"该工具只读取数据，不会修改目标主机上的任何状态。",
 		Parameters: reflector.Reflect(&OpsTargetArgs{}),
 	},

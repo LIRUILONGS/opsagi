@@ -131,6 +131,35 @@ func TestParseCPUStat_ErrorsWithoutTwoSamples(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestParseCPUPerCore_ComputesEachCoreFromItsOwnPair(t *testing.T) {
+	const output = `cpu  100 0 0 100 0 0 0 0 0 0
+cpu0 0 0 0 100 0 0 0 0 0 0
+cpu1 100 0 0 0 0 0 0 0 0 0
+cpu  200 0 0 150 0 0 0 0 0 0
+cpu0 0 0 0 200 0 0 0 0 0 0
+cpu1 200 0 0 0 0 0 0 0 0 0
+`
+
+	perCore := ParseCPUPerCore(output)
+
+	require.Len(t, perCore, 2)
+	assert.InDelta(t, 0, perCore[0], 1e-9)
+	assert.InDelta(t, 100, perCore[1], 1e-9)
+}
+
+func TestParseCPUPerCore_LeavesMissingCoresAtZero(t *testing.T) {
+	const output = `cpu0 100 0 0 100 0 0 0 0 0 0
+cpu1 100 0 0 100 0 0 0 0 0 0
+cpu0 200 0 0 200 0 0 0 0 0 0
+`
+
+	perCore := ParseCPUPerCore(output)
+
+	require.Len(t, perCore, 2)
+	assert.InDelta(t, 50, perCore[0], 1e-9)
+	assert.InDelta(t, 0, perCore[1], 1e-9)
+}
+
 func TestParseContainers_ReadsInspectFormat(t *testing.T) {
 	const output = `/opslab-broken|10|restarting|1|nginx:latest
 /opslab-slow|0|running|0|python:latest

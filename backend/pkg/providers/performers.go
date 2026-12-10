@@ -112,7 +112,8 @@ func (fp *flowProvider) performSubtasksGenerator(
 	cfg := tools.GeneratorExecutorConfig{
 		TaskID: taskID,
 		SubtaskList: func(ctx context.Context, name string, args json.RawMessage) (string, error) {
-			decoded, err := decodeGeneratorSubtaskList(args)
+			defaultMode := fp.flowModeForGenerator(ctx, taskID)
+			decoded, err := decodeGeneratorSubtaskList(args, defaultMode)
 			if err != nil {
 				return "", err
 			}
@@ -162,18 +163,40 @@ func (fp *flowProvider) performSubtasksGenerator(
 	return subtaskList.Subtasks, nil
 }
 
-func decodeGeneratorSubtaskList(args json.RawMessage) (tools.SubtaskList, error) {
+func decodeGeneratorSubtaskList(args json.RawMessage, defaultMode ...string) (tools.SubtaskList, error) {
 	var list tools.SubtaskList
 	if err := json.Unmarshal(args, &list); err != nil {
-		return list, fmt.Errorf("failed to unmarshal subtask list: %w", err)
+		if lenientErr := tools.DecodeLenientJSON(args, &list); lenientErr != nil {
+			return list, fmt.Errorf("failed to unmarshal subtask list: %w", err)
+		}
 	}
 	if list.Subtasks == nil {
 		return list, fmt.Errorf("failed to unmarshal subtask list: subtasks array is missing")
 	}
+	mode := tools.PlanModeDiagnosis
+	if len(defaultMode) > 0 {
+		mode = defaultMode[0]
+	}
+	list.FillMissingModes(mode)
 	if err := list.Validate(); err != nil {
 		return list, fmt.Errorf("计划不完整: %w", err)
 	}
 	return list, nil
+}
+
+// flowModeForGenerator prefers the flow's explicit type over the planner's own
+// guess. Auto flows keep the diagnosis default, which is the conservative exit:
+// it can waste a probe but cannot accept an unmeasured optimisation.
+func (fp *flowProvider) flowModeForGenerator(ctx context.Context, taskID int64) string {
+	task, err := fp.db.GetTask(ctx, taskID)
+	if err != nil {
+		return tools.PlanModeDiagnosis
+	}
+	flow, err := fp.db.GetFlow(ctx, task.FlowID)
+	if err != nil || (flow.FlowType != tools.PlanModeDiagnosis && flow.FlowType != tools.PlanModeOptimization) {
+		return tools.PlanModeDiagnosis
+	}
+	return flow.FlowType
 }
 
 func (fp *flowProvider) performSubtasksRefiner(

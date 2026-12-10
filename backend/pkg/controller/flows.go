@@ -78,6 +78,9 @@ type FlowCapacityStats struct {
 	Active             int64
 	MaxActiveFlows     int
 	Reservations       int
+	// Resident is what the process actually holds in memory. A large gap against
+	// Active is what the watchdog's waiting TTL and terminal unload close.
+	Resident           int
 	CreateFailures     int64
 	CapacityRejections int64
 	LastFailureCode    string
@@ -828,6 +831,7 @@ func (fc *flowController) CapacityStats(ctx context.Context) (FlowCapacityStats,
 		Active:             active,
 		MaxActiveFlows:     maxActiveFlows(),
 		Reservations:       reservations,
+		Resident:           fc.residentCount(),
 		CreateFailures:     fc.createFailures.Load(),
 		CapacityRejections: fc.capacityRejections.Load(),
 	}
@@ -837,6 +841,20 @@ func (fc *flowController) CapacityStats(ctx context.Context) (FlowCapacityStats,
 	fc.failureMX.Unlock()
 
 	return stats, nil
+}
+
+func (fc *flowController) residentCount() int {
+	fc.mx.Lock()
+	defer fc.mx.Unlock()
+
+	count := 0
+	for _, entry := range fc.flows {
+		if entry.available() {
+			count++
+		}
+	}
+
+	return count
 }
 
 func (fc *flowController) prepareFlow(

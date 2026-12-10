@@ -433,6 +433,45 @@ func portsAreFree(ports []int) bool {
 	return true
 }
 
+func fourFreePorts(t *testing.T) int {
+	t.Helper()
+
+	for range 200 {
+		base := 30000 + rand.Intn(20000)
+		ports := []int{base, base + 1, base + 2, base + 3}
+		if portsAreFree(ports) {
+			return base
+		}
+	}
+
+	t.Skip("no free four-port block available for the allocation test")
+	return 0
+}
+
+func TestSelectPrimaryContainerPorts_SkipsAPairDockerAlreadyPublishes(t *testing.T) {
+	base := fourFreePorts(t)
+
+	ports, err := selectPrimaryContainerPorts(base, 0, map[int]struct{}{base: {}})
+
+	require.NoError(t, err)
+	require.Equal(t, []int{base + 2, base + 3}, ports)
+}
+
+func TestSelectPrimaryContainerPorts_ReportsAnExhaustedWindow(t *testing.T) {
+	base := fourFreePorts(t)
+	used := make(map[int]struct{}, limitContainerPortsNumber)
+	for port := base; port < base+limitContainerPortsNumber; port++ {
+		used[port] = struct{}{}
+	}
+
+	ports, err := selectPrimaryContainerPorts(base, 0, used)
+
+	require.Nil(t, ports)
+	var exhausted *PortWindowExhaustedError
+	require.ErrorAs(t, err, &exhausted)
+	require.Equal(t, base, exhausted.PortsBase)
+}
+
 // dockerProbeNetwork creates a uniquely named network through ensureDockerNetwork and removes it afterwards.
 func dockerProbeNetwork(t *testing.T, dc *dockerClient) string {
 	t.Helper()
@@ -629,14 +668,14 @@ func TestClient_RunContainer_MarksTheRowFailedWhenNoImageCanBePulled(t *testing.
 	require.Equal(t, []database.ContainerStatus{database.ContainerStatusFailed}, recorder.statuses)
 }
 
-// A container created but not started is recorded as failed with its local id, and nothing is left behind.
-func TestClient_RunContainer_MarksTheRowFailedWhenTheStartFails(t *testing.T) {
+// A host port held by something Docker cannot see is skipped instead of
+// producing a flow that fails five seconds after creation.
+func TestClient_RunContainer_SkipsAHeldHostPort(t *testing.T) {
 	dc, recorder := newRunContainerClient(t)
 	dc.publicIP = "127.0.0.1"
 	flowID := int64(21)
 	dc.portsBase = reserveFreePortBase(t, flowID)
 
-	// a held host port lets the create through and refuses the start with "port is already allocated"
 	ports := GetPrimaryContainerPorts(dc.portsBase, flowID)
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ports[0])))
 	require.NoError(t, err)
@@ -645,14 +684,17 @@ func TestClient_RunContainer_MarksTheRowFailedWhenTheStartFails(t *testing.T) {
 	name := probeName(t)
 	cleanupProbeContainer(t, dc, name)
 
-	_, err = dc.RunContainer(t.Context(), name, database.ContainerTypePrimary, flowID, probeConfig(), nil)
+	_, inspect := runProbeContainer(t, dc, name, flowID, probeConfig(), nil)
 
-	require.ErrorContains(t, err, "failed to start container")
-	require.Equal(t, []database.ContainerStatus{database.ContainerStatusFailed}, recorder.statuses)
+	require.Equal(t, []database.ContainerStatus{database.ContainerStatusRunning}, recorder.statuses)
 	require.NotEmpty(t, recorder.row.LocalID.String)
 
-	_, inspectErr := dc.client.ContainerInspect(t.Context(), name, client.ContainerInspectOptions{})
-	require.True(t, cerrdefs.IsNotFound(inspectErr), "container must not be left behind, got: %v", inspectErr)
+	for _, published := range inspect.NetworkSettings.Ports {
+		for _, binding := range published {
+			require.NotEqual(t, strconv.Itoa(ports[0]), binding.HostPort,
+				"the held host port must not be published")
+		}
+	}
 }
 
 // The daemon acknowledges a start whose entrypoint dies at once, so RunContainer must report it.

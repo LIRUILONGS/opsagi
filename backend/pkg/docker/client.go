@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path"
@@ -89,6 +90,7 @@ type dockerClient struct {
 	network              string
 	publicIP             string
 	portsBase            int
+	portAllocMu          sync.Mutex
 	labels               map[string]string
 	insideEnv            []string
 	insideCertPath       string
@@ -123,15 +125,127 @@ func IsNotFound(err error) bool {
 // GetPrimaryContainerPorts returns the host ports for a flow relative to
 // portsBase. A portsBase of 0 falls back to BaseContainerPortsNumber.
 func GetPrimaryContainerPorts(portsBase int, flowID int64) []int {
-	if portsBase <= 0 || portsBase > (65535-limitContainerPortsNumber) {
-		portsBase = BaseContainerPortsNumber
-	}
+	portsBase = normalizeContainerPortsBase(portsBase)
 	ports := make([]int, containerPortsNumber)
 	for i := range containerPortsNumber {
 		delta := (int(flowID)*containerPortsNumber + i) % limitContainerPortsNumber
 		ports[i] = portsBase + delta
 	}
 	return ports
+}
+
+func normalizeContainerPortsBase(portsBase int) int {
+	if portsBase <= 0 || portsBase > (65535-limitContainerPortsNumber) {
+		return BaseContainerPortsNumber
+	}
+	return portsBase
+}
+
+// PortWindowExhaustedError reports that every port pair in the configured
+// window is already published by another container or bound on the host. It is
+// distinct from a generic container failure so callers can surface capacity or
+// deployment conflicts instead of misclassifying the flow as a product defect.
+type PortWindowExhaustedError struct {
+	PortsBase int
+	FlowID    int64
+	Window    int
+}
+
+func (e *PortWindowExhaustedError) Error() string {
+	return fmt.Sprintf(
+		"PORT_WINDOW_EXHAUSTED: no free port pair in %d-%d for flow %d; move DOCKER_PORTS_BASE to an unused window",
+		e.PortsBase, e.PortsBase+e.Window-1, e.FlowID,
+	)
+}
+
+// PortBindingError reports a host port that Docker refused to bind. The
+// allocation path skips ports it can see, so this is the residual race with a
+// process outside Docker or another daemon client; keeping it typed prevents it
+// from being mistaken for a failed diagnosis.
+type PortBindingError struct {
+	FlowID int64
+	Ports  []int
+	Cause  error
+}
+
+func (e *PortBindingError) Error() string {
+	return fmt.Sprintf("PORT_BIND_CONFLICT: flow %d could not bind host ports %v: %v", e.FlowID, e.Ports, e.Cause)
+}
+
+func (e *PortBindingError) Unwrap() error {
+	return e.Cause
+}
+
+func isPortBindingFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "port is already allocated") ||
+		strings.Contains(message, "address already in use") ||
+		strings.Contains(message, "failed programming external connectivity")
+}
+
+// selectPrimaryContainerPorts walks the configured window pair by pair,
+// starting at the flow's preferred offset. A pair is usable only when neither
+// Docker nor the local network namespace already holds it.
+func selectPrimaryContainerPorts(portsBase int, flowID int64, used map[int]struct{}) ([]int, error) {
+	base := normalizeContainerPortsBase(portsBase)
+	start := (int(flowID) * containerPortsNumber) % limitContainerPortsNumber
+	pairs := limitContainerPortsNumber / containerPortsNumber
+
+	for step := range pairs {
+		offset := (start + step*containerPortsNumber) % limitContainerPortsNumber
+		ports := []int{base + offset, base + offset + 1}
+		if _, taken := used[ports[0]]; taken {
+			continue
+		}
+		if _, taken := used[ports[1]]; taken {
+			continue
+		}
+		if !hostPortsBindable(ports) {
+			continue
+		}
+		return ports, nil
+	}
+
+	return nil, &PortWindowExhaustedError{PortsBase: base, FlowID: flowID, Window: limitContainerPortsNumber}
+}
+
+func hostPortsBindable(ports []int) bool {
+	listeners := make([]net.Listener, 0, len(ports))
+	defer func() {
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+	}()
+
+	for _, port := range ports {
+		listener, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
+		if err != nil {
+			return false
+		}
+		listeners = append(listeners, listener)
+	}
+	return true
+}
+
+func (dc *dockerClient) allocatePrimaryContainerPorts(ctx context.Context, flowID int64) ([]int, error) {
+	used := make(map[int]struct{})
+	containerList, err := dc.client.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		dc.logger.WithError(err).Warn("failed to list containers while allocating host ports")
+	} else {
+		for _, item := range containerList.Items {
+			for _, port := range item.Ports {
+				if port.PublicPort != 0 {
+					used[int(port.PublicPort)] = struct{}{}
+				}
+			}
+		}
+	}
+
+	return selectPrimaryContainerPorts(dc.portsBase, flowID, used)
 }
 
 func NewDockerClient(ctx context.Context, db database.Querier, cfg *config.Config) (DockerClient, error) {
@@ -210,6 +324,11 @@ func NewDockerClient(ctx context.Context, db database.Querier, cfg *config.Confi
 		insideCertPath:       cfg.WorkerDockerCertPath(),
 		orchestratorDaemonID: info.ID,
 	}
+
+	logger.WithFields(logrus.Fields{
+		"ports_base":   normalizeContainerPortsBase(dockerCli.portsBase),
+		"ports_window": limitContainerPortsNumber,
+	}).Info("worker port window configured")
 
 	// The probe needs a container, so the decision cannot be made until the
 	// client that creates one exists.
@@ -394,6 +513,7 @@ func (dc *dockerClient) RunContainer(
 
 	// Configure network mode and port bindings
 	var networkingConfig *network.NetworkingConfig
+	var allocatedPorts []int
 	if dc.network == "host" {
 		// Host network mode: container uses host network stack directly
 		// No port bindings needed as container has direct access to host interfaces
@@ -401,6 +521,19 @@ func (dc *dockerClient) RunContainer(
 		logger.Debug("using host network mode - container will have direct access to host network interfaces")
 	} else {
 		// Bridge network mode: configure port bindings and custom network
+		// Serialize allocation through container start: Docker does not reserve a
+		// published host port until the container starts, so two concurrent flows
+		// could otherwise pick the same pair after both list the daemon.
+		dc.portAllocMu.Lock()
+		defer dc.portAllocMu.Unlock()
+
+		ports, err := dc.allocatePrimaryContainerPorts(ctx, flowID)
+		if err != nil {
+			defer updateContainerInfo(database.ContainerStatusFailed, "")
+			return database.Container{}, err
+		}
+		allocatedPorts = ports
+
 		if hostConfig.PortBindings == nil {
 			hostConfig.PortBindings = network.PortMap{}
 		}
@@ -416,7 +549,7 @@ func (dc *dockerClient) RunContainer(
 				return database.Container{}, fmt.Errorf("invalid Docker public IP %q: %w", dc.publicIP, err)
 			}
 		}
-		for _, port := range GetPrimaryContainerPorts(dc.portsBase, flowID) {
+		for _, port := range ports {
 			containerPort, ok := network.PortFrom(uint16(port), network.TCP)
 			if !ok {
 				return database.Container{}, fmt.Errorf("invalid container port %d", port)
@@ -462,6 +595,10 @@ func (dc *dockerClient) RunContainer(
 		}
 	}
 	if err != nil {
+		if isPortBindingFailure(err) {
+			defer updateContainerInfo(database.ContainerStatusFailed, "")
+			return database.Container{}, &PortBindingError{FlowID: flowID, Ports: allocatedPorts, Cause: err}
+		}
 		if config.Image == dc.defImage {
 			logger.WithError(err).Warn("failed to create container with default image")
 			defer updateContainerInfo(database.ContainerStatusFailed, "")
@@ -507,6 +644,9 @@ func (dc *dockerClient) RunContainer(
 	if err != nil {
 		defer updateContainerInfo(database.ContainerStatusFailed, containerID)
 		dc.discardContainer(ctx, containerID, logger)
+		if isPortBindingFailure(err) {
+			return database.Container{}, &PortBindingError{FlowID: flowID, Ports: allocatedPorts, Cause: err}
+		}
 		return database.Container{}, fmt.Errorf("failed to start container: %w", err)
 	}
 

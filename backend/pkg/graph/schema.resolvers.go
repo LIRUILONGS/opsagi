@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/sirupsen/logrus"
 )
 
@@ -37,6 +38,12 @@ func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string,
 	uid, _, err := validatePermission(ctx, "flows.create")
 	if err != nil {
 		return nil, err
+	}
+
+	if operation := graphql.GetOperationContext(ctx); operation != nil {
+		if key := strings.TrimSpace(operation.Headers.Get("Idempotency-Key")); key != "" {
+			ctx = controller.WithFlowIdempotencyKey(ctx, key)
+		}
 	}
 
 	r.Logger.WithFields(logrus.Fields{

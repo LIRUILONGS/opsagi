@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,10 @@ const (
 	watchdogMaxAttempts  = 3
 	watchdogSettlePeriod = 90 * time.Second
 	watchdogMsgLogBudget = 30 * time.Second
+	// waitingFlowTTL bounds how long an autonomous flow may sit parked waiting.
+	// A flow in that mode has no human to answer it, so staying resident only
+	// holds a worker, its subscriptions, and a sandbox for work nobody will do.
+	waitingFlowTTL = 30 * time.Minute
 )
 
 // resumeBackoff is the delay before attempt n, indexed from 0: one minute, then
@@ -103,10 +108,155 @@ func (w *flowWatchdog) scan(ctx context.Context) {
 			return
 		}
 
-		w.consider(ctx, flow)
+		switch flow.Status {
+		case database.FlowStatusFinished:
+			w.reconcileTerminal(ctx, flow)
+			w.unloadTerminal(ctx, flow)
+			w.forgetFlow(flow.ID)
+		case database.FlowStatusFailed:
+			w.reconcileTerminal(ctx, flow)
+			w.consider(ctx, flow)
+		case database.FlowStatusWaiting:
+			if w.shouldExpireWaiting(flow) {
+				w.expireWaiting(ctx, flow)
+				continue
+			}
+			w.consider(ctx, flow)
+		default:
+			w.forgetFlow(flow.ID)
+		}
 	}
 
 	w.forgetFlowsNotIn(flows)
+}
+
+// shouldExpireWaiting reports whether an autonomous flow has been parked longer
+// than the TTL. Human-in-the-loop flows are deliberately kept: their next input
+// is the reason they exist.
+func (w *flowWatchdog) shouldExpireWaiting(flow database.Flow) bool {
+	if !strings.EqualFold(strings.TrimSpace(flow.EffectiveMode), "autonomous") {
+		return false
+	}
+	if flow.UpdatedAt.Time.IsZero() {
+		return false
+	}
+
+	return w.now().Sub(flow.UpdatedAt.Time) >= waitingFlowTTL
+}
+
+// expireWaiting closes a waiting flow that has no one to answer it and records
+// why, so a later reader does not mistake the closure for a diagnosis failure.
+func (w *flowWatchdog) expireWaiting(ctx context.Context, flow database.Flow) {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowFinishTimeout)
+	defer cancel()
+
+	if err := w.fc.finishFlowWithin(finishCtx, flow.ID, flowFinishTimeout); err != nil {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"flow_id": flow.ID,
+		}).WithError(err).Warn("watchdog could not expire a waiting flow")
+
+		return
+	}
+
+	w.record(context.WithoutCancel(ctx), flow.ID, fmt.Sprintf(
+		"watchdog: flow %d stayed in waiting for more than %s in autonomous mode, so it was finished. No operator input is expected in this mode; start a new flow if the work is still needed.",
+		flow.ID, waitingFlowTTL,
+	))
+	w.forgetFlow(flow.ID)
+}
+
+// reconcileTerminal closes tasks that were still live after their flow had
+// already reached finished or failed. A terminal flow with a running task is the
+// shape behind "answer_exit_but_stuck": the exit was accepted, yet the row keeps
+// reading as work in progress and every later sweep treats it as alive.
+func (w *flowWatchdog) reconcileTerminal(ctx context.Context, flow database.Flow) {
+	tasks, err := w.fc.db.GetFlowTasks(ctx, flow.ID)
+	if err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not read a terminal flow's tasks")
+
+		return
+	}
+
+	targetTask := database.TaskStatusFinished
+	targetSubtask := database.SubtaskStatusFinished
+	if flow.Status == database.FlowStatusFailed {
+		targetTask = database.TaskStatusFailed
+		targetSubtask = database.SubtaskStatusFailed
+	}
+
+	publisher := w.fc.subs.NewFlowPublisher(flow.UserID, flow.ID)
+	reconciled := false
+	for _, task := range tasks {
+		if task.Status == database.TaskStatusFinished || task.Status == database.TaskStatusFailed {
+			continue
+		}
+		reconciled = true
+
+		subtasks, subErr := w.fc.db.GetTaskSubtasks(ctx, task.ID)
+		if subErr != nil {
+			logrus.WithContext(ctx).WithField("task_id", task.ID).WithError(subErr).
+				Warn("watchdog could not read a terminal task's subtasks")
+		} else {
+			for _, subtask := range subtasks {
+				if subtask.Status == database.SubtaskStatusFinished || subtask.Status == database.SubtaskStatusFailed {
+					continue
+				}
+				if _, err := w.fc.db.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
+					Status: targetSubtask,
+					ID:     subtask.ID,
+				}); err != nil {
+					logrus.WithContext(ctx).WithField("subtask_id", subtask.ID).WithError(err).
+						Warn("watchdog could not close a terminal task's subtask")
+				}
+			}
+		}
+
+		updated, err := w.fc.db.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
+			Status: targetTask,
+			ID:     task.ID,
+		})
+		if err != nil {
+			logrus.WithContext(ctx).WithField("task_id", task.ID).WithError(err).
+				Warn("watchdog could not close a live task of a terminal flow")
+			continue
+		}
+
+		freshSubtasks, err := w.fc.db.GetTaskSubtasks(ctx, task.ID)
+		if err == nil {
+			publisher.TaskUpdated(ctx, updated, freshSubtasks)
+		}
+	}
+
+	if !reconciled {
+		return
+	}
+
+	w.record(ctx, flow.ID, fmt.Sprintf(
+		"watchdog: flow %d was already %s but still had live tasks; they were closed as %s to make the terminal state consistent.",
+		flow.ID, flow.Status, targetTask,
+	))
+}
+
+// unloadTerminal releases the worker and sandbox of a flow that is already
+// finished. finishFlowWithin is idempotent for a terminal flow and performs the
+// unregister plus executor release that keeps a long-lived process from
+// retaining every finished flow it ever served.
+func (w *flowWatchdog) unloadTerminal(ctx context.Context, flow database.Flow) {
+	w.fc.mx.Lock()
+	entry, ok := w.fc.flows[flow.ID]
+	resident := ok && entry.available()
+	w.fc.mx.Unlock()
+	if !resident {
+		return
+	}
+
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowFinishTimeout)
+	defer cancel()
+	if err := w.fc.finishFlowWithin(finishCtx, flow.ID, flowFinishTimeout); err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not unload a finished flow")
+	}
 }
 
 // consider decides one flow's fate and acts on it. The stop it judges is the

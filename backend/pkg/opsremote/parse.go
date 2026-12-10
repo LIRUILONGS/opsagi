@@ -64,6 +64,7 @@ type SystemSnapshot struct {
 	Load15       float64      `json:"load15"`
 	CPUCores     int          `json:"cpu_cores"`
 	CPUUsage     float64      `json:"cpu_usage_percent"`
+	CPUPerCore   []float64    `json:"cpu_per_core_percent,omitempty"`
 	Memory       MemoryInfo   `json:"memory"`
 	MemoryError  string       `json:"memory_error,omitempty"`
 	Filesystems  []Filesystem `json:"filesystems"`
@@ -306,6 +307,51 @@ func ParseCPUStat(s string) (float64, error) {
 	idleDelta := curr.idle - prev.idle
 	busy := float64(totalDelta-idleDelta) / float64(totalDelta) * 100
 	return busy, nil
+}
+
+// ParseCPUPerCore computes the busy percentage of every cpuN line. The probe
+// samples /proc/stat twice in one round trip, so each core index appears twice
+// and the pairs keep their order.
+func ParseCPUPerCore(s string) []float64 {
+	samples := make(map[int][]cpuSample)
+	maxIndex := -1
+
+	for _, line := range strings.Split(s, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.HasPrefix(fields[0], "cpu") || fields[0] == "cpu" {
+			continue
+		}
+		index, err := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
+		if err != nil || index < 0 {
+			continue
+		}
+		samples[index] = append(samples[index], parseCPULine(line))
+		if index > maxIndex {
+			maxIndex = index
+		}
+	}
+
+	if maxIndex < 0 {
+		return nil
+	}
+
+	perCore := make([]float64, 0, maxIndex+1)
+	for index := 0; index <= maxIndex; index++ {
+		pair := samples[index]
+		if len(pair) < 2 {
+			perCore = append(perCore, 0)
+			continue
+		}
+		totalDelta := pair[1].total - pair[0].total
+		if totalDelta == 0 {
+			perCore = append(perCore, 0)
+			continue
+		}
+		idleDelta := pair[1].idle - pair[0].idle
+		perCore = append(perCore, float64(totalDelta-idleDelta)/float64(totalDelta)*100)
+	}
+
+	return perCore
 }
 
 type cpuSample struct {

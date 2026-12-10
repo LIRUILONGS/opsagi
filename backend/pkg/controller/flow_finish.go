@@ -175,6 +175,18 @@ func (fc *flowController) finishFlowWork(
 	flowID int64,
 	publisher subscriptions.FlowPublisher,
 ) error {
+	flow, err := fc.db.GetFlow(ctx, flowID)
+	if err != nil {
+		return fmt.Errorf("failed to get flow %d: %w", flowID, err)
+	}
+
+	targetTask := database.TaskStatusFinished
+	targetSubtask := database.SubtaskStatusFinished
+	if flow.Status == database.FlowStatusFailed {
+		targetTask = database.TaskStatusFailed
+		targetSubtask = database.SubtaskStatusFailed
+	}
+
 	tasks, err := fc.db.GetFlowTasks(ctx, flowID)
 	if err != nil {
 		return fmt.Errorf("failed to get tasks of flow %d: %w", flowID, err)
@@ -193,7 +205,7 @@ func (fc *flowController) finishFlowWork(
 			}
 
 			if _, err := fc.db.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
-				Status: database.SubtaskStatusFinished,
+				Status: targetSubtask,
 				ID:     subtask.ID,
 			}); err != nil {
 				return fmt.Errorf("failed to finish subtask %d: %w", subtask.ID, err)
@@ -209,7 +221,7 @@ func (fc *flowController) finishFlowWork(
 		updated := task
 		if !isTaskClosed {
 			updated, err = fc.db.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
-				Status: database.TaskStatusFinished,
+				Status: targetTask,
 				ID:     task.ID,
 			})
 			if err != nil {

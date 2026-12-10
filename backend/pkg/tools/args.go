@@ -72,6 +72,29 @@ type SubtaskList struct {
 	Message  string       `json:"message" jsonschema:"required,title=Subtask generation result" jsonschema_description:"计划说明——一句话交代这份计划打算先排除什么、为什么这样排序。用系统提示声明的语言书写。"`
 }
 
+// FillMissingModes infers the chain for entries that omitted it. The generator
+// gets one attempt, and the flow type is already a stronger statement of intent
+// than the plan: refusing an otherwise complete plan over one missing enum
+// turns a usable answer into no plan at all.
+func (sl *SubtaskList) FillMissingModes(defaultMode string) {
+	if defaultMode != PlanModeDiagnosis && defaultMode != PlanModeOptimization {
+		defaultMode = PlanModeDiagnosis
+	}
+
+	mode := defaultMode
+	for _, subtask := range sl.Subtasks {
+		if subtask.Mode == PlanModeDiagnosis || subtask.Mode == PlanModeOptimization {
+			mode = subtask.Mode
+			break
+		}
+	}
+	for i := range sl.Subtasks {
+		if strings.TrimSpace(sl.Subtasks[i].Mode) == "" {
+			sl.Subtasks[i].Mode = mode
+		}
+	}
+}
+
 // SubtaskOperationType defines the type of operation to perform on a subtask.
 // It is a type alias for String - see the FileOp comment above.
 type SubtaskOperationType = String
@@ -573,6 +596,7 @@ func normalizeSubtaskOperationRoles(operations []SubtaskOperation) {
 }
 
 func validateSubtaskInfo(info *SubtaskInfo, where string, requireMode bool) error {
+	info.Mode = strings.TrimSpace(info.Mode)
 	if info.Mode == "" {
 		if requireMode {
 			return fmt.Errorf("%s: 缺少 mode：必须声明它属于 diagnosis（故障定位）还是 optimization（性能优化）", where)
@@ -741,6 +765,7 @@ func (l *SubtaskInfos) UnmarshalJSON(data []byte) error {
 	directErr := json.Unmarshal(data, &direct)
 	if directErr == nil {
 		*l = direct
+		repairSubtaskInfoText(*l)
 		normalizeSubtaskRoles(*l)
 
 		return nil
@@ -749,6 +774,7 @@ func (l *SubtaskInfos) UnmarshalJSON(data []byte) error {
 	if err := unwrapStringEncodedList(data, "subtasks", directErr, (*[]SubtaskInfo)(l)); err != nil {
 		return err
 	}
+	repairSubtaskInfoText(*l)
 	normalizeSubtaskRoles(*l)
 
 	return nil
@@ -774,6 +800,7 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 	directErr := json.Unmarshal(data, &direct)
 	if directErr == nil {
 		*o = direct
+		repairSubtaskOperationText(*o)
 		normalizeSubtaskOperationRoles(*o)
 
 		return nil
@@ -782,9 +809,30 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 	if err := unwrapStringEncodedList(data, "operations", directErr, (*[]SubtaskOperation)(o)); err != nil {
 		return err
 	}
+	repairSubtaskOperationText(*o)
 	normalizeSubtaskOperationRoles(*o)
 
 	return nil
+}
+
+// repairSubtaskInfoText fixes a second encoding layer that is valid JSON but
+// whose text was decoded as Latin-1: the JSON parser succeeds because the
+// mojibake characters are legal inside strings, so syntax-level repair never
+// runs. Doing it after decode is the only place the actual text is visible.
+func repairSubtaskInfoText(list []SubtaskInfo) {
+	for i := range list {
+		list[i].Title = repairLatin1Mojibake(list[i].Title)
+		list[i].Description = repairLatin1Mojibake(list[i].Description)
+		list[i].ExpectedSignal = repairLatin1Mojibake(list[i].ExpectedSignal)
+	}
+}
+
+func repairSubtaskOperationText(list []SubtaskOperation) {
+	for i := range list {
+		list[i].Title = repairLatin1Mojibake(list[i].Title)
+		list[i].Description = repairLatin1Mojibake(list[i].Description)
+		list[i].ExpectedSignal = repairLatin1Mojibake(list[i].ExpectedSignal)
+	}
 }
 
 // unwrapStringEncodedList is the tail both lenient list unmarshallers share: the
@@ -910,6 +958,13 @@ func decodeLenientJSON(data []byte, out any) error {
 	}
 
 	return lastErr
+}
+
+// DecodeLenientJSON exposes the same repair pipeline to provider-side decoders
+// that sit outside this package, so a generator payload wrapped in one more
+// string layer follows exactly the same rules as a tool argument.
+func DecodeLenientJSON(data []byte, out any) error {
+	return decodeLenientJSON(data, out)
 }
 
 func decodeJSONValue(candidate string, out any) error {
@@ -1108,12 +1163,12 @@ type Bool bool
 func (b *Bool) UnmarshalJSON(data []byte) error {
 	sdata := strings.Trim(strings.ToLower(string(data)), "' \"\n\r\t")
 	switch sdata {
-	case "true":
+	case "true", "1", "yes":
 		*b = true
-	case "false":
+	case "", "null", "false", "0", "no":
 		*b = false
 	default:
-		return fmt.Errorf("invalid bool value: %s", sdata)
+		return fmt.Errorf("invalid bool value %q: use true or false (an empty value is treated as false)", sdata)
 	}
 	return nil
 }

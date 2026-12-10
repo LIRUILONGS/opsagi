@@ -42,12 +42,85 @@ type opsTools struct {
 	// fingerprint this process took, and a fresh sample set per executor call is
 	// why ops_diff kept answering "this task has collected no samples" for a flow
 	// that had just collected one.
-	samples *baselineSamples
+	samples   *baselineSamples
+	execCache *execResultCache
 
 	sandboxPull    bool
 	sandboxNetwork bool
 	sandboxBPF     bool
 	bpfImage       string
+}
+
+// execResultCache keeps the expensive database probes a flow has already paid
+// for. The F9 lane timed out because the same pg_stat_activity / pg_locks pair
+// was re-run from several subtasks with identical arguments; a short TTL is
+// enough to keep the diagnosis consistent without freezing a changing system.
+const (
+	opsExecCacheTTL = 2 * time.Minute
+	opsExecCacheMax = 48
+	dbProbeBudget   = 24
+)
+
+type execCacheEntry struct {
+	output string
+	at     time.Time
+}
+
+type execResultCache struct {
+	mx      sync.Mutex
+	entries map[string]execCacheEntry
+	dbCalls int
+}
+
+func newExecResultCache() *execResultCache {
+	return &execResultCache{entries: make(map[string]execCacheEntry)}
+}
+
+func (c *execResultCache) get(key string) (string, bool) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	entry, ok := c.entries[key]
+	if !ok || time.Since(entry.at) > opsExecCacheTTL {
+		delete(c.entries, key)
+		return "", false
+	}
+
+	return entry.output, true
+}
+
+func (c *execResultCache) put(key, output string) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	if len(c.entries) >= opsExecCacheMax {
+		for stale := range c.entries {
+			delete(c.entries, stale)
+			break
+		}
+	}
+	c.entries[key] = execCacheEntry{output: output, at: time.Now()}
+}
+
+func (c *execResultCache) takeDBProbe() bool {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+
+	if c.dbCalls >= dbProbeBudget {
+		return false
+	}
+	c.dbCalls++
+
+	return true
+}
+
+func isCacheableExecCommand(command string) bool {
+	switch command {
+	case "pg_stat_activity", "pg_stat_statements", "pg_locks", "pg_lock_wait_summary", "pg_explain":
+		return true
+	default:
+		return false
+	}
 }
 
 // baselineSamplesKept bounds what one flow keeps in memory. A flow takes a handful of
@@ -163,6 +236,24 @@ func (o *opsTools) Samples() *baselineSamples {
 	}
 
 	return o.samples
+}
+
+// WithExecCache shares the flow's short-lived database probe cache across every
+// executor built for the flow.
+func (o *opsTools) WithExecCache(cache *execResultCache) *opsTools {
+	if cache != nil {
+		o.execCache = cache
+	}
+
+	return o
+}
+
+func (o *opsTools) ExecCache() *execResultCache {
+	if o.execCache == nil {
+		o.execCache = newExecResultCache()
+	}
+
+	return o.execCache
 }
 
 // TargetIDs lists the configured targets, sorted, so a prompt can name the ids
@@ -390,6 +481,17 @@ func (o *opsTools) HandleExec(ctx context.Context, name string, args json.RawMes
 		return "", err
 	}
 
+	cacheKey := parsed.Target + "\x00" + command
+	cacheable := isCacheableExecCommand(parsed.Command) && o.execCache != nil
+	if cacheable {
+		if cached, ok := o.execCache.get(cacheKey); ok {
+			return cached + "\n（本结果来自本 flow 两分钟内的同一只读取证，未重复连接数据库）", nil
+		}
+		if !o.execCache.takeDBProbe() {
+			return "", fmt.Errorf("数据库类取证已达本 flow 上限（%d 次）：不要再重复查询同一组 pg_* 命令，用已有结果写结论；需要新证据时先说明还缺哪一项", dbProbeBudget)
+		}
+	}
+
 	client, target, err := o.dial(ctx, args)
 	if err != nil {
 		return "", err
@@ -412,6 +514,9 @@ func (o *opsTools) HandleExec(ctx context.Context, name string, args json.RawMes
 	rendered := formatExec(target, label, res)
 	if advice := opsremote.Advice(parsed.Command, res.Stdout); advice != "" {
 		rendered += "\n" + advice
+	}
+	if cacheable {
+		o.execCache.put(cacheKey, rendered)
 	}
 
 	return rendered, nil
@@ -1085,6 +1190,13 @@ func formatSystem(target opsremote.Target, snap opsremote.SystemSnapshot) string
 	fmt.Fprintf(&b, "运行时长：%.1f 小时\n", snap.UptimeSec/3600)
 	fmt.Fprintf(&b, "负载：%.2f / %.2f / %.2f（%d 核）\n", snap.Load1, snap.Load5, snap.Load15, snap.CPUCores)
 	fmt.Fprintf(&b, "CPU 使用率：%.1f%%\n", snap.CPUUsage)
+	if len(snap.CPUPerCore) > 0 {
+		perCore := make([]string, 0, len(snap.CPUPerCore))
+		for index, usage := range snap.CPUPerCore {
+			perCore = append(perCore, fmt.Sprintf("cpu%d %.0f%%", index, usage))
+		}
+		fmt.Fprintf(&b, "CPU 每核使用率：%s\n", strings.Join(perCore, "，"))
+	}
 	fmt.Fprintf(&b, "内存：已用 %d MB / 共 %d MB（%.0f%%），Swap 已用 %d MB / 共 %d MB\n",
 		snap.Memory.TotalMB-snap.Memory.AvailableMB, snap.Memory.TotalMB,
 		snap.Memory.PercentUsed(), snap.Memory.SwapUsedMB, snap.Memory.SwapTotalMB)

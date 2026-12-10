@@ -24,6 +24,14 @@ func TestSystemCommand_ExcludesTheCollectorAndSandboxCPUNoise(t *testing.T) {
 	}
 }
 
+func TestSystemCommand_SamplesEveryCPUNotOnlyTheAggregate(t *testing.T) {
+	t.Parallel()
+
+	if !strings.Contains(systemCommand, "grep '^cpu' /proc/stat") {
+		t.Fatalf("system probe only samples the aggregate CPU line: %s", systemCommand)
+	}
+}
+
 func TestContainersCommand_KeepsStderrAndStateError(t *testing.T) {
 	t.Parallel()
 

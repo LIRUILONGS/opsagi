@@ -53,6 +53,10 @@ func redactGqlError(err error) (msg string, code string, ok bool) {
 		return err.Error(), gqlCodeBadUserInput, true
 	}
 
+	if message, code, ok := flowCreateGQLMappingFor(err); ok {
+		return message, code, true
+	}
+
 	var numErr *strconv.NumError
 	if errors.As(err, &numErr) {
 		return "argument is not a valid number", gqlCodeBadUserInput, true
@@ -111,6 +115,9 @@ func newGqlErrorPresenter(entry *logrus.Entry) graphql.ErrorPresenterFunc {
 		presented.Extensions["code"] = code
 		if version.IsDevelopMode() {
 			presented.Extensions["error"] = original
+		}
+		if flowCreateGQLCodeIsRetryable(code) {
+			presented.Extensions["retryable"] = true
 		}
 
 		return presented

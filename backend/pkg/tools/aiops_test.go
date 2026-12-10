@@ -688,7 +688,6 @@ func TestAIOps_Optimization_RefusesAConclusionThatWasNeverMeasured(t *testing.T)
 			mutate: func(o *OptimizationResult) {
 				o.Verdict = "unverified"
 			},
-			wantErr: "verdict=unverified 但 observed_gain 有内容",
 		},
 		{
 			name:    "no confidence",
@@ -1005,5 +1004,25 @@ func TestAIOps_PerformanceGoal_WithoutAGoalNothingIsChecked(t *testing.T) {
 
 	if err := result.ValidateAgainst(PerformanceGoal{}); err != nil {
 		t.Fatalf("ValidateAgainst() = %v, want nil for a flow without a goal", err)
+	}
+}
+
+func TestAIOps_EvidenceSourceAliasesMatchWhatToolsActuallyReturn(t *testing.T) {
+	tests := map[string]string{
+		"ops_baseline": "metrics",
+		"ops_diff":     "metrics",
+		"ops_watch":    "metrics",
+		"prom_query":   "metrics",
+		"ops_trace":    "host",
+		"ops_sandbox":  "host",
+		"k8s_get":      "k8s",
+		"kubectl":      "k8s",
+		"fact:alert-1": "changes",
+	}
+
+	for input, want := range tests {
+		if got := normalizeEvidenceSource(input); got != want {
+			t.Errorf("normalizeEvidenceSource(%q) = %q, want %q", input, got, want)
+		}
 	}
 }

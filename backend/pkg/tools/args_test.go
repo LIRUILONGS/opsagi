@@ -597,11 +597,11 @@ func TestArgs_Bool_AcceptsAQuotedOrPaddedBoolean(t *testing.T) {
 		{name: "tab and newline around bare true", input: "\n\ttrue\t\n", want: true},
 		{name: "carriage return around bare true", input: "\rtrue\r", want: true},
 		{name: "escaped whitespace string true should fail", input: `"\\ttrue\\n"`, wantErr: true},
-		{name: "null literal", input: `null`, wantErr: true},
-		{name: "invalid yes", input: `"yes"`, wantErr: true},
-		{name: "invalid 1", input: `"1"`, wantErr: true},
-		{name: "invalid 0", input: `"0"`, wantErr: true},
-		{name: "empty string", input: `""`, wantErr: true},
+		{name: "null literal", input: `null`, want: false},
+		{name: "quoted yes", input: `"yes"`, want: true},
+		{name: "quoted 1", input: `"1"`, want: true},
+		{name: "quoted 0", input: `"0"`, want: false},
+		{name: "empty string", input: `""`, want: false},
 		{name: "invalid word", input: `"maybe"`, wantErr: true},
 	}
 
@@ -1519,5 +1519,66 @@ func TestArgs_SubtaskPatch_ValidateRefusesAnAddedEntryWithAnUnknownOwner(t *test
 	}
 	if !strings.Contains(err.Error(), "operation 0") {
 		t.Errorf("refusal %q does not name the operation", err)
+	}
+}
+
+func TestArgs_Bool_AcceptsEmptyNullAndNumericSpellings(t *testing.T) {
+	tests := map[string]bool{
+		"true": true, "1": true, `"yes"`: true,
+		"false": false, "0": false, `"no"`: false,
+		`""`: false, "null": false,
+	}
+
+	for input, want := range tests {
+		var got Bool
+		if err := json.Unmarshal([]byte(input), &got); err != nil {
+			t.Errorf("Unmarshal(%s) = %v, want nil", input, err)
+			continue
+		}
+		if bool(got) != want {
+			t.Errorf("Unmarshal(%s) = %t, want %t", input, got, want)
+		}
+	}
+}
+
+func TestArgs_SubtaskInfos_RepairsLatin1DoubleEncodedChinese(t *testing.T) {
+	original := `[{"title":"检查数据库连接","description":"验证锁等待","mode":"diagnosis"}]`
+
+	var mojibake strings.Builder
+	for _, b := range []byte(original) {
+		mojibake.WriteRune(rune(b))
+	}
+	encoded, err := json.Marshal(mojibake.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload := `{"subtasks":` + string(encoded) + `,"message":"ok"}`
+	var list SubtaskList
+	if err := json.Unmarshal([]byte(payload), &list); err != nil {
+		t.Fatalf("Unmarshal() = %v, want the Latin-1 layer repaired", err)
+	}
+	if len(list.Subtasks) != 1 || list.Subtasks[0].Title != "检查数据库连接" {
+		t.Fatalf("decoded subtasks = %+v, want the original Chinese title", list.Subtasks)
+	}
+}
+
+func TestArgs_SubtaskList_FillsMissingModesFromTheFlowType(t *testing.T) {
+	list := SubtaskList{Subtasks: SubtaskInfos{
+		{Title: "a", Description: "d"},
+		{Title: "b", Description: "d", Mode: PlanModeOptimization},
+		{Title: "c", Description: "d"},
+	}}
+
+	list.FillMissingModes(PlanModeDiagnosis)
+
+	if list.Subtasks[0].Mode != PlanModeOptimization || list.Subtasks[2].Mode != PlanModeOptimization {
+		t.Fatalf("modes = %q/%q, want both inferred from the sibling mode", list.Subtasks[0].Mode, list.Subtasks[2].Mode)
+	}
+
+	empty := SubtaskList{Subtasks: SubtaskInfos{{Title: "a", Description: "d"}}}
+	empty.FillMissingModes(PlanModeOptimization)
+	if empty.Subtasks[0].Mode != PlanModeOptimization {
+		t.Fatalf("mode = %q, want the flow type", empty.Subtasks[0].Mode)
 	}
 }
