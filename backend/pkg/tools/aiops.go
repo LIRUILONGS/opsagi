@@ -190,14 +190,18 @@ func (items *EvidenceItems) UnmarshalJSON(data []byte) error {
 
 		return nil
 	}
-	if strings.HasPrefix(trimmed, `"`) {
-		return fmt.Errorf("evidence 必须是数组（JSON array），每项含 source/query/timestamp/excerpt；收到的是长度为 %d 的字符串，不要先把整个数组编码成字符串", len([]rune(trimmed)))
-	}
 
 	var parsed []EvidenceItem
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	if err := decoder.Decode(&parsed); err != nil {
-		return fmt.Errorf("evidence 必须是数组，每项含 source/query/timestamp/excerpt：%w", err)
+	if err := decodeLenientJSON([]byte(trimmed), &parsed); err != nil {
+		// A model that serialised one item instead of the list is a shape
+		// mistake, not a wrong finding: accept it as a one-item list. An empty
+		// object stays an error because it carries no evidence at all.
+		var single EvidenceItem
+		if singleErr := decodeLenientJSON([]byte(trimmed), &single); singleErr != nil ||
+			(strings.TrimSpace(single.Source) == "" && strings.TrimSpace(single.Query) == "" && strings.TrimSpace(single.Excerpt) == "") {
+			return fmt.Errorf("evidence 必须是数组（JSON array），每项含 source/query/timestamp/excerpt：%w", err)
+		}
+		parsed = []EvidenceItem{single}
 	}
 	*items = EvidenceItems(parsed)
 

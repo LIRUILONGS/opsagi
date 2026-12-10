@@ -181,7 +181,7 @@ func (fte *flowToolsExecutor) newOpsTools() *opsTools {
 		fte.opsExecCache = tools.ExecCache()
 	}
 
-	return tools.WithSamples(fte.opsSamples).WithExecCache(fte.opsExecCache)
+	return tools.WithSamples(fte.opsSamples).WithExecCache(fte.opsExecCache).WithFlowID(fte.flowID)
 }
 
 type ContextToolsExecutor interface {
@@ -949,7 +949,7 @@ func (fte *flowToolsExecutor) GetCommanderExecutor(cfg CommanderExecutorConfig) 
 			targetScopedDefinition(registryDefinitions[OpsDiffToolName], ops.TargetIDs()),
 			targetScopedDefinition(registryDefinitions[OpsExecToolName], ops.TargetIDs()),
 			targetScopedDefinition(registryDefinitions[OpsWatchToolName], ops.TargetIDs()),
-			targetScopedDefinition(registryDefinitions[OpsSandboxToolName], ops.TargetIDs()),
+			targetScopedDefinition(sandboxCapabilityDefinition(registryDefinitions[OpsSandboxToolName], ops.sandboxNetwork, ops.sandboxPull), ops.TargetIDs()),
 		)
 		handlers[OpsContainersToolName] = ops.HandleContainers
 		handlers[OpsLogsToolName] = ops.HandleLogs
@@ -1083,7 +1083,11 @@ func (fte *flowToolsExecutor) GetAnalystExecutor(cfg AnalystExecutorConfig) (Con
 			}
 			return nil, fmt.Errorf("analyst role %q wants an unknown evidence tool %q", cfg.Role, name)
 		}
-		definitions = append(definitions, targetScopedDefinition(registryDefinitions[name], ops.TargetIDs()))
+		definition := registryDefinitions[name]
+		if name == OpsSandboxToolName {
+			definition = sandboxCapabilityDefinition(definition, ops.sandboxNetwork, ops.sandboxPull)
+		}
+		definitions = append(definitions, targetScopedDefinition(definition, ops.TargetIDs()))
 		handlers[name] = handler
 	}
 

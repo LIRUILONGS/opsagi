@@ -41,6 +41,27 @@ func validDiagnosis() Diagnosis {
 	}
 }
 
+func TestEvidenceItems_UnmarshalJSON_AcceptsSerializedArrayAndSingleObject(t *testing.T) {
+	t.Parallel()
+
+	const item = `{"source":"host","query":"ops_system","timestamp":"2026-12-10T10:00:00Z","excerpt":"load 12.4"}`
+
+	var fromString EvidenceItems
+	encoded, err := json.Marshal("[" + item + "]")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(encoded, &fromString))
+	require.Len(t, fromString, 1)
+	assert.Equal(t, "ops_system", fromString[0].Query)
+
+	var single EvidenceItems
+	require.NoError(t, json.Unmarshal([]byte(item), &single))
+	require.Len(t, single, 1)
+	assert.Equal(t, "host", single[0].Source)
+
+	var empty EvidenceItems
+	assert.Error(t, json.Unmarshal([]byte(`"just prose"`), &empty))
+}
+
 func TestAIOps_Diagnosis_UnmarshalAcceptsAToolCallPayload(t *testing.T) {
 	payload := `{
 		"root_cause": "配置错误",

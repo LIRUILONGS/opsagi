@@ -29,7 +29,7 @@ err=/tmp/opsagi-containers-$$.err
 if ! ids=$(docker ps -aq 2>"$err"); then cat "$err" >&2; rm -f "$err"; exit 1; fi
 rm -f "$err"
 if [ -z "$ids" ]; then exit 0; fi
-printf '%s\n' "$ids" | xargs docker inspect --format '{{.Name}}|{{.RestartCount}}|{{.State.Status}}|{{.State.ExitCode}}|{{.Config.Image}}|{{json .State.Error}}' 2>"$err"
+printf '%s\n' "$ids" | xargs docker inspect --format '{{.Name}}|{{.RestartCount}}|{{.State.Status}}|{{.State.ExitCode}}|{{.Config.Image}}|{{json .Config.Labels}}|{{json .State.Error}}' 2>"$err"
 status=$?
 if [ $status -ne 0 ]; then cat "$err" >&2; rm -f "$err"; exit $status; fi
 rm -f "$err"`

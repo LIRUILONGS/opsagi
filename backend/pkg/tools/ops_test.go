@@ -571,6 +571,44 @@ func TestContainers_FilterContainers_KeepsEveryContainerWithoutAFilter(t *testin
 	}
 }
 
+func TestContainers_FilterContainersByFlow_KeepsOwnAndLabelledContainers(t *testing.T) {
+	t.Parallel()
+
+	all := []opsremote.Container{
+		{Name: "acme-opsagi-terminal-42"},
+		{Name: "sre-lab-f001-l3", Labels: map[string]string{"sre-lab": "42"}},
+		{Name: "sre-lab-f002-l4", Labels: map[string]string{"sre-lab": "43"}},
+		{Name: "opslab-db", Labels: map[string]string{"opsagi.flow_id": "42"}},
+		{Name: "unrelated"},
+	}
+
+	scoped := filterContainersByFlow(all, 42)
+	if len(scoped) != 3 {
+		t.Fatalf("scoped = %+v, want own terminal, sre-lab=42 and opsagi.flow_id=42", scoped)
+	}
+	if len(filterContainersByFlow(all, 99)) != 0 {
+		t.Error("an unknown flow matched containers it does not own")
+	}
+}
+
+func TestRegistry_SandboxDescriptionStatesTheDeploymentSwitches(t *testing.T) {
+	t.Parallel()
+
+	off := sandboxCapabilityDefinition(registryDefinitions[OpsSandboxToolName], false, false)
+	for _, want := range []string{"OPSAGI_SANDBOX_NETWORK=false", "OPSAGI_SANDBOX_PULL=false", "不要请求 mode=workshop", "只能使用目标机已有的镜像"} {
+		if !strings.Contains(off.Description, want) {
+			t.Errorf("sandbox description does not state %q:\n%s", want, off.Description)
+		}
+	}
+
+	on := sandboxCapabilityDefinition(registryDefinitions[OpsSandboxToolName], true, true)
+	for _, want := range []string{"OPSAGI_SANDBOX_NETWORK=true", "OPSAGI_SANDBOX_PULL=true", "可直接使用"} {
+		if !strings.Contains(on.Description, want) {
+			t.Errorf("sandbox description does not state %q:\n%s", want, on.Description)
+		}
+	}
+}
+
 func TestOpsTools_HandleApply_RefusesAnUnknownActionBeforeItDials(t *testing.T) {
 	tools := &opsTools{targets: map[string]opsremote.Target{"lab": {ID: "lab", Host: "192.0.2.10"}}}
 

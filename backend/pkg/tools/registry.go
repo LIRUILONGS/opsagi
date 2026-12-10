@@ -229,6 +229,32 @@ func targetScopedDefinition(definition llms.FunctionDefinition, ids []string) ll
 	return definition
 }
 
+// sandboxCapabilityDefinition states the deployment's actual sandbox switches
+// in the tool description. A model only reads the definition, so a static
+// "install anything with workshop" paragraph invited calls that the operator
+// had already disabled; the handler refused them, but the round trip was wasted
+// on every attempt. The base description still explains the shape; this suffix
+// is what makes it true for this deployment.
+func sandboxCapabilityDefinition(definition llms.FunctionDefinition, network, pull bool) llms.FunctionDefinition {
+	var suffix strings.Builder
+	suffix.WriteString("\n本部署能力：")
+	if network {
+		suffix.WriteString("OPSAGI_SANDBOX_NETWORK=true，workshop 形状（可写容器层、可出网）可直接使用，不需要再申请")
+	} else {
+		suffix.WriteString("OPSAGI_SANDBOX_NETWORK=false，只允许 probe 形状（无网络、只读根文件系统）；不要请求 mode=workshop，需要联网取证时用 ask 请操作员批准")
+	}
+	suffix.WriteString("；")
+	if pull {
+		suffix.WriteString("OPSAGI_SANDBOX_PULL=true，可以拉取镜像")
+	} else {
+		suffix.WriteString("OPSAGI_SANDBOX_PULL=false，不能拉取镜像，只能使用目标机已有的镜像")
+	}
+	suffix.WriteString("。")
+	definition.Description += suffix.String()
+
+	return definition
+}
+
 // applyEvidenceSchemaHints puts the accepted source and query vocabulary into
 // the exit schemas. Runtime validation still normalises aliases; the schema is
 // what stops the first invalid attempt from being spent at all.
@@ -531,7 +557,8 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	},
 	OpsContainersToolName: {
 		Name: OpsContainersToolName,
-		Description: "列出目标主机上的全部容器及其状态、重启次数、退出码与镜像，并附带处于 failed 状态的 systemd 单元。" +
+		Description: "列出目标主机上的容器及其状态、重启次数、退出码与镜像，并附带处于 failed 状态的 systemd 单元。" +
+			"默认只返回本 flow 相关容器（label sre-lab/opsagi.flow_id 等于本 flow，或名字是本 flow 的终端容器）；找不到 flow 标签时回退整机视图；需要整机定位（例如查端口占用者）时传 all=true。" +
 			"filter 填一段子串就只看名字里包含它的容器，输出首行给出命中数量——要报「有几个」时用 filter，别自己数行。" +
 			"重启次数持续增长说明容器在崩溃重启；退出码 137 通常表示被 OOM 杀死，退出码 1 通常表示启动配置错误。" +
 			"该工具只读取数据，不会重启或停止任何容器。",

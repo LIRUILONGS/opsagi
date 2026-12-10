@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,10 @@ type opsTools struct {
 	sandboxNetwork bool
 	sandboxBPF     bool
 	bpfImage       string
+	// flowID scopes the default container view to resources a flow owns or has
+	// labelled. Zero keeps the legacy whole-host view for callers that build a
+	// toolset outside a flow (CLI probes and unit tests).
+	flowID int64
 }
 
 // execResultCache keeps the expensive database probes a flow has already paid
@@ -228,6 +233,15 @@ func (o *opsTools) WithSamples(samples *baselineSamples) *opsTools {
 	return o
 }
 
+// WithFlowID pins the flow whose resource labels scope the default container
+// view. The host is shared by every concurrent flow; seeing 149 containers when
+// 8 belong to this incident is noise that turns into wrong evidence.
+func (o *opsTools) WithFlowID(flowID int64) *opsTools {
+	o.flowID = flowID
+
+	return o
+}
+
 // Samples returns the store this toolset writes baselines into, so a flow can
 // hand the same one to every executor it builds.
 func (o *opsTools) Samples() *baselineSamples {
@@ -377,6 +391,7 @@ func (o *opsTools) HandleSystem(ctx context.Context, name string, args json.RawM
 type OpsContainersArgs struct {
 	Target string `json:"target,omitempty" jsonschema:"description=目标主机 ID，留空使用默认主机；可用值见参数枚举"`
 	Filter string `json:"filter,omitempty" jsonschema:"description=只看名字里包含这段文字的容器（子串匹配，不是正则）,example=seal-engraver-"`
+	All    bool   `json:"all,omitempty" jsonschema:"description=返回整机全部容器。默认只返回本 flow 相关（label sre-lab/opsagi.flow_id 等于本 flow 或名字是本 flow 的终端容器）；查端口占用者等整机定位时设为 true"`
 }
 
 func (o *opsTools) HandleContainers(ctx context.Context, name string, args json.RawMessage) (string, error) {
@@ -403,7 +418,20 @@ func (o *opsTools) HandleContainers(ctx context.Context, name string, args json.
 		units = nil
 	}
 	filter := strings.TrimSpace(parsed.Filter)
-	return formatContainers(target, containers, filterContainers(containers, filter), units, filter), nil
+
+	scopeNote := ""
+	view := containers
+	if !parsed.All && o.flowID > 0 {
+		scoped := filterContainersByFlow(containers, o.flowID)
+		if len(scoped) > 0 {
+			view = scoped
+			scopeNote = fmt.Sprintf("视图：本 flow（%d）相关容器 %d 个（整机共 %d 个）；默认按 flow 标签隔离，整机视图请传 all=true。\n", o.flowID, len(scoped), len(containers))
+		} else {
+			scopeNote = fmt.Sprintf("视图：未发现带 sre-lab=%d 或 opsagi.flow_id=%d 标签的容器，回退到整机视图（%d 个）；整机定位不受影响。\n", o.flowID, o.flowID, len(containers))
+		}
+	}
+
+	return scopeNote + formatContainers(target, view, filterContainers(view, filter), units, filter), nil
 }
 
 func (o *opsTools) HandleLogs(ctx context.Context, name string, args json.RawMessage) (string, error) {
@@ -749,7 +777,7 @@ type OpsSandboxArgs struct {
 	Script  string `json:"script" jsonschema:"description=在采集容器里执行的 shell 脚本。容器只读、无网络、无特权；宿主机的进程与网络要通过 /host/proc/<pid> 读，例如 /host/proc/1/net/tcp。脚本走 stdin，不经过目标机的 shell,example=cat /host/proc/pressure/io"`
 	Image   string `json:"image,omitempty" jsonschema:"description=容器镜像，由你决定：要装工具就选一个有包管理器的（debian/ubuntu 用 apt、alpine 用 apk）。留空用 debian:latest；目标机上没有而操作员没放开拉取时，报错里会列出目标机上已有的镜像,example=alpine:latest"`
 	Mode    string `json:"mode,omitempty" jsonschema:"description=容器形状：probe（默认，无网络且只读根文件系统，只能读）或 workshop（可写自己的容器层、允许出网，用来装你要的工具——宿主机仍然只读）。workshop 需要操作员放开出网,example=probe"`
-	Timeout int    `json:"timeout_seconds,omitempty" jsonschema:"description=脚本超时秒数，默认 60，上限 300,example=60"`
+	Timeout int    `json:"timeout_seconds,omitempty" jsonschema:"description=脚本超时秒数，默认 90，上限 300,example=90"`
 }
 
 func (o *opsTools) HandleSandbox(ctx context.Context, name string, args json.RawMessage) (string, error) {
@@ -1237,6 +1265,25 @@ func filterContainers(containers []opsremote.Container, filter string) []opsremo
 	}
 
 	return shown
+}
+
+// filterContainersByFlow keeps the containers a flow owns or that the lab
+// labelled for it. The label protocol is deliberately simple: sre-lab=<flow_id>
+// on fixtures, opsagi.flow_id=<flow_id> on product resources, plus the flow's
+// own primary terminal name. An unlabelled host yields no matches and the
+// caller falls back to the whole-host view, so production hosts that predate the
+// protocol do not lose the ability to diagnose anything.
+func filterContainersByFlow(containers []opsremote.Container, flowID int64) []opsremote.Container {
+	id := strconv.FormatInt(flowID, 10)
+	ownName := "opsagi-terminal-" + id
+	scoped := make([]opsremote.Container, 0, len(containers))
+	for _, c := range containers {
+		if c.Labels["sre-lab"] == id || c.Labels["opsagi.flow_id"] == id || c.Labels["opsagi.flow-id"] == id || strings.HasSuffix(c.Name, ownName) {
+			scoped = append(scoped, c)
+		}
+	}
+
+	return scoped
 }
 
 func formatContainers(target opsremote.Target, all, shown []opsremote.Container, failedUnits []string, filter string) string {

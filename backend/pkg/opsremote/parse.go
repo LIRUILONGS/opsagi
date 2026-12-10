@@ -1,6 +1,7 @@
 package opsremote
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -46,13 +47,14 @@ type Process struct {
 
 // Container is one Docker container as seen from the host.
 type Container struct {
-	Name         string `json:"name"`
-	Image        string `json:"image"`
-	Status       string `json:"status"`
-	State        string `json:"state"`
-	RestartCount int    `json:"restart_count"`
-	ExitCode     int    `json:"exit_code"`
-	StateError   string `json:"state_error,omitempty"`
+	Name         string            `json:"name"`
+	Image        string            `json:"image"`
+	Status       string            `json:"status"`
+	State        string            `json:"state"`
+	RestartCount int               `json:"restart_count"`
+	ExitCode     int               `json:"exit_code"`
+	StateError   string            `json:"state_error,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
 }
 
 // SystemSnapshot is everything the system probe returns in one round trip.
@@ -377,8 +379,9 @@ func parseCPULine(line string) cpuSample {
 }
 
 // ParseContainers reads the inspect format used by Containers:
-// "name|restarts|state|exit|image|state_error". The sixth field is optional so
-// older formats and tests without a state error keep parsing.
+// "name|restarts|state|exit|image|labels|state_error". The labels and state
+// error fields are optional so older formats and tests without them keep
+// parsing; a six-field row is still read as the legacy state_error shape.
 func ParseContainers(s string) []Container {
 	containers := make([]Container, 0, 16)
 	for _, line := range strings.Split(s, "\n") {
@@ -386,7 +389,7 @@ func ParseContainers(s string) []Container {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 6)
+		parts := strings.SplitN(line, "|", 7)
 		if len(parts) < 5 {
 			continue
 		}
@@ -401,9 +404,26 @@ func ParseContainers(s string) []Container {
 		if len(parts) == 6 {
 			container.StateError = parseStateError(parts[5])
 		}
+		if len(parts) == 7 {
+			container.Labels = parseContainerLabels(parts[5])
+			container.StateError = parseStateError(parts[6])
+		}
 		containers = append(containers, container)
 	}
 	return containers
+}
+
+func parseContainerLabels(raw string) map[string]string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" || raw == "{}" {
+		return nil
+	}
+	labels := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &labels); err != nil || len(labels) == 0 {
+		return nil
+	}
+
+	return labels
 }
 
 const stateErrorWidth = 200

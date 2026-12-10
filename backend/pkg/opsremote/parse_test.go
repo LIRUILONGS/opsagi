@@ -193,6 +193,21 @@ func TestParseContainers_TruncatesStateError(t *testing.T) {
 	assert.Len(t, []rune(containers[0].StateError), stateErrorWidth)
 }
 
+func TestParseContainers_ReadsLabelsBeforeStateError(t *testing.T) {
+	t.Parallel()
+
+	const output = `/sre-lab-f001-l3|0|running|0|alpine:latest|{"sre-lab":"42","opsagi.flow_id":"42"}|null
+/legacy|0|exited|1|img:latest|"boom"
+`
+	containers := ParseContainers(output)
+	require.Len(t, containers, 2)
+	assert.Equal(t, "42", containers[0].Labels["sre-lab"])
+	assert.Equal(t, "42", containers[0].Labels["opsagi.flow_id"])
+	assert.Empty(t, containers[0].StateError)
+	assert.Empty(t, containers[1].Labels)
+	assert.Equal(t, "boom", containers[1].StateError)
+}
+
 func TestSplitSections_SeparatesMarkerBlocks(t *testing.T) {
 	const output = `###opsagi:host
 lab-host
