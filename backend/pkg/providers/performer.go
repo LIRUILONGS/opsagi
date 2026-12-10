@@ -29,7 +29,11 @@ import (
 const (
 	maxRetriesToCallSimpleChain = 3
 	maxRetriesToCallAgentChain  = 3
-	maxRetriesToCallFunction    = 3
+	// maxRetriesToCallFunction bounds the fix-args loop. A structured-exit schema
+	// rejection is deterministic and fixable from the quoted correction, so it is
+	// given more room than a transport failure; real flows exhausted three rounds
+	// on one field and died before they could correct it.
+	maxRetriesToCallFunction = 5
 	// repeatEchoLimit caps the previous tool answer quoted back on a repeat, so
 	// echoing it cannot re-inflate a chain that is already being summarized.
 	repeatEchoLimit                = 4096
