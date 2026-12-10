@@ -21,7 +21,7 @@ func (q *Queries) CountAPITokens(ctx context.Context) (int64, error) {
 }
 
 const countActiveFlows = `-- name: CountActiveFlows :one
-SELECT count(*) FROM flows WHERE deleted_at IS NULL AND status IN ('created', 'running', 'waiting')
+SELECT count(*) FROM flows WHERE deleted_at IS NULL AND status IN ('created', 'running')
 `
 
 func (q *Queries) CountActiveFlows(ctx context.Context) (int64, error) {

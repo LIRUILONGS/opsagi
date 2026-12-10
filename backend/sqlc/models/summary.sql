@@ -5,7 +5,7 @@ SELECT count(*) FROM users;
 SELECT count(*) FROM flows WHERE deleted_at IS NULL;
 
 -- name: CountActiveFlows :one
-SELECT count(*) FROM flows WHERE deleted_at IS NULL AND status IN ('created', 'running', 'waiting');
+SELECT count(*) FROM flows WHERE deleted_at IS NULL AND status IN ('created', 'running');
 
 -- name: CountTasks :one
 SELECT count(*) FROM tasks;
