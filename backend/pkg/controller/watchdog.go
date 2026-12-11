@@ -30,6 +30,11 @@ const (
 	// A flow in that mode has no human to answer it, so staying resident only
 	// holds a worker, its subscriptions, and a sandbox for work nobody will do.
 	waitingFlowTTL = 30 * time.Minute
+	// staleRunningTTL bounds a running flow whose last completion message has
+	// gone unanswered. A model that said done or wrote its report has finished
+	// the work; if no row moves after that, the flow is only holding a worker
+	// and a sandbox while its task still reads as in progress.
+	staleRunningTTL = 15 * time.Minute
 )
 
 // resumeBackoff is the delay before attempt n, indexed from 0: one minute, then
@@ -122,6 +127,12 @@ func (w *flowWatchdog) scan(ctx context.Context) {
 				continue
 			}
 			w.consider(ctx, flow)
+		case database.FlowStatusRunning:
+			if w.shouldExpireStaleRunning(ctx, flow) {
+				w.expireStaleRunning(ctx, flow)
+				continue
+			}
+			w.forgetFlow(flow.ID)
 		default:
 			w.forgetFlow(flow.ID)
 		}
@@ -161,6 +172,92 @@ func (w *flowWatchdog) expireWaiting(ctx context.Context, flow database.Flow) {
 	w.record(context.WithoutCancel(ctx), flow.ID, fmt.Sprintf(
 		"watchdog: flow %d stayed in waiting for more than %s in autonomous mode, so it was finished. No operator input is expected in this mode; start a new flow if the work is still needed.",
 		flow.ID, waitingFlowTTL,
+	))
+	w.forgetFlow(flow.ID)
+}
+
+// shouldExpireStaleRunning reports whether an autonomous flow stayed running
+// after its last completion message. A transcript ending in done or report is
+// the key: an old thought means the model is still working, however long the
+// row has sat unchanged, so that flow is left alone.
+func (w *flowWatchdog) shouldExpireStaleRunning(ctx context.Context, flow database.Flow) bool {
+	if !strings.EqualFold(strings.TrimSpace(flow.EffectiveMode), "autonomous") {
+		return false
+	}
+	if flow.UpdatedAt.Time.IsZero() || w.now().Sub(flow.UpdatedAt.Time) < staleRunningTTL {
+		return false
+	}
+
+	tasks, err := w.fc.db.GetFlowTasks(ctx, flow.ID)
+	if err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not read a running flow's tasks")
+
+		return false
+	}
+	for _, task := range tasks {
+		if task.Status == database.TaskStatusFinished || task.Status == database.TaskStatusFailed {
+			continue
+		}
+		if task.UpdatedAt.Valid && !task.UpdatedAt.Time.IsZero() && w.now().Sub(task.UpdatedAt.Time) < staleRunningTTL {
+			return false
+		}
+
+		subtasks, err := w.fc.db.GetTaskSubtasks(ctx, task.ID)
+		if err != nil {
+			logrus.WithContext(ctx).WithField("task_id", task.ID).WithError(err).
+				Warn("watchdog could not read a running task's subtasks")
+
+			return false
+		}
+		for _, subtask := range subtasks {
+			if subtask.Status == database.SubtaskStatusFinished || subtask.Status == database.SubtaskStatusFailed {
+				continue
+			}
+			if subtask.UpdatedAt.Valid && !subtask.UpdatedAt.Time.IsZero() && w.now().Sub(subtask.UpdatedAt.Time) < staleRunningTTL {
+				return false
+			}
+		}
+	}
+
+	logs, err := w.fc.db.GetFlowMsgLogs(ctx, flow.ID)
+	if err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not read a running flow's messages")
+
+		return false
+	}
+	if len(logs) == 0 {
+		return false
+	}
+	last := logs[len(logs)-1]
+	if last.Type != database.MsglogTypeDone && last.Type != database.MsglogTypeReport {
+		return false
+	}
+	if last.CreatedAt.Valid && !last.CreatedAt.Time.IsZero() && w.now().Sub(last.CreatedAt.Time) < staleRunningTTL {
+		return false
+	}
+
+	return true
+}
+
+// expireStaleRunning closes a flow that finished its work but never moved its
+// rows, and records why so the closure cannot be read as a second failure.
+func (w *flowWatchdog) expireStaleRunning(ctx context.Context, flow database.Flow) {
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowFinishTimeout)
+	defer cancel()
+
+	if err := w.fc.finishFlowWithin(finishCtx, flow.ID, flowFinishTimeout); err != nil {
+		logrus.WithContext(ctx).WithFields(logrus.Fields{
+			"flow_id": flow.ID,
+		}).WithError(err).Warn("watchdog could not expire a stale running flow")
+
+		return
+	}
+
+	w.record(context.WithoutCancel(ctx), flow.ID, fmt.Sprintf(
+		"watchdog: flow %d stayed in running for more than %s after its last completion message, so it was finished. Its task and subtasks were closed to make the terminal state consistent.",
+		flow.ID, staleRunningTTL,
 	))
 	w.forgetFlow(flow.ID)
 }

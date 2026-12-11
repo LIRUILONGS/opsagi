@@ -466,15 +466,15 @@ func validateCitedToolNames(evidence []EvidenceItem) error {
 		if item.IsFactQuery() {
 			continue
 		}
-		if len(citedTools(item.Query)) == 0 {
+		if len(citedTools(item.Query)) == 0 && !citedRole(item.Query) {
 			// Name the ids instead of describing them. A flow died here because
 			// the analyst wrote "metrics_analyst start=-6h ..." — its own role,
 			// not a tool — and the refusal only said "以工具 id 开头", so every
 			// retry reproduced the same mistake until the chain hit its limit.
-			// Quoting the role confusion and the concrete ids turns that into a
-			// correction it can make.
+			// A commander may legitimately hand over a specialist's reading, so a
+			// role-prefixed query is accepted; otherwise quote the concrete ids.
 			return fmt.Errorf(
-				"evidence[%d].query 没有点名工具（原文：%s）：以工具 id 开头，例如 ops_logs source=<容器名>、prom_query metric=<指标名>；角色名（如 metrics_analyst、log_analyst）不是工具 id。可用的工具 id 是 %s。只改这一条，同一次调用里的其余字段原样保留",
+				"evidence[%d].query 没有点名工具或分析角色（原文：%s）：以工具 id 开头（例如 ops_logs source=<容器名>、prom_query metric=<指标名>），或者以分析角色名开头（例如 change_analyst: 72小时内变更分析、log_analyst: 容器启动失败）。可用的工具 id 是 %s。只改这一条，同一次调用里的其余字段原样保留",
 				i, quoteField(item.Query), strings.Join(sortedEvidenceToolIDs(), " / "),
 			)
 		}
@@ -528,6 +528,32 @@ func citedTools(query string) []string {
 		}
 	}
 	return cited
+}
+
+// citedRole reports whether a query opens with one of the analyst role names.
+// A commander closing a diagnosis may quote a specialist's reading as
+// "change_analyst: ..." rather than naming the tool that specialist ran. The
+// reading is still traceable to a role, and refusing it used to kill the whole
+// diagnosis after the model repeated the same phrasing through every retry.
+func citedRole(query string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(query))
+	for role := range roleCapabilities {
+		if !strings.HasPrefix(trimmed, role) {
+			continue
+		}
+		rest := trimmed[len(role):]
+		if rest == "" {
+			return true
+		}
+		// A longer identifier that merely starts with a role name is not a role
+		// citation: change_analyst_v2 is a different, unknown thing.
+		if rest[0] == '_' || rest[0] >= 'a' && rest[0] <= 'z' || rest[0] >= '0' && rest[0] <= '9' {
+			continue
+		}
+		return true
+	}
+
+	return false
 }
 
 // quoteField puts a submitted value back into the error that refuses it. Without

@@ -23,7 +23,9 @@ func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: tr
 type watchdogFakeQuerier struct {
 	database.Querier
 
-	tasks []database.Task
+	tasks    []database.Task
+	subtasks map[int64][]database.Subtask
+	msglogs  []database.Msglog
 }
 
 func (f *watchdogFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]database.Task, error) {
@@ -32,6 +34,120 @@ func (f *watchdogFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]data
 	}
 
 	return f.tasks, nil
+}
+
+func (f *watchdogFakeQuerier) GetTaskSubtasks(ctx context.Context, taskID int64) ([]database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return f.subtasks[taskID], nil
+}
+
+func (f *watchdogFakeQuerier) GetFlowMsgLogs(ctx context.Context, _ int64) ([]database.Msglog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return f.msglogs, nil
+}
+
+func TestWatchdog_shouldExpireStaleRunning(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	stale := nullTime(now.Add(-30 * time.Minute))
+	fresh := nullTime(now.Add(-2 * time.Minute))
+
+	tests := []struct {
+		name     string
+		flow     database.Flow
+		tasks    []database.Task
+		subtasks map[int64][]database.Subtask
+		msglogs  []database.Msglog
+		want     bool
+	}{
+		{
+			name: "a done transcript over an old running row is stale",
+			flow: database.Flow{ID: 1, Status: database.FlowStatusRunning, EffectiveMode: "autonomous", UpdatedAt: stale},
+			tasks: []database.Task{
+				{ID: 10, Status: database.TaskStatusRunning, UpdatedAt: stale},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeDone, CreatedAt: stale}},
+			want:    true,
+		},
+		{
+			name: "a fresh task update keeps the flow alive",
+			flow: database.Flow{ID: 2, Status: database.FlowStatusRunning, EffectiveMode: "autonomous", UpdatedAt: stale},
+			tasks: []database.Task{
+				{ID: 20, Status: database.TaskStatusRunning, UpdatedAt: fresh},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeDone, CreatedAt: stale}},
+			want:    false,
+		},
+		{
+			name: "a fresh subtask update keeps the flow alive",
+			flow: database.Flow{ID: 3, Status: database.FlowStatusRunning, EffectiveMode: "autonomous", UpdatedAt: stale},
+			tasks: []database.Task{
+				{ID: 30, Status: database.TaskStatusRunning, UpdatedAt: stale},
+			},
+			subtasks: map[int64][]database.Subtask{
+				30: {{ID: 300, Status: database.SubtaskStatusRunning, UpdatedAt: fresh}},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeDone, CreatedAt: stale}},
+			want:    false,
+		},
+		{
+			name: "a thought transcript is still work",
+			flow: database.Flow{ID: 4, Status: database.FlowStatusRunning, EffectiveMode: "autonomous", UpdatedAt: stale},
+			tasks: []database.Task{
+				{ID: 40, Status: database.TaskStatusRunning, UpdatedAt: stale},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeThoughts, CreatedAt: stale}},
+			want:    false,
+		},
+		{
+			name: "a recent completion message keeps the flow alive",
+			flow: database.Flow{ID: 5, Status: database.FlowStatusRunning, EffectiveMode: "autonomous", UpdatedAt: stale},
+			tasks: []database.Task{
+				{ID: 50, Status: database.TaskStatusRunning, UpdatedAt: stale},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeDone, CreatedAt: fresh}},
+			want:    false,
+		},
+		{
+			name: "human-in-the-loop flows are left alone",
+			flow: database.Flow{ID: 6, Status: database.FlowStatusRunning, EffectiveMode: "interactive", UpdatedAt: stale},
+			tasks: []database.Task{
+				{ID: 60, Status: database.TaskStatusRunning, UpdatedAt: stale},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeDone, CreatedAt: stale}},
+			want:    false,
+		},
+		{
+			name: "a recently updated flow is left alone",
+			flow: database.Flow{ID: 7, Status: database.FlowStatusRunning, EffectiveMode: "autonomous", UpdatedAt: fresh},
+			tasks: []database.Task{
+				{ID: 70, Status: database.TaskStatusRunning, UpdatedAt: stale},
+			},
+			msglogs: []database.Msglog{{Type: database.MsglogTypeDone, CreatedAt: stale}},
+			want:    false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			q := &watchdogFakeQuerier{tasks: tc.tasks, subtasks: tc.subtasks, msglogs: tc.msglogs}
+			fc := newWatchdogController()
+			fc.db = q
+			w := newFlowWatchdog(fc)
+			w.now = func() time.Time { return now }
+
+			assert.Equal(t, tc.want, w.shouldExpireStaleRunning(t.Context(), tc.flow))
+		})
+	}
 }
 
 // loadFakeQuerier answers what LoadFlows reads before it decides to give a

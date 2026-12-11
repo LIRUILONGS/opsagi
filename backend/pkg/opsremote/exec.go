@@ -75,6 +75,7 @@ var (
 		"docker_inspect",
 		"docker_stats",
 		"file_stat",
+		"file_read",
 		"package_history",
 		"unit_activated_at",
 		"container_image",
@@ -172,6 +173,28 @@ var (
 			Description: "一个绝对路径的元数据：大小、属主、权限与三个时间（stat）",
 			Template:    `stat %Path% 2>&1`,
 			Params:      []Param{{Template: "Path", Kind: ParamPath}},
+		},
+		"file_read": {
+			ID:          "file_read",
+			Description: "一个文本配置文件的前 N 行内容（默认 200 行，最多读取 128 KB；只读，路径限定在诊断目录，疑似密码或令牌的赋值会被遮蔽）",
+			Template:    `head -c 131072 %Path% 2>&1 | sed -n '1,%Lines%p' | sed -E 's/^([[:space:]]*[A-Za-z0-9_.-]*(PASSWORD|SECRET|TOKEN|PASSWD|PASS|API_KEY|APIKEY|PRIVATE_KEY)[A-Za-z0-9_.-]*[[:space:]]*=).*/\1***REDACTED***/'`,
+			Params: []Param{
+				{
+					Template: "Path",
+					Kind:     ParamPath,
+					Prefixes: []string{
+						"/etc/",
+						"/home/user/opsagi-deploy/",
+						"/opt/",
+						"/srv/",
+						"/tmp/",
+						"/usr/local/etc/",
+						"/var/lib/opsagi/",
+						"/var/log/",
+					},
+				},
+				{Template: "Lines", Kind: ParamCount, Min: 1, Max: 500, Default: 200},
+			},
 		},
 		"package_history": {
 			ID:          "package_history",

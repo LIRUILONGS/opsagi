@@ -52,7 +52,7 @@ var roleCapabilities = map[string]RoleCapabilities{
 	TriageToolName: {
 		Role:                   TriageToolName,
 		AllowedTools:           []string{OpsContainersToolName, OpsSystemToolName, OpsLogsToolName, OpsExecToolName, K8sGetToolName},
-		AllowedEvidenceSources: []string{"containers", "host", "logs", "k8s"},
+		AllowedEvidenceSources: []string{"containers", "host", "logs", "changes", "k8s"},
 		OutputSchema:           TriageResultToolName,
 		FallbackRoles:          []string{CommanderRoleName},
 		WritePolicy:            "read_only",

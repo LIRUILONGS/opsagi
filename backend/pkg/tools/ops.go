@@ -484,7 +484,7 @@ type OpsExecArgs struct {
 	Command   string `json:"command" jsonschema:"description=只读命令 ID，取值见工具描述；不接受自由文本,example=listen_ports"`
 	Unit      string `json:"unit,omitempty" jsonschema:"description=systemd 单元名，unit_status 与 unit_logs 必填,example=nginx.service"`
 	Container string `json:"container,omitempty" jsonschema:"description=容器名，docker_inspect 必填,example=opslab-broken"`
-	Path      string `json:"path,omitempty" jsonschema:"description=绝对路径，file_stat 必填,example=/etc/nginx/nginx.conf"`
+	Path      string `json:"path,omitempty" jsonschema:"description=绝对路径，file_stat 与 file_read 必填,example=/etc/nginx/nginx.conf"`
 	Image     string `json:"image,omitempty" jsonschema:"description=镜像引用，image_history 必填,example=nginx:1.27-alpine"`
 	Database  string `json:"database,omitempty" jsonschema:"description=数据库名，pg_stat_activity、pg_stat_statements 与 pg_explain 必填,example=shop"`
 	Lines     int    `json:"lines,omitempty" jsonschema:"description=行数，见各命令允许的范围,example=100"`

@@ -43,6 +43,18 @@ func TestExec_Render_RefusesAnythingThatCouldLeaveTheCatalogue(t *testing.T) {
 			want: "非法",
 		},
 		{
+			name: "a file read outside the diagnostic directories is refused",
+			id:   "file_read",
+			args: map[string]string{"Path": "/home/user/.ssh/id_rsa"},
+			want: "只允许",
+		},
+		{
+			name: "a file read climbing out of an allowed directory is refused",
+			id:   "file_read",
+			args: map[string]string{"Path": "/etc/../root/.ssh/id_rsa"},
+			want: "不允许 ..",
+		},
+		{
 			name: "a path with a redirection is refused",
 			id:   "file_stat",
 			args: map[string]string{"Path": "/etc/nginx/nginx.conf > /etc/passwd"},
@@ -167,6 +179,18 @@ func TestExec_Render_BuildsTheCommandFromTheTemplateAndTheValidatedValue(t *test
 			id:   "file_stat",
 			args: map[string]string{"Path": "/etc/nginx/nginx.conf"},
 			want: "stat /etc/nginx/nginx.conf 2>&1",
+		},
+		{
+			name: "a file read takes its default line budget and caps the bytes",
+			id:   "file_read",
+			args: map[string]string{"Path": "/etc/nginx/nginx.conf"},
+			want: "head -c 131072 /etc/nginx/nginx.conf 2>&1 | sed -n '1,200p'",
+		},
+		{
+			name: "a file read takes an explicit line budget",
+			id:   "file_read",
+			args: map[string]string{"Path": "/tmp/sre-lab-f052-l6-nginx.conf", "Lines": "40"},
+			want: "sed -n '1,40p'",
 		},
 		{
 			name: "an image reference keeps its registry, tag and digest",

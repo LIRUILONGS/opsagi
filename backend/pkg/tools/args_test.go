@@ -1243,6 +1243,27 @@ func TestArgs_LenientLists_RepairAnUnderEscapedList(t *testing.T) {
 	}
 }
 
+func TestArgs_SubtaskInfos_RepairsUnescapedQuotesInsideAStringEncodedList(t *testing.T) {
+	t.Parallel()
+
+	inner := `[{"title":"鉴别是否为指标采集被"中断"而非采集失败","description":"结论是"当前配置合理，无需调整"，仅提交优化建议","mode":"diagnosis","assigned_to":"triage","expected_signal":"无"}]`
+	quoted, err := json.Marshal(inner)
+	if err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+
+	var got SubtaskList
+	if err := json.Unmarshal([]byte(`{"subtasks":`+string(quoted)+`,"message":"planned"}`), &got); err != nil {
+		t.Fatalf("the plan with inner quotes was refused: %v", err)
+	}
+	if len(got.Subtasks) != 1 {
+		t.Fatalf("decoded %d subtasks, want 1", len(got.Subtasks))
+	}
+	if got.Subtasks[0].Title != `鉴别是否为指标采集被"中断"而非采集失败` {
+		t.Errorf("title = %q, want the inner quotes preserved", got.Subtasks[0].Title)
+	}
+}
+
 func TestArgs_RepairJSONStringEscapes_LeavesEverythingElseByteIdentical(t *testing.T) {
 	t.Parallel()
 

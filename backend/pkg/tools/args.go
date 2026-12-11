@@ -943,6 +943,7 @@ func decodeLenientJSON(data []byte, out any) error {
 
 		for _, repaired := range []string{
 			repairJSONStringEscapes(candidate),
+			repairUnescapedInnerQuotes(candidate),
 			escapeJSONControlChars(candidate),
 			repairLatin1Mojibake(candidate),
 			extractJSONContainer(candidate),
@@ -1121,6 +1122,68 @@ func repairJSONStringEscapes(s string) string {
 		default:
 			b.WriteString(`\\`)
 		}
+	}
+
+	return b.String()
+}
+
+// repairUnescapedInnerQuotes escapes quotation marks that a model left inside a
+// JSON string value when it wrapped the document in a second string layer. The
+// outer layer escapes them, so after one decode they appear as raw quotes
+// inside values and make the inner document invalid:
+//
+//	"title": "鉴别是否为指标采集被"中断"而非采集失败"
+//
+// A quote that closes a string is followed by JSON punctuation (colon, comma,
+// closing brace or bracket) or the end of the document; any other quote is
+// text and gets escaped. Like repairJSONStringEscapes, this only runs on a
+// candidate a real decoder already rejected.
+func repairUnescapedInnerQuotes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + len(s)/16)
+
+	inString := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			b.WriteByte(c)
+
+			continue
+		}
+		if escaped {
+			escaped = false
+			b.WriteByte(c)
+
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			b.WriteByte(c)
+
+			continue
+		}
+		if c != '"' {
+			b.WriteByte(c)
+
+			continue
+		}
+
+		next := i + 1
+		for next < len(s) && (s[next] == ' ' || s[next] == '\t' || s[next] == '\r' || s[next] == '\n') {
+			next++
+		}
+		if next >= len(s) || s[next] == ':' || s[next] == ',' || s[next] == '}' || s[next] == ']' {
+			inString = false
+			b.WriteByte(c)
+
+			continue
+		}
+
+		b.WriteString(`\"`)
 	}
 
 	return b.String()

@@ -208,6 +208,8 @@ func TestAIOps_Diagnosis_ValidateAcceptsEvidenceFromTheCommandersOwnProbes(t *te
 		"ops_trace target=lab script=runqlat seconds=10",
 		"ops_watch target=lab command=load samples=8 interval_seconds=5",
 		"ops_sandbox target=lab image=debian:latest script=cat /proc/pressure/cpu",
+		"change_analyst: 72小时内变更分析",
+		"change_analyst（72 小时内发布与配置变更）",
 	} {
 		diagnosis := validDiagnosis()
 		diagnosis.Evidence[0].Query = query
@@ -503,6 +505,15 @@ func TestAIOps_Findings_ValidateRefusesAnEmptyReport(t *testing.T) {
 				Evidence: []EvidenceItem{
 					{Source: "containers", Query: "ops_containers filter=opslab-broken", Timestamp: "13:40", Excerpt: "restarts 4908"},
 					{Source: "logs", Query: "ops_logs source=opslab-broken", Timestamp: "13:40", Excerpt: "PANIC"},
+				},
+			},
+		},
+		{
+			name: "a triage that cites a recent change through its own ops_exec probe",
+			finding: TriageResult{
+				Severity: "high", BlastRadius: "单机", KnownPattern: &knownPattern, Result: "报告",
+				Evidence: []EvidenceItem{
+					{Source: "changes", Query: "ops_exec command=package_history", Timestamp: "13:40", Excerpt: "nginx upgraded at 13:38"},
 				},
 			},
 		},
