@@ -55,6 +55,12 @@ func TestExec_Render_RefusesAnythingThatCouldLeaveTheCatalogue(t *testing.T) {
 			want: "不允许 ..",
 		},
 		{
+			name: "a proc file outside the kernel parameter tree is refused",
+			id:   "file_read",
+			args: map[string]string{"Path": "/proc/1/environ"},
+			want: "只允许",
+		},
+		{
 			name: "a path with a redirection is refused",
 			id:   "file_stat",
 			args: map[string]string{"Path": "/etc/nginx/nginx.conf > /etc/passwd"},
@@ -191,6 +197,12 @@ func TestExec_Render_BuildsTheCommandFromTheTemplateAndTheValidatedValue(t *test
 			id:   "file_read",
 			args: map[string]string{"Path": "/tmp/sre-lab-f052-l6-nginx.conf", "Lines": "40"},
 			want: "sed -n '1,40p'",
+		},
+		{
+			name: "a kernel parameter under proc sys is readable",
+			id:   "file_read",
+			args: map[string]string{"Path": "/proc/sys/net/core/rmem_default"},
+			want: "head -c 131072 /proc/sys/net/core/rmem_default 2>&1 | sed -n '1,200p'",
 		},
 		{
 			name: "an image reference keeps its registry, tag and digest",

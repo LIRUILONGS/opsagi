@@ -186,6 +186,7 @@ var (
 						"/etc/",
 						"/home/user/opsagi-deploy/",
 						"/opt/",
+						"/proc/sys/",
 						"/srv/",
 						"/tmp/",
 						"/usr/local/etc/",

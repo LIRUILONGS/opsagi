@@ -42,6 +42,8 @@ const (
 	maxLimitedAgentChainIterations = 20
 	maxAgentShutdownIterations     = 3
 	exitToolAdviceIteration        = 15
+	maxGeneralAgentChainDuration   = 15 * time.Minute
+	maxLimitedAgentChainDuration   = 6 * time.Minute
 	maxSoftDetectionsBeforeAbort   = 4
 	delayBetweenRetries            = 5 * time.Second
 )
@@ -117,12 +119,39 @@ func (fp *flowProvider) performAgentChain(
 	}
 
 	adviceAfter := budgetAdviceIteration(maxCallsLimit, chainsToAnExit(executor))
+	chainStarted := time.Now()
+	canForceConclude := chainsToAnExit(executor)
+	forcedConclusion := false
+	activeExecutor := executor
 
 	for iteration := 0; ; iteration++ {
 		if iteration >= maxCallsLimit {
 			msg := fmt.Sprintf("agent chain exceeded maximum iterations (%d)", maxCallsLimit)
 			logger.WithField("iteration", iteration).Error(msg)
 			return fmt.Errorf("%w: %s", ErrAgentModelCall, msg)
+		}
+
+		if !forcedConclusion && canForceConclude {
+			if budget := agentChainDuration(optAgentType); time.Since(chainStarted) >= budget {
+				forcedConclusion = true
+				activeExecutor = tools.NewExitOnlyExecutor(executor)
+
+				notice := fmt.Sprintf(
+					"本次任务已用掉 %d 秒时间预算。停止继续扩大取证范围：现在只能调用收尾工具 %s 给出结论；证据不足时按现有证据给出结论。",
+					int(budget.Seconds()), strings.Join(executor.GetBarrierToolNames(), "、"),
+				)
+				chain = append(chain, llms.TextParts(llms.ChatMessageTypeHuman, notice))
+				if err := fp.updateMsgChain(ctx, optAgentType, chainID, chain, rollLastUpdateTime()); err != nil {
+					obs.LogErrorOrCancel(logger, err, "failed to record the time budget notice")
+					return err
+				}
+
+				logger.WithFields(logrus.Fields{
+					"iteration":   iteration,
+					"budget_sec":  int(budget.Seconds()),
+					"elapsed_sec": int(time.Since(chainStarted).Seconds()),
+				}).Warn("agent chain time budget spent; only exit tools remain")
+			}
 		}
 
 		var result *callResult
@@ -152,7 +181,7 @@ func (fp *flowProvider) performAgentChain(
 				}
 			}
 
-			result, err = fp.callWithRetries(ctx, optAgentType, chainID, taskID, subtaskID, chain, executor, executionContext)
+			result, err = fp.callWithRetries(ctx, optAgentType, chainID, taskID, subtaskID, chain, activeExecutor, executionContext)
 			if err != nil {
 				obs.LogErrorOrCancel(logger, err, "failed to call agent chain")
 				return err
@@ -176,7 +205,7 @@ func (fp *flowProvider) performAgentChain(
 				}
 				result, err = fp.performReflector(
 					ctx, optAgentType, chainID, taskID, subtaskID,
-					append(chain, reflectorMsg), executor,
+					append(chain, reflectorMsg), activeExecutor,
 					fp.getLastHumanMessage(chain), result.content, executionContext, 1)
 				if err != nil {
 					fields := logrus.Fields{}
@@ -217,11 +246,11 @@ func (fp *flowProvider) performAgentChain(
 
 			funcName := toolCall.FunctionCall.Name
 			response, err := fp.execToolCall(
-				ctx, optAgentType, chainID, idx, result, detector, executor, taskID, subtaskID, chain,
+				ctx, optAgentType, chainID, idx, result, detector, activeExecutor, taskID, subtaskID, chain,
 			)
 
 			fp.storeToolExecutionToGraphiti(
-				ctx, groupID, optAgentType, toolCall, response, err, executor, taskID, subtaskID, chainID,
+				ctx, groupID, optAgentType, toolCall, response, err, activeExecutor, taskID, subtaskID, chainID,
 			)
 
 			if err != nil {
@@ -310,6 +339,19 @@ func chainsToAnExit(executor tools.ContextToolsExecutor) bool {
 	}
 
 	return false
+}
+
+// agentChainDuration bounds the wall-clock time an agent may spend before it is
+// narrowed to its exit tool. The harness that drives a flow gives up at 30
+// minutes; a commander that is still probing at 15 has enough evidence for a
+// conclusion, and a specialist gets a shorter leash.
+func agentChainDuration(optAgentType pconfig.ProviderOptionsType) time.Duration {
+	switch optAgentType {
+	case pconfig.OptionsTypeAssistant, pconfig.OptionsTypeCommander:
+		return maxGeneralAgentChainDuration
+	default:
+		return maxLimitedAgentChainDuration
+	}
 }
 
 // budgetAdviceIteration is the turn at which the budget message arrives. A general
