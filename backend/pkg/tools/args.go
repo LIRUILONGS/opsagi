@@ -944,6 +944,7 @@ func decodeLenientJSON(data []byte, out any) error {
 		for _, repaired := range []string{
 			repairJSONStringEscapes(candidate),
 			repairUnescapedInnerQuotes(candidate),
+			repairMissingFieldDelimiter(candidate),
 			escapeJSONControlChars(candidate),
 			repairLatin1Mojibake(candidate),
 			extractJSONContainer(candidate),
@@ -1187,6 +1188,31 @@ func repairUnescapedInnerQuotes(s string) string {
 	}
 
 	return b.String()
+}
+
+// repairMissingFieldDelimiter recovers the other shape a model produces when it
+// wraps a plan in a string and forgets to close one field: the next key is
+// glued to the end of the previous string value, with no closing quote or
+// comma. After one decode the inner document contains, for example,
+//
+//	...排除条件：...。\nmode": "optimization"
+//
+// A real JSON parser rejects that at the colon. Insert the missing quote and
+// comma before a known plan key. The replacement keeps the original quote
+// after the key, so `mode` still becomes a normal JSON key. Only candidates a
+// decoder already rejected reach this function.
+func repairMissingFieldDelimiter(s string) string {
+	replacer := strings.NewReplacer(
+		`\nmode":`, `\n", "mode":`,
+		`\nassigned_to":`, `\n", "assigned_to":`,
+		`\nexpected_signal":`, `\n", "expected_signal":`,
+		`\ntitle":`, `\n", "title":`,
+		`\ndescription":`, `\n", "description":`,
+		`\nop":`, `\n", "op":`,
+		`\nid":`, `\n", "id":`,
+		`\nafter_id":`, `\n", "after_id":`,
+	)
+	return replacer.Replace(s)
 }
 
 func isHex4(s string) bool {

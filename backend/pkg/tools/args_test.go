@@ -368,6 +368,34 @@ func TestArgs_SubtaskInfos_AcceptsADoubleEncodedList(t *testing.T) {
 	}
 }
 
+func TestArgs_SubtaskInfos_RepairsAMissingDelimiterBeforeMode(t *testing.T) {
+	t.Parallel()
+
+	const args = `{"subtasks":"[{\"title\":\"检查重启策略\",\"description\":\"先采集容器信息。\\nmode\": \"optimization\", \"assigned_to\": \"triage\", \"expected_signal\": \"inspect 包含 RestartPolicy\"}]","message":"planned"}`
+
+	var got SubtaskList
+	if err := json.Unmarshal([]byte(args), &got); err != nil {
+		t.Fatalf("the plan was refused: %v", err)
+	}
+	if len(got.Subtasks) != 1 {
+		t.Fatalf("decoded %d subtasks, want 1: %+v", len(got.Subtasks), got.Subtasks)
+	}
+
+	subtask := got.Subtasks[0]
+	if strings.TrimSpace(subtask.Description) != "先采集容器信息。" {
+		t.Errorf("description = %q, want the text before the missing delimiter", subtask.Description)
+	}
+	if subtask.Mode != PlanModeOptimization {
+		t.Errorf("mode = %q, want %q", subtask.Mode, PlanModeOptimization)
+	}
+	if subtask.AssignedTo != "triage" {
+		t.Errorf("assigned_to = %q, want triage", subtask.AssignedTo)
+	}
+	if subtask.ExpectedSignal != "inspect 包含 RestartPolicy" {
+		t.Errorf("expected_signal = %q, want the original signal", subtask.ExpectedSignal)
+	}
+}
+
 func TestArgs_SubtaskInfos_RefusesWhatItCannotRecover(t *testing.T) {
 	t.Parallel()
 
