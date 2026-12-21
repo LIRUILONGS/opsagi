@@ -28,7 +28,8 @@
 
 6. **不要编造对话。** 这一轮没有 ask 就没有用户答复，也不要引用"用户说"的原话。
 
-7. 报告总长不超过 {{.N}} 字符。
+7. **success 只表示报告是否交付，不表示诊断置信度。** 只要你交付了完整可用的收尾报告，`success` 就必须写 `true`——即使结论是 unverified、部分成功、根因未定或修复尚未执行。禁止把 unverified、证据不足或未执行修复写成 `success=false`；这些限制必须写进报告正文的“一句话结论”“根因（假设）”和“未完成与后续”，由报告保留未验证或失败语义。只有确实无法交付可用报告时才写 `false`，且空 `result` 会被拒绝。
+8. 报告总长不超过 {{.N}} 字符。
 </rules>
 
 <report_shape>
@@ -47,8 +48,9 @@
 <output>
 只通过 `{{.ReportResultToolName}}` 交报告：
 
-- `result`：报告全文，按 `<report_shape>` 的六段写，Markdown。
-- `message`：一句话结论，用于通知与列表，不重复正文。
+- `success`：报告交付状态，不是诊断置信度。交付了完整可用报告就写 `true`；`unverified`、部分成功、根因未定或修复尚未执行也必须写 `true`，并在 `result` / `message` 中明确保留未验证或失败语义，禁止把 `unverified` 写成 `success=false`。
+- `result`：报告全文，按 `<report_shape>` 的六段写，Markdown；完整报告中保留未验证、部分成功或失败语义。
+- `message`：一句话结论，用于通知与列表，不重复正文，并保留同样的未验证或失败语义。
 </output>
 
 <language>

@@ -2,14 +2,17 @@ package controller
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"opsagi/pkg/database"
 	"opsagi/pkg/mode"
+	obs "opsagi/pkg/observability"
 	"opsagi/pkg/providers"
 	"opsagi/pkg/tools"
 
@@ -71,7 +74,7 @@ func (q *generatorFakeQuerier) CreateSubtask(
 	}
 	subtask := database.Subtask{
 		ID: int64(len(q.subtasks) + 1), TaskID: arg.TaskID, Status: arg.Status,
-		Title: arg.Title, Description: arg.Description,
+		Title: arg.Title, Description: arg.Description, PlanMode: arg.PlanMode, AssignedRole: arg.AssignedRole,
 	}
 	q.subtasks = append(q.subtasks, subtask)
 
@@ -161,8 +164,11 @@ func TestTask_AnExplicitlyEmptyGeneratorPlanRunsTheOriginalRequest(t *testing.T)
 	require.Len(t, q.subtasks, 1)
 	assert.Equal(t, database.SubtaskStatusCreated, q.subtasks[0].Status)
 	assert.Equal(t, "generated title", q.subtasks[0].Title)
-	assert.Equal(t, request, q.subtasks[0].Description,
-		"the fallback entry is labelled as an incident, so its subtask gets the diagnosis exit")
+	assert.Contains(t, q.subtasks[0].Description, request)
+	assert.Contains(t, q.subtasks[0].Description, "Suggested owner: commander",
+		"the explicit fallback must name its commander owner instead of relying on an omitted default")
+	assert.Equal(t, tools.PlanModeDiagnosis, q.subtasks[0].PlanMode)
+	assert.Equal(t, tools.CommanderRoleName, q.subtasks[0].AssignedRole)
 	assert.Empty(t, q.failedResults)
 	require.Len(t, pub.taskSubtasks, 1)
 	assert.Equal(t, q.subtasks, pub.taskSubtasks[0], "the executable fallback is published as the task plan")
@@ -323,7 +329,10 @@ func TestTask_NewTaskWorker_ClosesATaskThatCannotStart(t *testing.T) {
 	t.Run("an unreadable subtask list marks the task failed", func(t *testing.T) {
 		unreadable := errors.New("subtasks are unreadable")
 		q := &generatorFakeQuerier{subtasksErr: unreadable}
-		flowCtx, pub := newContext(q, generatorFakeProvider{plan: []tools.SubtaskInfo{{Title: "scan"}}})
+		flowCtx, pub := newContext(q, generatorFakeProvider{plan: []tools.SubtaskInfo{{
+			Title: "scan", Description: "scan the service", Mode: tools.PlanModeDiagnosis,
+			AssignedTo: tools.LogAnalystToolName,
+		}}})
 
 		_, err := NewTaskWorker(context.Background(), flowCtx, "input", nil)
 
@@ -334,7 +343,11 @@ func TestTask_NewTaskWorker_ClosesATaskThatCannotStart(t *testing.T) {
 
 	t.Run("a generator that stops part way publishes the subtasks it committed", func(t *testing.T) {
 		q := &generatorFakeQuerier{subtaskLimit: 2}
-		flowCtx, pub := newContext(q, generatorFakeProvider{plan: []tools.SubtaskInfo{{Title: "a"}, {Title: "b"}, {Title: "c"}}})
+		flowCtx, pub := newContext(q, generatorFakeProvider{plan: []tools.SubtaskInfo{
+			{Title: "a", Description: "check a", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName},
+			{Title: "b", Description: "check b", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.MetricsAnalystToolName},
+			{Title: "c", Description: "check c", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.TriageToolName},
+		}})
 
 		_, err := NewTaskWorker(context.Background(), flowCtx, "input", nil)
 
@@ -413,6 +426,8 @@ func TestTaskStatusAfterBatchError_ClosesOnABreakAndNotOnACancellation(t *testin
 		{"a break closes the task as failed", errors.New("failed to perform agent chain"), database.TaskStatusFailed, true},
 		{"an interrupted run is left open", context.Canceled, database.TaskStatusWaiting, false},
 		{"a timed-out run is left open", context.DeadlineExceeded, database.TaskStatusWaiting, false},
+		{"an empty write-up is left open", ErrEmptyWriteUp, database.TaskStatusWaiting, false},
+		{"a missing write-up is left open", ErrWriteUpMissing, database.TaskStatusWaiting, false},
 	}
 
 	for _, tc := range tests {
@@ -536,8 +551,29 @@ type settleFakeQuerier struct {
 	database.Querier
 
 	taskStatus []database.UpdateTaskStatusParams
+	result     string
+	taskState  database.TaskStatus
 	flow       database.Flow
 	flowErr    error
+}
+
+func (q *settleFakeQuerier) GetTask(ctx context.Context, id int64) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+
+	return database.Task{ID: id, Status: q.taskState, Result: q.result}, nil
+}
+
+func (q *settleFakeQuerier) UpdateTaskResult(
+	ctx context.Context, arg database.UpdateTaskResultParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	q.result = arg.Result
+
+	return database.Task{ID: arg.ID, Result: arg.Result}, nil
 }
 
 func (q *settleFakeQuerier) UpdateTaskStatus(
@@ -552,6 +588,10 @@ func (q *settleFakeQuerier) UpdateTaskStatus(
 }
 
 func (*settleFakeQuerier) GetTaskSubtasks(context.Context, int64) ([]database.Subtask, error) {
+	return nil, nil
+}
+
+func (*settleFakeQuerier) GetTaskPlannedSubtasks(context.Context, int64) ([]database.Subtask, error) {
 	return nil, nil
 }
 
@@ -578,6 +618,14 @@ func (q *writeUpFakeQuerier) UpdateTaskResult(
 	q.wrote = true
 
 	return database.Task{ID: arg.ID, Result: arg.Result}, nil
+}
+
+func (q *writeUpFakeQuerier) GetTask(ctx context.Context, id int64) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+
+	return database.Task{ID: id, Result: q.result}, nil
 }
 
 // writeUpFakeMsgLog records the report rows a closing task writes.
@@ -794,10 +842,41 @@ func TestTaskWorker_Run_ParksATaskWhoseGeneratorGaveItNoSubtasks(t *testing.T) {
 		"the task must stay resumable, or the generator is never run again")
 }
 
-// A write-up that comes back empty used to be stored as-is, leaving the task
-// failed with a blank result: the row then says the work failed without saying
-// at what. The failure of the write-up is what gets recorded instead.
-func TestTaskWorker_writeResult_RecordsWhyTheWriteUpIsEmpty(t *testing.T) {
+// An autonomous flow has no operator to resume a task that never got a plan.
+// Leaving it waiting would strand the flow forever with automatic replay off,
+// so the task and the flow must be recorded as failed instead.
+func TestTaskWorker_Run_AutonomousClosesATaskWithoutSubtasksAsFailed(t *testing.T) {
+	t.Parallel()
+
+	q := &settleFakeQuerier{flow: database.Flow{
+		ID: 9, FlowType: tools.PlanModeDiagnosis, EffectiveMode: string(mode.Autonomous),
+	}}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}, EffectiveMode: string(mode.Autonomous)}, TaskID: 107},
+		updater: updater,
+		stc:     waitingQuestions{},
+	}
+
+	err := worker.Run(context.Background())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "task 107 was given no subtasks to run")
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFailed, q.taskStatus[len(q.taskStatus)-1].Status,
+		"an autonomous task with no plan must be failed, not parked as waiting")
+	assert.True(t, worker.IsCompleted())
+	assert.False(t, worker.IsWaiting())
+	require.Contains(t, updater.status, database.FlowStatusFailed,
+		"the failed task must fail its autonomous flow")
+	assert.Contains(t, q.result, "autonomous flow was closed as failed")
+}
+
+// A write-up that comes back empty must not close the task. The audit note in
+// the result records why it has no write-up yet, and the task stays waiting so
+// a later report can replace the note.
+func TestTaskWorker_writeResult_ParksAnEmptyWriteUpAsRetryable(t *testing.T) {
 	t.Parallel()
 
 	q := &writeUpFakeQuerier{}
@@ -820,18 +899,57 @@ func TestTaskWorker_writeResult_RecordsWhyTheWriteUpIsEmpty(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrEmptyWriteUp)
 	require.True(t, q.wrote, "the task closed with no result written at all")
-	assert.Contains(t, q.result, "closed without a write-up",
-		"a blank result is indistinguishable from a flow that did nothing")
+	assert.True(t, strings.HasPrefix(q.result, writeUpMissingPrefix),
+		"the result must record that the write-up is missing")
+	assert.True(t, worker.IsWaiting(), "the task must stay resumable after an empty write-up")
+	assert.False(t, worker.IsCompleted(), "an empty write-up must not close the task")
 	require.Len(t, q.taskStatus, 1, "the task was left open after its write-up was refused")
-	assert.Equal(t, database.TaskStatusFailed, q.taskStatus[0].Status)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[0].WaitingReason)
 	assert.Len(t, logs.reports, 1, "the operator is told why the result is empty")
-	assert.Contains(t, logs.reports[0], "no text to write up")
+	assert.Contains(t, logs.reports[0], "no usable write-up")
 }
 
-// The reporter's own verdict decides nothing here: a write-up it calls
-// successful but leaves blank is still a blank result, and pointing the reader
-// at the subtasks is the one thing that text can honestly say.
-func TestTaskWorker_writeResult_PointsAtTheSubtasksWhenASuccessfulWriteUpIsBlank(t *testing.T) {
+// The same empty write-up in an autonomous flow cannot stay resumable: nobody
+// will retry the report, so the task and flow must close as failed.
+func TestTaskWorker_writeResult_AutonomousClosesAnEmptyWriteUpAsFailed(t *testing.T) {
+	t.Parallel()
+
+	q := &writeUpFakeQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis, EffectiveMode: string(mode.Autonomous)}
+	logs := &writeUpFakeMsgLog{}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: logs,
+				EffectiveMode: string(mode.Autonomous),
+				Provider:      writeUpFakeProvider{result: &tools.TaskResult{Result: "   "}},
+			},
+			TaskID: 107, TaskTitle: "Reply OK without calling tools",
+		},
+		updater: updater,
+		stc:     waitingQuestions{},
+	}
+
+	err := worker.writeResult(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFailed, q.taskStatus[len(q.taskStatus)-1].Status,
+		"an autonomous task with no write-up must be failed, not waiting")
+	assert.True(t, worker.IsCompleted())
+	assert.False(t, worker.IsWaiting())
+	require.Contains(t, updater.status, database.FlowStatusFailed)
+	assert.Contains(t, q.result, "autonomous flow was closed as failed")
+	assert.Len(t, logs.reports, 1)
+}
+
+// A reporter that calls a blank write-up successful is still returning no
+// write-up; it must not turn the task into a finished row with placeholder text.
+func TestTaskWorker_writeResult_DoesNotFinishASuccessfulBlankWriteUp(t *testing.T) {
 	t.Parallel()
 
 	success := tools.Bool(true)
@@ -849,15 +967,215 @@ func TestTaskWorker_writeResult_PointsAtTheSubtasksWhenASuccessfulWriteUpIsBlank
 		stc:     waitingQuestions{},
 	}
 
+	err := worker.writeResult(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	require.True(t, q.wrote)
+	assert.True(t, strings.HasPrefix(q.result, writeUpMissingPrefix),
+		"a successful but blank write-up still needs an audit note")
+	assert.True(t, worker.IsWaiting())
+	assert.False(t, worker.IsCompleted())
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[0].WaitingReason)
+}
+
+// A complete report is the task's deliverable. success=false means the
+// diagnosis/remediation is unverified, not that no report was produced; the
+// task still closes finished and the unverified semantics remain auditable.
+func TestTaskWorker_writeResult_CompleteFailureReportClosesFinished(t *testing.T) {
+	t.Parallel()
+
+	reportedFailure := tools.Bool(false)
+	const report = "## 一句话结论\n\n部分成功（诊断未收口）：verdict=unverified，根因还缺一条证据。"
+	q := &writeUpFakeQuerier{}
+	logs := &writeUpFakeMsgLog{}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, Publisher: &cascadeFakePublisher{}, MsgLog: logs,
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{
+					Success: &reportedFailure,
+					Result:  report,
+					Message: "报告已交付，诊断仍未验证",
+				}},
+			},
+			TaskID: 71, TaskTitle: "确认订单服务影响面",
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
 	require.NoError(t, worker.writeResult(context.Background()))
 
-	require.True(t, q.wrote)
-	assert.Contains(t, q.result, "returned no text for task 57",
-		"a successful but blank write-up still cannot leave the column empty")
-	assert.NotContains(t, q.result, "closed without a write-up",
-		"the work finished; only its description is missing")
+	assert.True(t, worker.IsCompleted(), "a complete report closes the task")
+	assert.False(t, worker.IsWaiting())
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[0].Status,
+		"reporter success=false describes an unverified diagnosis, not a failed task")
+	assert.Contains(t, q.result, report, "the complete report must be preserved")
+	assert.Contains(t, q.result, reporterUnverifiedAuditNote,
+		"the unverified/failure semantics must remain in the task audit")
+	assert.Contains(t, q.result, "success=false")
+	assert.Contains(t, q.result, "unverified")
+	require.Len(t, logs.reports, 1, "the report is published once")
+	assert.Contains(t, logs.reports[0], report)
+	assert.Contains(t, logs.reports[0], reporterUnverifiedAuditNote)
+}
+
+// The ordinary success=true case must keep storing the delivered report
+// verbatim and closing the task as finished.
+func TestTaskWorker_writeResult_CompleteSuccessReportClosesFinished(t *testing.T) {
+	t.Parallel()
+
+	reportedSuccess := tools.Bool(true)
+	const report = "## 一句话结论\n\n成功：根因已确认，证据完整。"
+	q := &writeUpFakeQuerier{}
+	logs := &writeUpFakeMsgLog{}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, Publisher: &cascadeFakePublisher{}, MsgLog: logs,
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{
+					Success: &reportedSuccess,
+					Result:  report,
+					Message: "诊断完成，根因已确认",
+				}},
+			},
+			TaskID: 72, TaskTitle: "定位连接池瓶颈",
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	require.NoError(t, worker.writeResult(context.Background()))
+
+	assert.True(t, worker.IsCompleted())
 	require.Len(t, q.taskStatus, 1)
 	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[0].Status)
+	assert.Equal(t, report, q.result, "a normal success report is stored verbatim")
+	assert.NotContains(t, q.result, reporterUnverifiedAuditNote)
+	require.Len(t, logs.reports, 1)
+	assert.Contains(t, logs.reports[0], report)
+}
+
+// success=false cannot excuse an empty report: without usable text the
+// existing retryable-park path still applies instead of closing the task.
+func TestTaskWorker_writeResult_FailedFlagWithEmptyReportStillParks(t *testing.T) {
+	t.Parallel()
+
+	reportedFailure := tools.Bool(false)
+	q := &writeUpFakeQuerier{}
+	logs := &writeUpFakeMsgLog{}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, Publisher: &cascadeFakePublisher{}, MsgLog: logs,
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Success: &reportedFailure, Result: "  \n\t"}},
+			},
+			TaskID: 73, TaskTitle: "无报告的失败",
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	err := worker.writeResult(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	require.True(t, q.wrote)
+	assert.True(t, strings.HasPrefix(q.result, writeUpMissingPrefix))
+	assert.True(t, worker.IsWaiting(), "an empty report remains retryable")
+	assert.False(t, worker.IsCompleted())
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[0].WaitingReason)
+}
+
+// A previous attempt may have committed its result just before the process
+// stopped. A later blank report must use that text instead of replacing it.
+func TestTaskWorker_writeResult_PreservesAnExistingResult(t *testing.T) {
+	t.Parallel()
+
+	q := &taskLifecycleQuerier{settleFakeQuerier: settleFakeQuerier{result: "diagnosis already committed"}}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: "   "}},
+			},
+			TaskID: 57,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	require.NoError(t, worker.writeResult(context.Background()))
+
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, "diagnosis already committed", q.finished[0].Result)
+}
+
+// A completed subtask's conclusion is a usable fallback when the reporter
+// cannot produce one; it closes the task with real evidence, not a placeholder.
+func TestTaskWorker_writeResult_UsesACompletedSubtaskResult(t *testing.T) {
+	t.Parallel()
+
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	subtask := &lifecycleSubtask{id: 2, result: "subtask found the slow query", terminal: true}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+			},
+			TaskID: 57,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{subtask}}},
+	}
+
+	require.NoError(t, worker.writeResult(context.Background()))
+
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, "subtask found the slow query", q.finished[0].Result)
+}
+
+// A reporter that cannot be reached still falls back to a completed subtask
+// conclusion, closing the task as finished instead of stranding it.
+func TestTaskWorker_writeResult_ReporterUnavailableFallsBackToCompletedSubtask(t *testing.T) {
+	t.Parallel()
+
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	subtask := &lifecycleSubtask{id: 2, result: "subtask found the slow query", terminal: true}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{err: errors.New("reporter gateway unavailable")},
+			},
+			TaskID: 57,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{subtask}}},
+	}
+
+	require.NoError(t, worker.writeResult(context.Background()))
+
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, "subtask found the slow query", q.finished[0].Result)
+	assert.True(t, worker.IsCompleted())
+	assert.False(t, worker.IsWaiting())
 }
 
 type lifecycleSubtask struct {
@@ -867,14 +1185,24 @@ type lifecycleSubtask struct {
 	id       int64
 	result   string
 	terminal bool
+	status   database.SubtaskStatus
+	open     bool
 	block    bool
 	runErr   error
+	delay    time.Duration
+	onRun    func()
+	started  chan struct{}
+	release  chan struct{}
 	canceled chan struct{}
 }
 
 func (s *lifecycleSubtask) GetSubtaskID() int64 { return s.id }
 
 func (s *lifecycleSubtask) Run(ctx context.Context) error {
+	if s.started != nil {
+		close(s.started)
+	}
+
 	if s.block {
 		<-ctx.Done()
 		if s.canceled != nil {
@@ -883,13 +1211,42 @@ func (s *lifecycleSubtask) Run(ctx context.Context) error {
 
 		return ctx.Err()
 	}
+
+	if s.release != nil {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			if s.canceled != nil {
+				close(s.canceled)
+			}
+
+			return ctx.Err()
+		}
+	}
+
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			if s.canceled != nil {
+				close(s.canceled)
+			}
+
+			return ctx.Err()
+		}
+	}
+
 	if s.runErr != nil {
 		return s.runErr
 	}
 
+	if s.onRun != nil {
+		s.onRun()
+	}
+
 	s.mx.Lock()
 	defer s.mx.Unlock()
-	s.terminal = true
+	s.terminal = !s.open
 
 	return nil
 }
@@ -909,13 +1266,37 @@ func (s *lifecycleSubtask) IsCompleted() bool {
 }
 
 func (s *lifecycleSubtask) GetResult(context.Context) (string, error) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
 	return s.result, nil
+}
+
+func (s *lifecycleSubtask) SetResult(_ context.Context, result string) error {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+
+	s.result = result
+
+	return nil
 }
 
 func (s *lifecycleSubtask) Finish(context.Context) error {
 	s.mx.Lock()
 	defer s.mx.Unlock()
 	s.terminal = true
+	s.status = database.SubtaskStatusFinished
+
+	return nil
+}
+
+func (s *lifecycleSubtask) SetStatus(_ context.Context, status database.SubtaskStatus) error {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+	s.status = status
+	if terminalSubtaskStatus(status) {
+		s.terminal = true
+	}
 
 	return nil
 }
@@ -956,8 +1337,103 @@ func (c *taskBatchController) RefineSubtasks(context.Context) error {
 type taskLifecycleQuerier struct {
 	settleFakeQuerier
 
-	finished []database.UpdateTaskFinishedResultParams
-	failed   []database.UpdateTaskFailedResultParams
+	finished      []database.UpdateTaskFinishedResultParams
+	failed        []database.UpdateTaskFailedResultParams
+	planned       []database.Subtask
+	subtasks      []database.Subtask
+	subtaskStatus []database.UpdateSubtaskStatusParams
+}
+
+func (q *taskLifecycleQuerier) GetTaskPlannedSubtasks(
+	ctx context.Context, taskID int64,
+) ([]database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	planned := make([]database.Subtask, 0, len(q.planned))
+	for _, subtask := range q.subtasks {
+		if subtask.TaskID != 0 && subtask.TaskID != taskID {
+			continue
+		}
+		if subtask.Status == database.SubtaskStatusCreated || subtask.Status == database.SubtaskStatusWaiting {
+			planned = append(planned, subtask)
+		}
+	}
+
+	return append(planned, q.planned...), nil
+}
+
+func (q *taskLifecycleQuerier) GetTaskSubtasks(
+	ctx context.Context, taskID int64,
+) ([]database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	subtasks := make([]database.Subtask, 0, len(q.subtasks))
+	for _, subtask := range q.subtasks {
+		if subtask.TaskID == 0 || subtask.TaskID == taskID {
+			subtasks = append(subtasks, subtask)
+		}
+	}
+
+	return subtasks, nil
+}
+
+func (q *taskLifecycleQuerier) GetSubtask(
+	ctx context.Context, subtaskID int64,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	for _, subtask := range q.subtasks {
+		if subtask.ID == subtaskID {
+			return subtask, nil
+		}
+	}
+
+	return database.Subtask{}, sql.ErrNoRows
+}
+
+func (q *taskLifecycleQuerier) UpdateSubtaskResultIfEmpty(
+	ctx context.Context, arg database.UpdateSubtaskResultIfEmptyParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	for i := range q.subtasks {
+		if q.subtasks[i].ID != arg.ID {
+			continue
+		}
+		if strings.TrimSpace(q.subtasks[i].Result) != "" {
+			return database.Subtask{}, sql.ErrNoRows
+		}
+		q.subtasks[i].Result = arg.Result
+
+		return q.subtasks[i], nil
+	}
+
+	return database.Subtask{}, sql.ErrNoRows
+}
+
+func (q *taskLifecycleQuerier) UpdateSubtaskStatus(
+	ctx context.Context, arg database.UpdateSubtaskStatusParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	q.subtaskStatus = append(q.subtaskStatus, arg)
+	for i := range q.subtasks {
+		if q.subtasks[i].ID != arg.ID {
+			continue
+		}
+		q.subtasks[i].Status = arg.Status
+
+		return q.subtasks[i], nil
+	}
+
+	return database.Subtask{ID: arg.ID, Status: arg.Status}, nil
 }
 
 func (q *taskLifecycleQuerier) UpdateTaskFinishedResult(
@@ -982,6 +1458,76 @@ func (q *taskLifecycleQuerier) UpdateTaskFailedResult(
 	return database.Task{ID: arg.ID, Status: database.TaskStatusFailed, Result: arg.Result}, nil
 }
 
+// taskPlanController models production ListSubtasks semantics: it returns
+// every worker this run has ever claimed, including completed ones, instead of
+// only the batches still waiting to be popped.
+type taskPlanController struct {
+	SubtaskController
+
+	q       *taskLifecycleQuerier
+	loaded  []SubtaskWorker
+	workers []SubtaskWorker
+}
+
+func (c *taskPlanController) PopSubtasks(
+	ctx context.Context, _ TaskUpdater, limit int,
+) ([]SubtaskWorker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit < 1 {
+		limit = 1
+	}
+
+	workers := make([]SubtaskWorker, 0, limit)
+	for i := range c.q.subtasks {
+		if len(workers) == limit {
+			break
+		}
+		subtask := &c.q.subtasks[i]
+		if subtask.Status != database.SubtaskStatusCreated {
+			continue
+		}
+
+		// Real PopSubtasks leaves the status to the worker; marking it here
+		// keeps this fake's remaining-plan query moving without running a
+		// full subtaskWorker chain.
+		subtask.Status = database.SubtaskStatusRunning
+		worker := &lifecycleSubtask{
+			id:      subtask.ID,
+			result:  fmt.Sprintf("evidence from subtask %d", subtask.ID),
+			started: make(chan struct{}),
+		}
+		c.workers = append(c.workers, worker)
+		workers = append(workers, worker)
+	}
+
+	return workers, nil
+}
+
+func (c *taskPlanController) ListSubtasks(context.Context) []SubtaskWorker {
+	all := make([]SubtaskWorker, 0, len(c.loaded)+len(c.workers))
+	all = append(all, c.loaded...)
+
+	return append(all, c.workers...)
+}
+
+func (c *taskPlanController) RefineSubtasks(context.Context) error {
+	return nil
+}
+
+// staticSubtaskController reports a fixed set of loaded workers, as a task
+// reloaded after a restart sees its completed subtasks.
+type staticSubtaskController struct {
+	SubtaskController
+
+	workers []SubtaskWorker
+}
+
+func (c *staticSubtaskController) ListSubtasks(context.Context) []SubtaskWorker {
+	return c.workers
+}
+
 func runLifecycleTask(t *testing.T, worker *taskWorker) error {
 	t.Helper()
 
@@ -991,51 +1537,464 @@ func runLifecycleTask(t *testing.T, worker *taskWorker) error {
 	return controllerReceive(t, done, "the task to converge")
 }
 
-func TestTaskWorker_Run_FinishesAOneShotFlowFromDiagnosisExit(t *testing.T) {
+func TestTaskWorker_Run_ReportsAfterOneShotDiagnosisExit(t *testing.T) {
 	q := &taskLifecycleQuerier{}
 	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
 	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
+	logs := &writeUpFakeMsgLog{}
+	success := tools.Bool(true)
 	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
 	worker := &taskWorker{
-		mx:      &sync.RWMutex{},
-		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
-		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB:        q,
+			FlowID:    9,
+			Publisher: &cascadeFakePublisher{},
+			MsgLog:    logs,
+			Provider: writeUpFakeProvider{result: &tools.TaskResult{
+				Success: &success,
+				Result:  "reporter: incident report",
+			}},
+		}, TaskID: 5},
 		updater: updater,
 	}
 
 	require.NoError(t, runLifecycleTask(t, worker))
 
-	require.Len(t, q.finished, 1, "the task must close from the exit tool result without asking the reporter")
-	assert.Equal(t, "diagnosis: root cause found", q.finished[0].Result)
+	assert.Equal(t, "reporter: incident report", q.result,
+		"the final reporter write-up must replace the exit fallback in the task result")
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[len(q.taskStatus)-1].Status)
+	require.Len(t, logs.reports, 1, "the reporter write-up must be published as the task report")
+	assert.Contains(t, logs.reports[0], "reporter: incident report")
 	assert.True(t, worker.IsCompleted())
 	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
 }
 
-func TestTaskWorker_Run_DoesNotWaitForABlockedSiblingAfterDiagnosisExit(t *testing.T) {
+// A diagnosis exit is not the task's answer until every sibling it was planned
+// with has finished: their evidence is what makes the conclusion defensible.
+func TestTaskWorker_Run_WaitsForEverySiblingAfterDiagnosisExit(t *testing.T) {
 	q := &taskLifecycleQuerier{}
 	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
 	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: slow query located"}
-	blocked := &lifecycleSubtask{id: 2, block: true, canceled: make(chan struct{})}
-	controller := &taskBatchController{batches: [][]SubtaskWorker{{terminal, blocked}}}
+	sibling := &lifecycleSubtask{
+		id: 2, open: true, result: "sibling evidence: lock wait 12s",
+		started: make(chan struct{}), release: make(chan struct{}), canceled: make(chan struct{}),
+	}
+	reporterCalled := make(chan struct{})
+	controller := &taskBatchController{batches: [][]SubtaskWorker{{terminal, sibling}}}
 	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
 	worker := &taskWorker{
-		mx:      &sync.RWMutex{},
-		stc:     controller,
-		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		mx:  &sync.RWMutex{},
+		stc: controller,
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB:        q,
+			FlowID:    9,
+			Publisher: &cascadeFakePublisher{},
+			Provider: writeUpFakeProvider{
+				result: &tools.TaskResult{Result: ""},
+				onCall: func() { close(reporterCalled) },
+			},
+		}, TaskID: 5},
+		updater: updater,
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(context.Background()) }()
+
+	select {
+	case <-sibling.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sibling never started")
+	}
+
+	select {
+	case err := <-done:
+		t.Fatalf("the task returned before its sibling finished: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	select {
+	case <-sibling.canceled:
+		t.Fatal("the sibling was cancelled after the terminal diagnosis")
+	default:
+	}
+	select {
+	case <-reporterCalled:
+		t.Fatal("the reporter ran before its sibling finished")
+	default:
+	}
+
+	close(sibling.release)
+
+	require.NoError(t, controllerReceive(t, done, "the task to converge after its sibling finished"))
+	assert.Equal(t, "sibling evidence: lock wait 12s", sibling.result,
+		"evidence from the sibling must survive the batch")
+	select {
+	case <-reporterCalled:
+	default:
+		t.Fatal("the reporter was not called after the exit conclusion")
+	}
+	assert.Zero(t, controller.refineCalls, "a concluded diagnosis must not be re-planned")
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, "diagnosis: slow query located", q.finished[0].Result)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
+}
+
+// The reporter is the final layer, not a replacement for the exit conclusion.
+// When it fails, the task still finishes with the exit result and the flow
+// closes instead of losing an otherwise complete diagnosis.
+func TestTaskWorker_Run_FallsBackToExitResultWhenReporterFails(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis, EffectiveMode: string(mode.Autonomous)}
+	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB:            q,
+				FlowID:        9,
+				Publisher:     &cascadeFakePublisher{},
+				EffectiveMode: string(mode.Autonomous),
+				Provider:      writeUpFakeProvider{err: errors.New("reporter gateway unavailable")},
+			},
+			TaskID: 5,
+		},
+		updater: updater,
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	require.Len(t, q.finished, 1, "a reporter failure must close the task with the exit conclusion")
+	assert.Equal(t, "diagnosis: root cause found", q.finished[0].Result)
+	assert.True(t, worker.IsCompleted())
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status,
+		"the flow must still finish because the exit conclusion is a valid fallback")
+}
+
+// An analyst finding ends one investigation step, not the task. With
+// concurrency 1 the finding is the only subtask of its batch, and the rest of
+// the plan must still run instead of being left in created.
+func TestTaskWorker_Run_KeepsPlannedSubtasksAfterAnAnalystFinding(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	finding := &lifecycleSubtask{id: 1, result: "finding: disk pressure on /var"}
+	remaining := &lifecycleSubtask{
+		id: 2, open: true, result: "evidence: inode usage 98%",
+		started: make(chan struct{}),
+	}
+	controller := &taskBatchController{batches: [][]SubtaskWorker{{finding}, {remaining}}}
+	q.planned = []database.Subtask{{ID: 2, TaskID: 5, Status: database.SubtaskStatusCreated}}
+	remaining.onRun = func() { q.planned = nil }
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: controller,
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB:        q,
+			FlowID:    9,
+			Publisher: &cascadeFakePublisher{},
+			Provider:  writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+		}, TaskID: 5},
 		updater: updater,
 	}
 
 	require.NoError(t, runLifecycleTask(t, worker))
 
 	select {
-	case <-blocked.canceled:
+	case <-remaining.started:
 	default:
-		t.Fatal("the blocked sibling was not cancelled after the terminal diagnosis")
+		t.Fatal("the remaining planned subtask never ran")
 	}
-	assert.Zero(t, controller.refineCalls, "a concluded diagnosis must not be re-planned")
-	require.Len(t, q.finished, 1)
-	assert.Equal(t, "diagnosis: slow query located", q.finished[0].Result)
+	require.Len(t, q.finished, 1, "the task closes once, after the whole plan runs")
+	assert.Equal(t, "finding: disk pressure on /var", q.finished[0].Result,
+		"the analyst finding is kept as the fallback conclusion")
+	assert.Equal(t, 1, controller.refineCalls)
 	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
+}
+
+// ListSubtasks returns every worker a run ever claimed, including completed
+// ones from an earlier attempt. That count must never be the plan's limit: a
+// ninth planned subtask still has to run after eight workers have finished.
+func TestTaskWorker_Run_ContinuesCreatedRowsAfterEightCompletedWorkers(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+
+	loaded := make([]SubtaskWorker, 0, 8)
+	for i := 1; i <= 8; i++ {
+		q.subtasks = append(q.subtasks, database.Subtask{
+			ID: int64(i), TaskID: 5, Status: database.SubtaskStatusFinished,
+			Result: fmt.Sprintf("finished evidence %d", i),
+		})
+		loaded = append(loaded, &lifecycleSubtask{
+			id: int64(i), terminal: true, result: fmt.Sprintf("finished evidence %d", i),
+		})
+	}
+	q.subtasks = append(q.subtasks,
+		database.Subtask{ID: 9, TaskID: 5, Status: database.SubtaskStatusCreated},
+		database.Subtask{ID: 10, TaskID: 5, Status: database.SubtaskStatusCreated},
+	)
+
+	controller := &taskPlanController{q: q, loaded: loaded}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: controller,
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB:        q,
+			FlowID:    9,
+			Publisher: &cascadeFakePublisher{},
+			MsgLog:    &writeUpFakeMsgLog{},
+			Provider:  writeUpFakeProvider{result: &tools.TaskResult{Result: "task report"}},
+		}, TaskID: 5},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	require.Len(t, controller.workers, 2, "the two rows created after the restart must be claimed")
+	for _, claimed := range controller.workers {
+		select {
+		case <-claimed.(*lifecycleSubtask).started:
+		default:
+			t.Fatalf("created subtask %d never ran", claimed.GetSubtaskID())
+		}
+	}
+	for _, subtask := range q.subtasks {
+		assert.Equal(t, database.SubtaskStatusFinished, subtask.Status,
+			"subtask %d must not remain an orphan under the terminal task", subtask.ID)
+		assert.NotEmpty(t, subtask.Result)
+	}
+}
+
+func TestTaskWorker_Run_ExecutesPlannedSubtasksBeyondTheWorkerCap(t *testing.T) {
+	const plannedCount = providers.TasksNumberLimit + 4
+
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	for i := 1; i <= plannedCount; i++ {
+		q.subtasks = append(q.subtasks, database.Subtask{
+			ID:     int64(i),
+			TaskID: 5,
+			Status: database.SubtaskStatusCreated,
+		})
+	}
+
+	controller := &taskPlanController{q: q}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	success := tools.Bool(true)
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: controller,
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB:        q,
+			FlowID:    9,
+			Publisher: &cascadeFakePublisher{},
+			MsgLog:    &writeUpFakeMsgLog{},
+			Provider:  writeUpFakeProvider{result: &tools.TaskResult{Success: &success, Result: "task report"}},
+		}, TaskID: 5},
+		updater: updater,
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	require.Len(t, controller.workers, plannedCount,
+		"the run stopped at the old cumulative-worker cap instead of draining the plan")
+	for _, claimed := range controller.workers {
+		select {
+		case <-claimed.(*lifecycleSubtask).started:
+		default:
+			t.Fatalf("subtask %d was claimed but never ran", claimed.GetSubtaskID())
+		}
+	}
+
+	assert.Equal(t, "task report", q.result)
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[len(q.taskStatus)-1].Status)
+	for _, subtask := range q.subtasks {
+		assert.Equal(t, database.SubtaskStatusFinished, subtask.Status)
+		assert.NotEmpty(t, subtask.Result, "a terminal subtask must keep a readable result")
+	}
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
+}
+
+// A task reloaded after a restart carries its completed workers in memory but
+// not the created rows a new plan added. Closing the task must reconcile the
+// stored rows too, or those rows stay created under a terminal task forever.
+func TestTaskWorker_closeTaskWithResult_ClosesCreatedRowsWithNoWorker(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+
+	workers := make([]SubtaskWorker, 0, 8)
+	for i := 1; i <= 8; i++ {
+		q.subtasks = append(q.subtasks, database.Subtask{
+			ID: int64(i), TaskID: 5, Status: database.SubtaskStatusFinished,
+			Result: fmt.Sprintf("finished evidence %d", i),
+		})
+		workers = append(workers, &lifecycleSubtask{
+			id: int64(i), terminal: true, result: fmt.Sprintf("finished evidence %d", i),
+		})
+	}
+	q.subtasks = append(q.subtasks,
+		database.Subtask{
+			ID: 9, TaskID: 5, Status: database.SubtaskStatusCreated,
+			Result: "conclusion written before the worker was lost",
+		},
+		database.Subtask{ID: 10, TaskID: 5, Status: database.SubtaskStatusCreated},
+	)
+
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &staticSubtaskController{workers: workers},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{},
+		}, TaskID: 5},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	require.NoError(t, worker.closeTaskWithResult(context.Background(), database.TaskStatusFinished, "task conclusion"))
+
+	require.Len(t, q.finished, 1)
+	assert.Equal(t, "task conclusion", q.finished[0].Result)
+	for i := 0; i < 8; i++ {
+		assert.Equal(t, database.SubtaskStatusFinished, q.subtasks[i].Status)
+		assert.Equal(t, fmt.Sprintf("finished evidence %d", i+1), q.subtasks[i].Result)
+	}
+	assert.Equal(t, database.SubtaskStatusFinished, q.subtasks[8].Status)
+	assert.Equal(t, "conclusion written before the worker was lost", q.subtasks[8].Result,
+		"an existing result must not be replaced by the fallback")
+	assert.Equal(t, database.SubtaskStatusFinished, q.subtasks[9].Status)
+	assert.Contains(t, q.subtasks[9].Result, "task 5 finished before this subtask completed",
+		"a created row with no worker and no result must be closed with a readable fallback")
+
+	statusWrites := len(q.subtaskStatus)
+	require.NoError(t, worker.finishOutstandingSubtasksWithReason(context.Background(), nil))
+	assert.Len(t, q.subtaskStatus, statusWrites, "a second sweep must not rewrite terminal rows")
+}
+
+// The database fallback runs even when there are no in-memory workers at all.
+func TestTaskWorker_finishOutstandingSubtasks_BackfillsAStoredCreatedRow(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.subtasks = []database.Subtask{{ID: 11, TaskID: 5, Status: database.SubtaskStatusCreated}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &staticSubtaskController{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, Publisher: &cascadeFakePublisher{},
+		}, TaskID: 5},
+	}
+
+	require.NoError(t, worker.finishOutstandingSubtasks(context.Background()))
+
+	require.Len(t, q.subtasks, 1)
+	assert.Equal(t, database.SubtaskStatusFinished, q.subtasks[0].Status)
+	assert.NotEmpty(t, q.subtasks[0].Result, "a non-terminal subtask must never be left with an empty result")
+}
+
+// A task closed as failed must close its unrun steps as failed too. Marking
+// them finished hides the failure and reports work that never ran as done.
+func TestTaskWorker_closeTaskWithResult_ClosesOutstandingSubtasksAsFailed(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	q.subtasks = []database.Subtask{
+		{ID: 2, TaskID: 5, Status: database.SubtaskStatusCreated},
+		{ID: 3, TaskID: 5, Status: database.SubtaskStatusRunning},
+	}
+	open := &lifecycleSubtask{id: 4}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{open}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{},
+		}, TaskID: 5},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	require.NoError(t, worker.closeTaskWithResult(context.Background(), database.TaskStatusFailed, "a subtask stopped on an error"))
+
+	for _, subtask := range q.subtasks {
+		assert.Equal(t, database.SubtaskStatusFailed, subtask.Status,
+			"subtask %d must fail with its task", subtask.ID)
+		assert.NotEmpty(t, subtask.Result)
+	}
+	assert.Equal(t, database.SubtaskStatusFailed, open.status,
+		"an in-memory sibling must not be marked finished under a failed task")
+	assert.True(t, open.IsCompleted())
+}
+
+// Historical terminal rows can predate the non-empty-result invariant. The
+// task close sweep must backfill them without changing their terminal status.
+func TestTaskWorker_finishOutstandingSubtasks_BackfillsTerminalEmptyResult(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.subtasks = []database.Subtask{{ID: 12, TaskID: 5, Status: database.SubtaskStatusFailed}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &staticSubtaskController{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, Publisher: &cascadeFakePublisher{},
+		}, TaskID: 5},
+	}
+
+	require.NoError(t, worker.finishOutstandingSubtasks(context.Background()))
+
+	require.Len(t, q.subtasks, 1)
+	assert.Equal(t, database.SubtaskStatusFailed, q.subtasks[0].Status,
+		"the backfill must preserve the existing terminal status")
+	assert.NotEmpty(t, q.subtasks[0].Result)
+}
+
+// An autonomous task closed by its own deadline or refinement error must not
+// leave open subtasks behind: no operator will answer them and the flow is
+// already failed.
+func TestTaskWorker_failAutonomousTask_ClosesOpenSubtasksAsFailed(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis, EffectiveMode: string(mode.Autonomous)}
+	q.subtasks = []database.Subtask{{ID: 12, TaskID: 5, Status: database.SubtaskStatusCreated}}
+	open := &lifecycleSubtask{id: 13}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{open}}},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, EffectiveMode: string(mode.Autonomous)},
+			TaskID:      5,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	err := worker.failAutonomousTask(context.Background(), errors.New("deadline exceeded"), "task stopped")
+
+	require.ErrorContains(t, err, "deadline exceeded")
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFailed, q.taskStatus[len(q.taskStatus)-1].Status)
+	require.Len(t, q.subtasks, 1)
+	assert.Equal(t, database.SubtaskStatusFailed, q.subtasks[0].Status)
+	assert.NotEmpty(t, q.subtasks[0].Result)
+	assert.Equal(t, database.SubtaskStatusFailed, open.status)
+}
+
+// A failure is not softened by a terminal sibling: the batch still fails, so a
+// task cannot close as a success while one of its steps broke.
+func TestTaskWorker_Run_PrefersAFailureOverATerminalSibling(t *testing.T) {
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: slow query located"}
+	broken := &lifecycleSubtask{id: 3, runErr: errors.New("model endpoint refused the chain"), delay: 50 * time.Millisecond}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal, broken}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: updater,
+	}
+
+	err := runLifecycleTask(t, worker)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "model endpoint refused the chain")
+	require.Len(t, q.failed, 1, "a failed batch must close the task as failed")
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFailed}, updater.status)
 }
 
 func TestTaskWorker_Run_KeepsAnAutoFlowWaitingForTheNextTurn(t *testing.T) {
@@ -1044,9 +2003,12 @@ func TestTaskWorker_Run_KeepsAnAutoFlowWaitingForTheNextTurn(t *testing.T) {
 	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
 	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
 	worker := &taskWorker{
-		mx:      &sync.RWMutex{},
-		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
-		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{},
+			Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+		}, TaskID: 5},
 		updater: updater,
 	}
 
@@ -1062,9 +2024,13 @@ func TestTaskWorker_Run_FinishesAnAutonomousAutoFlowFromItsExit(t *testing.T) {
 	terminal := &lifecycleSubtask{id: 1, result: "diagnosis: root cause found"}
 	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
 	worker := &taskWorker{
-		mx:      &sync.RWMutex{},
-		stc:     &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
-		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{terminal}}},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{},
+			EffectiveMode: string(mode.Autonomous),
+			Provider:      writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+		}, TaskID: 5},
 		updater: updater,
 	}
 
@@ -1119,4 +2085,422 @@ func TestTaskWorker_Run_DoesNotWaitForABlockedSiblingAfterABrokenSubtask(t *test
 	require.Len(t, q.failed, 1, "a broken batch must close the task")
 	assert.Contains(t, q.failed[0].Result, "model endpoint refused the chain")
 	assert.Equal(t, []database.FlowStatus{database.FlowStatusFailed}, updater.status)
+}
+
+func TestTaskWorker_closeTaskWithResult_RecordsReasonsBeforeClosingSiblings(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		status       database.TaskStatus
+		result       string
+		wantFragment string
+	}{
+		{
+			name:         "a task concluded by an exit tool",
+			status:       database.TaskStatusFinished,
+			result:       "diagnosis: root cause found",
+			wantFragment: "task 5 finished before this subtask completed",
+		},
+		{
+			name:         "a task failed by a broken batch",
+			status:       database.TaskStatusFailed,
+			result:       "a subtask stopped on an error",
+			wantFragment: "task 5 failed before this subtask completed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			q := &taskLifecycleQuerier{}
+			q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+			sibling := &lifecycleSubtask{id: 2}
+			worker := &taskWorker{
+				mx:  &sync.RWMutex{},
+				stc: &taskBatchController{batches: [][]SubtaskWorker{{sibling}}},
+				taskCtx: &TaskContext{
+					FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}},
+					TaskID:      5,
+				},
+				updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+			}
+
+			require.NoError(t, worker.closeTaskWithResult(context.Background(), tc.status, tc.result))
+
+			assert.True(t, sibling.IsCompleted())
+			assert.Contains(t, sibling.result, tc.wantFragment)
+		})
+	}
+}
+
+func TestTaskWorker_Report_RecordsAReasonBeforeClosingOutstandingSubtasks(t *testing.T) {
+	t.Parallel()
+
+	success := tools.Bool(true)
+	q := &writeUpFakeQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	sibling := &lifecycleSubtask{id: 2}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{sibling}}},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB:        q,
+				FlowID:    9,
+				Publisher: &cascadeFakePublisher{},
+				MsgLog:    &writeUpFakeMsgLog{},
+				Provider:  writeUpFakeProvider{result: &tools.TaskResult{Success: &success, Result: "final report"}},
+			},
+			TaskID: 5,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	require.NoError(t, worker.Report(context.Background()))
+
+	assert.True(t, q.wrote)
+	assert.Equal(t, "final report", q.result)
+	assert.True(t, sibling.IsCompleted())
+	assert.Contains(t, sibling.result, "task 5 was reported and closed")
+}
+
+func TestTaskWorker_Finish_RecordsAReasonBeforeClosingSubtasks(t *testing.T) {
+	t.Parallel()
+
+	q := &writeUpFakeQuerier{}
+	q.result = "task diagnosis already stored"
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	open := &lifecycleSubtask{id: 2}
+	existing := &lifecycleSubtask{id: 3, result: "subtask evidence already stored"}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{open, existing}}},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}},
+			TaskID:      5,
+		},
+		updater: updater,
+	}
+
+	require.NoError(t, worker.Finish(context.Background()))
+
+	assert.True(t, q.wrote)
+	assert.Equal(t, "task diagnosis already stored", q.result,
+		"Finish must preserve the task result already committed")
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFinished}, updater.status)
+	assert.True(t, open.IsCompleted())
+	assert.Contains(t, open.result, "flow 9 finished before this subtask completed")
+	assert.True(t, existing.IsCompleted())
+	assert.Equal(t, "subtask evidence already stored", existing.result,
+		"closing the flow must preserve a result the subtask already produced")
+}
+
+// Run must leave the task waiting/retryable when the reporter comes back empty,
+// and must not route that reporter error through taskStatusAfterBatchError,
+// which would close the task as failed.
+func TestTaskWorker_Run_ParksAnEmptyWriteUpAsRetryableNotFailed(t *testing.T) {
+	t.Parallel()
+
+	q := &writeUpFakeQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	subtask := &lifecycleSubtask{id: 1, open: true}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{subtask}}},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+			},
+			TaskID: 5,
+		},
+		updater: updater,
+	}
+
+	err := worker.Run(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	assert.True(t, worker.IsWaiting(), "the task must remain resumable")
+	assert.False(t, worker.IsCompleted(), "a missing write-up must not close the task")
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[0].WaitingReason)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusWaiting}, updater.status)
+	assert.NotContains(t, q.taskStatus, database.UpdateTaskStatusParams{Status: database.TaskStatusFailed, ID: 5})
+}
+
+// execTask sits between the flow worker and Run. When Run parks a task after
+// an empty write-up and still returns the reporter error, execTask must pass
+// that error through without closing the task or the flow as failed.
+func TestFlowWorker_execTask_LeavesAParkedTaskWaiting(t *testing.T) {
+	obs.InitObserver(context.Background(), nil, nil, nil)
+
+	q := &writeUpFakeQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	subtask := &lifecycleSubtask{id: 1, open: true}
+	updater := &settleFakeUpdater{mx: &sync.Mutex{}}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: [][]SubtaskWorker{{subtask}}},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+			},
+			TaskID: 5,
+		},
+		updater: updater,
+	}
+
+	fw := &flowWorker{ctx: context.Background()}
+	err := fw.execTask(context.Background(), "test task", "run the task", worker)
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	assert.True(t, worker.IsWaiting(), "execTask must leave the parked task resumable")
+	assert.False(t, worker.IsCompleted(), "execTask must not close a task whose write-up is missing")
+	require.Len(t, q.taskStatus, 1, "execTask must not add another status write")
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[0].WaitingReason)
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusWaiting}, updater.status)
+}
+
+// Report must not relabel a reporter failure as user_input after
+// parkWithoutWriteUp already parked the task as retryable_stop.
+func TestTaskWorker_Report_KeepsTheRetryableWaitingReason(t *testing.T) {
+	t.Parallel()
+
+	q := &writeUpFakeQuerier{}
+	worker := &taskWorker{
+		mx: &sync.RWMutex{},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+				Provider: writeUpFakeProvider{result: &tools.TaskResult{Result: ""}},
+			},
+			TaskID: 5,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+		stc:     waitingQuestions{},
+	}
+
+	err := worker.Report(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrEmptyWriteUp)
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[len(q.taskStatus)-1].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[len(q.taskStatus)-1].WaitingReason,
+		"a reporter failure must not be relabelled as a user question")
+	assert.True(t, worker.IsWaiting())
+	assert.False(t, worker.IsCompleted())
+}
+
+// Finish is a terminal path. Without a write-up it must leave the task open
+// with an audit note rather than finishing a row a reader cannot use.
+func TestTaskWorker_Finish_ParksWhenThereIsNoWriteUp(t *testing.T) {
+	t.Parallel()
+
+	q := &writeUpFakeQuerier{}
+	worker := &taskWorker{
+		mx:      &sync.RWMutex{},
+		stc:     waitingQuestions{},
+		taskCtx: &TaskContext{FlowContext: FlowContext{DB: q, Publisher: &cascadeFakePublisher{}}, TaskID: 5},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	err := worker.Finish(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrWriteUpMissing)
+	require.True(t, q.wrote)
+	assert.True(t, strings.HasPrefix(q.result, writeUpMissingPrefix))
+	require.Len(t, q.taskStatus, 1)
+	assert.Equal(t, database.TaskStatusWaiting, q.taskStatus[0].Status)
+	assert.Equal(t, TaskWaitingRetryableStop, q.taskStatus[0].WaitingReason)
+	assert.True(t, worker.IsWaiting())
+	assert.False(t, worker.IsCompleted())
+}
+
+// Direct database close paths (flow finalization and watchdog reconciliation)
+// must write a result before the status, and must never finish a task whose
+// only result is the missing-write-up audit note.
+func TestCloseStoredTask_BackfillsBeforeClosing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a running task without a write-up is closed as failed", func(t *testing.T) {
+		t.Parallel()
+
+		q := &taskLifecycleQuerier{settleFakeQuerier: settleFakeQuerier{taskState: database.TaskStatusRunning}}
+		closed, err := closeStoredTask(
+			context.Background(), q, database.Task{ID: 5, Status: database.TaskStatusRunning},
+			database.TaskStatusFinished, "",
+		)
+
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(q.result, writeUpMissingPrefix))
+		assert.Contains(t, q.result, "failed without a usable write-up",
+			"the audit note must describe the status the task is actually left in")
+		require.Len(t, q.taskStatus, 1)
+		assert.Equal(t, database.TaskStatusFailed, q.taskStatus[0].Status)
+		assert.Equal(t, database.TaskStatusFailed, closed.Status)
+	})
+
+	t.Run("a created task without a write-up is closed as failed", func(t *testing.T) {
+		t.Parallel()
+
+		q := &taskLifecycleQuerier{settleFakeQuerier: settleFakeQuerier{taskState: database.TaskStatusCreated}}
+		closed, err := closeStoredTask(
+			context.Background(), q, database.Task{ID: 5, Status: database.TaskStatusCreated},
+			database.TaskStatusFinished, "",
+		)
+
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(q.result, writeUpMissingPrefix))
+		assert.Contains(t, q.result, "failed without a usable write-up",
+			"a created task must not be finished with only the audit note")
+		require.Len(t, q.taskStatus, 1)
+		assert.Equal(t, database.TaskStatusFailed, q.taskStatus[0].Status)
+		assert.Equal(t, database.TaskStatusFailed, closed.Status)
+	})
+
+	t.Run("a terminal failed task keeps its status and gets a matching audit note", func(t *testing.T) {
+		t.Parallel()
+
+		q := &taskLifecycleQuerier{settleFakeQuerier: settleFakeQuerier{taskState: database.TaskStatusFailed}}
+		closed, err := closeStoredTask(
+			context.Background(), q, database.Task{ID: 5, Status: database.TaskStatusFailed},
+			database.TaskStatusFinished, "",
+		)
+
+		require.NoError(t, err)
+		assert.Contains(t, q.result, "failed without a usable write-up",
+			"the audit note must match the status the historical row already has")
+		assert.Empty(t, q.taskStatus, "an already terminal task must not have its status rewritten")
+		assert.Equal(t, database.TaskStatusFailed, closed.Status)
+	})
+
+	t.Run("an existing result is preserved", func(t *testing.T) {
+		t.Parallel()
+
+		q := &taskLifecycleQuerier{settleFakeQuerier: settleFakeQuerier{
+			taskState: database.TaskStatusRunning,
+			result:    "existing diagnosis",
+		}}
+		closed, err := closeStoredTask(
+			context.Background(), q, database.Task{ID: 5, Status: database.TaskStatusRunning},
+			database.TaskStatusFinished, "fallback that must not replace the diagnosis",
+		)
+
+		require.NoError(t, err)
+		assert.Equal(t, "existing diagnosis", q.result)
+		require.Len(t, q.taskStatus, 1)
+		assert.Equal(t, database.TaskStatusFinished, q.taskStatus[0].Status)
+		assert.Equal(t, database.TaskStatusFinished, closed.Status)
+	})
+}
+
+// A plan that never drains is a retryable stop in HITL: the task must be
+// waiting so the operator's next input resumes it. Returning the error while
+// leaving the row running makes the next input create a second task.
+func TestTaskWorker_Run_ParksATaskWhosePlanNeverDrains(t *testing.T) {
+	const rounds = providers.TasksNumberLimit * 4
+
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	q.subtasks = []database.Subtask{{ID: 999, TaskID: 5, Status: database.SubtaskStatusCreated}}
+
+	batches := make([][]SubtaskWorker, 0, rounds)
+	for i := 0; i < rounds; i++ {
+		batches = append(batches, []SubtaskWorker{&lifecycleSubtask{id: int64(i + 1), open: true}})
+	}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: batches},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{},
+		}, TaskID: 5},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	err := runLifecycleTask(t, worker)
+
+	require.ErrorContains(t, err, "still has planned subtasks")
+	require.NotEmpty(t, q.taskStatus)
+	last := q.taskStatus[len(q.taskStatus)-1]
+	assert.Equal(t, database.TaskStatusWaiting, last.Status)
+	assert.Equal(t, TaskWaitingRetryableStop, last.WaitingReason,
+		"the next operator input must resume this task rather than create another")
+}
+
+// The same non-draining plan under an autonomous flow must terminate instead
+// of waiting for an operator who does not exist.
+func TestTaskWorker_Run_FailsAnAutonomousTaskWhosePlanNeverDrains(t *testing.T) {
+	const rounds = providers.TasksNumberLimit * 4
+
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis, EffectiveMode: string(mode.Autonomous)}
+	q.subtasks = []database.Subtask{{ID: 999, TaskID: 5, Status: database.SubtaskStatusCreated}}
+
+	batches := make([][]SubtaskWorker, 0, rounds)
+	for i := 0; i < rounds; i++ {
+		batches = append(batches, []SubtaskWorker{&lifecycleSubtask{id: int64(i + 1), open: true}})
+	}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: batches},
+		taskCtx: &TaskContext{
+			FlowContext: FlowContext{
+				DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{},
+				EffectiveMode: string(mode.Autonomous),
+			},
+			TaskID: 5,
+		},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	err := runLifecycleTask(t, worker)
+
+	require.ErrorContains(t, err, "still has planned subtasks")
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFailed, q.taskStatus[len(q.taskStatus)-1].Status,
+		"an autonomous plan that cannot drain must fail, not wait")
+	require.Len(t, q.subtasks, 1)
+	assert.Equal(t, database.SubtaskStatusFailed, q.subtasks[0].Status,
+		"the queued subtask must not stay created under the failed task")
+	assert.NotEmpty(t, q.subtasks[0].Result)
+}
+
+// A plan whose last batch lands exactly on the round cap is complete, not a
+// runaway: the final plan read must see the drained table and let the task
+// publish its result instead of parking or failing it.
+func TestTaskWorker_Run_CompletesAPlanThatEndsOnTheLastRound(t *testing.T) {
+	const rounds = providers.TasksNumberLimit * 4
+
+	q := &taskLifecycleQuerier{}
+	q.flow = database.Flow{ID: 9, FlowType: tools.PlanModeDiagnosis}
+	success := tools.Bool(true)
+
+	batches := make([][]SubtaskWorker, 0, rounds)
+	for i := 0; i < rounds; i++ {
+		batches = append(batches, []SubtaskWorker{&lifecycleSubtask{id: int64(i + 1), open: true}})
+	}
+	worker := &taskWorker{
+		mx:  &sync.RWMutex{},
+		stc: &taskBatchController{batches: batches},
+		taskCtx: &TaskContext{FlowContext: FlowContext{
+			DB: q, FlowID: 9, Publisher: &cascadeFakePublisher{}, MsgLog: &writeUpFakeMsgLog{},
+			Provider: writeUpFakeProvider{result: &tools.TaskResult{Success: &success, Result: "task report"}},
+		}, TaskID: 5},
+		updater: &settleFakeUpdater{mx: &sync.Mutex{}},
+	}
+
+	require.NoError(t, runLifecycleTask(t, worker))
+
+	assert.Equal(t, "task report", q.result, "the task must publish its write-up, not be parked as a runaway plan")
+	require.NotEmpty(t, q.taskStatus)
+	assert.Equal(t, database.TaskStatusFinished, q.taskStatus[len(q.taskStatus)-1].Status)
 }

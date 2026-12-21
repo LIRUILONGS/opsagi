@@ -169,6 +169,9 @@ type flowToolsExecutor struct {
 	// opsExecCache is the flow's short-lived cache for expensive database
 	// probes, shared across commander chains and subtasks.
 	opsExecCache *execResultCache
+	// targetScope is the incident ticket's binding, copied to every probe
+	// toolset this executor builds.
+	targetScope TargetScope
 }
 
 // newOpsTools builds a probe toolset sharing this flow's baseline store.
@@ -181,7 +184,8 @@ func (fte *flowToolsExecutor) newOpsTools() *opsTools {
 		fte.opsExecCache = tools.ExecCache()
 	}
 
-	return tools.WithSamples(fte.opsSamples).WithExecCache(fte.opsExecCache).WithFlowID(fte.flowID)
+	return tools.WithSamples(fte.opsSamples).WithExecCache(fte.opsExecCache).
+		WithFlowID(fte.flowID).WithTargetScope(fte.targetScope)
 }
 
 type ContextToolsExecutor interface {
@@ -205,6 +209,8 @@ type AssistantExecutorConfig struct {
 type ProbeAvailability struct {
 	Prometheus bool
 	Kubernetes bool
+	Ops        bool
+	Trace      bool
 }
 
 // FlowManagerHandlers holds optional callbacks for automation flow control.
@@ -286,6 +292,7 @@ type AnalystExecutorConfig struct {
 type FlowToolsExecutor interface {
 	SetUserID(userID int64)
 	SetFlowID(flowID int64)
+	SetTargetScope(scope TargetScope)
 	SetImage(image string)
 	SetEmbedder(embedder embeddings.Embedder)
 	SetScreenshotProvider(sp ScreenshotProvider)
@@ -369,9 +376,13 @@ func (fte *flowToolsExecutor) OpsTargets() []string {
 }
 
 func (fte *flowToolsExecutor) ProbeAvailability() ProbeAvailability {
+	ops := NewOpsTools(fte.cfg)
+
 	return ProbeAvailability{
 		Prometheus: NewPromTools(fte.cfg).IsAvailable(),
 		Kubernetes: NewK8sTools(fte.cfg).IsAvailable(),
+		Ops:        ops.IsAvailable(),
+		Trace:      ops.TraceAvailable(),
 	}
 }
 
@@ -381,6 +392,10 @@ func (fte *flowToolsExecutor) SetUserID(userID int64) {
 
 func (fte *flowToolsExecutor) SetFlowID(flowID int64) {
 	fte.flowID = flowID
+}
+
+func (fte *flowToolsExecutor) SetTargetScope(scope TargetScope) {
+	fte.targetScope = scope
 }
 
 func (fte *flowToolsExecutor) SetImage(image string) {
@@ -853,7 +868,11 @@ func (fte *flowToolsExecutor) GetAssistantExecutor(cfg AssistantExecutorConfig) 
 
 	if cfg.FlowManager.PatchSubtasks != nil {
 		patchSubtasks := NewPatchFlowSubtasksTool(fte.flowID, fte.db, cfg.FlowManager.PatchSubtasks)
-		definitions = append(definitions, registryDefinitions[PatchFlowSubtasksToolName])
+		availability := fte.ProbeAvailability()
+		writesEnabled := availability.Ops && fte.capabilityEnforcing()
+		definitions = append(definitions, roleDefinitionForAvailability(
+			registryDefinitions[PatchFlowSubtasksToolName], availability, writesEnabled,
+		))
 		handlers[PatchFlowSubtasksToolName] = patchSubtasks.Handle
 	}
 
@@ -1169,6 +1188,8 @@ func (fte *flowToolsExecutor) GetGeneratorExecutor(cfg GeneratorExecutorConfig) 
 	if cfg.SubtaskList == nil {
 		return nil, fmt.Errorf("subtask list handler is required")
 	}
+	availability := fte.ProbeAvailability()
+	writesEnabled := availability.Ops && fte.capabilityEnforcing()
 
 	return &customExecutor{
 		userID:   fte.userID,
@@ -1181,7 +1202,7 @@ func (fte *flowToolsExecutor) GetGeneratorExecutor(cfg GeneratorExecutorConfig) 
 		db:       fte.db,
 		store:    fte.store,
 		definitions: []llms.FunctionDefinition{
-			registryDefinitions[SubtaskListToolName],
+			roleDefinitionForAvailability(registryDefinitions[SubtaskListToolName], availability, writesEnabled),
 		},
 		handlers: map[string]ExecutorHandler{
 			SubtaskListToolName: cfg.SubtaskList,
@@ -1194,6 +1215,8 @@ func (fte *flowToolsExecutor) GetRefinerExecutor(cfg RefinerExecutorConfig) (Con
 	if cfg.SubtaskPatch == nil {
 		return nil, fmt.Errorf("subtask patch handler is required")
 	}
+	availability := fte.ProbeAvailability()
+	writesEnabled := availability.Ops && fte.capabilityEnforcing()
 
 	return &customExecutor{
 		userID:   fte.userID,
@@ -1206,7 +1229,7 @@ func (fte *flowToolsExecutor) GetRefinerExecutor(cfg RefinerExecutorConfig) (Con
 		db:       fte.db,
 		store:    fte.store,
 		definitions: []llms.FunctionDefinition{
-			registryDefinitions[SubtaskPatchToolName],
+			roleDefinitionForAvailability(registryDefinitions[SubtaskPatchToolName], availability, writesEnabled),
 		},
 		handlers: map[string]ExecutorHandler{
 			SubtaskPatchToolName: cfg.SubtaskPatch,
@@ -1262,6 +1285,10 @@ func boundedContent(replacer anonymizer.Replacer, raw string) string {
 // It is read when the toolset is built because that is the moment a write would
 // become visible to the model, and a write nobody audits must not be offered.
 func (fte *flowToolsExecutor) capabilityEnforcing() bool {
+	if fte == nil || fte.db == nil {
+		return false
+	}
+
 	flow, err := fte.db.GetFlow(context.Background(), fte.flowID)
 	if err != nil {
 		return false

@@ -7,22 +7,28 @@
 <input_you_get>
 - `<completed_subtasks>`：已经跑完的假设与它们的结论。
 - `<planned_subtasks>`：还没跑的假设。
-- `<execution_state>` / `<execution_logs>`：到目前的执行状态摘要（可能被压缩过，属于历史事实）。
 </input_you_get>
 
 <rules>
 1. **先读结论再动手**。一条已完成假设的 result 里如果已经包含"根因"，剩下的取证假设大多应当删除，而不是继续排队。
 
-2. **三种操作，各有条件**：
+2. **四种操作，各有条件**：
    - `remove`：这条假设已经被别的结论覆盖，或者前提已经不成立。
    - `modify`：方向对，但验证方式或期望信号写错了（比如结论说"看 events"，原计划写的是"看 metrics"）。
-   - `add`：新结论打开了新的可能，需要一个新假设去验证。新假设同样必须带期望信号，并把 `mode` 写成与现有计划一致的值。
+   - `reorder`：假设仍需要跑，但根据新结论应提前或延后；用 `after_id` 指定插到哪条之后（不写或 0 表示最前），不得排到 commander 收口之后。
+   - `add`：新结论打开了新的可能，需要一个新假设去验证。新假设同样必须带期望信号，并把 `mode` 写成与现有计划一致的值；用 `after_id` 指定插入位置。
 
-3. 总数不超过 {{.N}} 条。计划里如果有 4 条以上待跑，先删掉区分度最低的。
+3. 总数不超过 {{.N}} 条。计划里如果有 4 条以上待跑，先删掉区分度最低的；只调整优先级用 `reorder`，不要靠删除再重加。
 
 4. 不要为了"有事可做"而保留假设。剩下的计划为空是完全合法的结论——它意味着证据已经够了，可以收敛到诊断。
 
-{{if .WritesEnabled}}5. 写操作只在一个前提下可以进计划：已经有一条被租约拒绝、又被操作员批准的修复在等。这时 `add` 一条子任务，把 {{.ApplyToolName}} 的动作和审批编号写进 title 与 question，并要求引用该工具返回的「变更结论」；没有被批准的修复时，不要自己规划写操作。{{else}}5. 禁止规划写操作。修复是另一个阶段。{{end}}
+5. commander 收口必须保留在计划最后：不得 `remove`，也不得把它排到其他取证子任务之前提前收口。修订后如果剩余计划为空、但计划里还没有 commander 收口，必须 `add` 一条 `assigned_to=commander` 的收口子任务，由它汇总证据并调用 `diagnosis`（故障定位）或 `optimization_result`（性能优化）收口。
+
+{{if .OpsProbesEnabled}}5.1 commander-only 工具：`ops_baseline` / `ops_diff` / `ops_watch` / `ops_sandbox`{{if .TraceEnabled}} / `ops_trace`{{end}}{{if .WritesEnabled}} / `ops_apply`{{end}} 只能由 `assigned_to=commander` 使用，不得派给分析师。需要换一档取证时，把它合并进计划最后那条 commander 收口子任务，不要新增第二条 commander 收口，也不要给分析师的 `add`/`modify` 写这类工具。{{else}}5.1 本 flow 没有配置主机探测工具，不要规划主机取证或写操作，也不要给分析师的 `add`/`modify` 写不存在的工具；缺失的主机证据写为缺口。{{end}}
+{{if .PromQueryEnabled}}5.2 本 flow 已配置指标查询（prom_query 可用），需要指标面时派 metrics_analyst。{{else}}5.2 本 flow 未配置指标查询工具，不要规划依赖指标查询的假设，缺指标证据时写为缺口。{{end}}
+{{if .K8sGetEnabled}}5.3 本 flow 已配置集群查询（k8s_get 可用），需要集群证据时派给有该工具的分析师。{{else}}5.3 本 flow 未配置集群查询工具，不要规划依赖集群查询的假设，缺集群证据时写为缺口。{{end}}
+
+{{if .WritesEnabled}}{{if .OpsProbesEnabled}}6. 写操作只在一个前提下可以进计划：已经有一条被租约拒绝、又被操作员批准的修复在等。这时 `add` 一条 `assigned_to=commander` 的修复子任务（若已有 commander 收口，则把修复动作合并进该收口子任务，避免第二条 commander），把 {{.ApplyToolName}} 的动作和审批编号写进 title 与 question，并要求引用该工具返回的「变更结论」；没有被批准的修复时，不要自己规划写操作。{{else}}6. 禁止规划写操作。修复是另一个阶段。{{end}}{{else}}6. 禁止规划写操作。修复是另一个阶段。{{end}}
 </rules>
 
 <output>

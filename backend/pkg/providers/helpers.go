@@ -131,6 +131,36 @@ func repeatingToolResponse(funcName string, repeats int, previous string) string
 		funcName, repeats, previous[:min(len(previous), repeatEchoLimit)])
 }
 
+// repeatingToolExitResponse answers the call that crossed the repetition abort
+// threshold after the chain has been narrowed to its exit tools.
+func repeatingToolExitResponse(funcName string, repeats int, exitTools []string) string {
+	return fmt.Sprintf(
+		"tool call '%s' repeated %d times consecutively, so repeated calls have stopped. "+
+			"现在只能调用收尾工具 %s 给出结论；证据不足时按现有证据给出结论。",
+		funcName, repeats, strings.Join(exitTools, "、"),
+	)
+}
+
+// repeatingToolExitHint tells the model why the chain was narrowed and what it
+// may still call.
+func repeatingToolExitHint(funcName string, repeats int, exitTools []string) string {
+	return fmt.Sprintf(
+		"检测到工具 '%s' 连续 %d 次完全相同的调用，已停止重复执行并进入收尾模式：只能调用收尾工具 %s 给出结论；证据不足时按现有证据给出结论。",
+		funcName, repeats, strings.Join(exitTools, "、"),
+	)
+}
+
+// repeatingToolSkippedResponse closes any remaining tool calls from the same
+// assistant message without executing them, keeping tool_call/tool_response
+// pairing valid for the next model turn.
+func repeatingToolSkippedResponse(funcName string, exitTools []string) string {
+	return fmt.Sprintf(
+		"tool call '%s' was not executed because the agent was narrowed to its exit tools after a repeated call. "+
+			"现在只能调用收尾工具 %s 给出结论。",
+		funcName, strings.Join(exitTools, "、"),
+	)
+}
+
 func (rd *repeatingDetector) clearCallArguments(toolCall *llms.FunctionCall) llms.FunctionCall {
 	var v map[string]any
 	if err := json.Unmarshal([]byte(toolCall.Arguments), &v); err != nil {
@@ -285,7 +315,7 @@ func (fp *flowProvider) ensureChainConsistency(chain []llms.MessageContent) ([]l
 // tries the commander first and that name second.
 var taskChainCandidates = []database.MsgchainType{
 	database.MsgchainTypeCommander,
-	database.MsgchainTypeCommander,
+	database.MsgchainTypeGenerator,
 }
 
 func (fp *flowProvider) getTaskMainChain(ctx context.Context, taskID int64) (database.Msgchain, error) {
@@ -751,7 +781,17 @@ func (fp *flowProvider) prepareExecutionContext(ctx context.Context, taskID, sub
 	if err != nil {
 		return "", wrapErrorEndEvaluatorSpan(ctx, evaluator, "failed to render execution context", err)
 	}
+	if binding := fp.targetBindingContext(ctx); binding != "" {
+		executionContextRaw += "\n\n" + binding
+	}
 
+	// full_execution_context.tmpl is itself a summarization prompt: it opens with
+	// <instructions> and carries every completed subtask result verbatim. Passing
+	// it through unsummarized injects those instructions and tens of kilobytes of
+	// raw evidence into the agent's system prompt, which pushes the chain past the
+	// agent summarizer budget on the first tool turn and forces a compaction call
+	// before every subsequent model call. Always summarize it into the compact
+	// context the agent prompt expects.
 	summarizeHandler := fp.GetSummarizeResultHandler(&taskID, &subtaskID)
 	executionContext, err := summarizeHandler(ctx, executionContextRaw)
 	if err != nil {
@@ -765,6 +805,73 @@ func (fp *flowProvider) prepareExecutionContext(ctx context.Context, taskID, sub
 	)
 
 	return executionContext, nil
+}
+
+// targetBindingContext states the incident's scope in the prompt. The tools
+// enforce the same boundary; telling the model up front stops it from spending
+// calls discovering containers that belong to another incident.
+func (fp *flowProvider) targetBindingContext(ctx context.Context) string {
+	flow, err := fp.db.GetFlow(ctx, fp.flowID)
+	if err != nil {
+		return ""
+	}
+	alert, err := tools.ParseAlertContext(flow.AlertContext)
+	if err != nil {
+		return ""
+	}
+	scope := alert.Scope()
+	if scope.IsEmpty() {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("<target_binding>\n")
+	if scope.IncidentID != "" {
+		fmt.Fprintf(&b, "incident_id: %s\n", scope.IncidentID)
+	}
+	if len(scope.Containers) > 0 {
+		fmt.Fprintf(&b, "target_containers: %s\n", strings.Join(scope.Containers, ", "))
+	} else if scope.IsHostLevel() {
+		b.WriteString("target_containers: none (host-level incident)\n")
+	}
+	if scope.Service != "" {
+		fmt.Fprintf(&b, "service: %s\n", scope.Service)
+	}
+	if scope.Namespace != "" {
+		fmt.Fprintf(&b, "namespace: %s\n", scope.Namespace)
+	}
+	if len(scope.Labels) > 0 {
+		labels := make([]string, 0, len(scope.Labels))
+		for key, value := range scope.Labels {
+			labels = append(labels, key+"="+value)
+		}
+		sort.Strings(labels)
+		fmt.Fprintf(&b, "labels: %s\n", strings.Join(labels, ", "))
+	}
+	if scope.IncidentWindow != "" {
+		fmt.Fprintf(&b, "incident_window: %s\n", scope.IncidentWindow)
+	}
+	if scope.IsHostLevel() {
+		b.WriteString("Evidence rules: this is a host-level incident with no container target. Probe host-wide signals; container logs are supporting context, not target-container evidence. Do not treat another flow's container as the incident target.\n")
+	} else {
+		b.WriteString("Evidence rules: probe only the target containers above. ops_containers all=true is a host inventory, never target evidence. If the target is absent, report target_unavailable instead of substituting another container.\n")
+	}
+	b.WriteString("</target_binding>")
+
+	return b.String()
+}
+
+func (fp *flowProvider) hasTargetScope(ctx context.Context) bool {
+	flow, err := fp.db.GetFlow(ctx, fp.flowID)
+	if err != nil {
+		return false
+	}
+	alert, err := tools.ParseAlertContext(flow.AlertContext)
+	if err != nil {
+		return false
+	}
+
+	return !alert.Scope().IsEmpty()
 }
 
 func (fp *flowProvider) getExecutionContext(ctx context.Context, taskID, subtaskID *int64) (string, error) {

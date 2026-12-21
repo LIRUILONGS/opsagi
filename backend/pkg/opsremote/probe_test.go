@@ -35,7 +35,8 @@ func TestSystemCommand_SamplesEveryCPUNotOnlyTheAggregate(t *testing.T) {
 func TestContainersCommand_KeepsStderrAndStateError(t *testing.T) {
 	t.Parallel()
 
-	for _, want := range []string{"docker ps -aq", "2>\"$err\"", "State.Error", "docker inspect"} {
+	for _, want := range []string{"docker ps -aq", "2>\"$err\"", "State.Error", "docker inspect",
+		"HostConfig.LogConfig.Type", "LogPath"} {
 		if !strings.Contains(containersCommand, want) {
 			t.Errorf("container probe does not carry %q: %s", want, containersCommand)
 		}

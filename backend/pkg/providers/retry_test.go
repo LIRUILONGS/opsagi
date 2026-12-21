@@ -73,6 +73,7 @@ func TestRetry_RetryTransient_AsksAgainOnlyAfterATransientFailure(t *testing.T) 
 	timeout := errors.New("API returned unexpected status code: 504: gateway timeout")
 	rejected := errors.New("API returned unexpected status code: 400: bad request")
 	cancelled := fmt.Errorf("request aborted: %w", context.Canceled)
+	deadline := fmt.Errorf("request exhausted its deadline: %w", context.DeadlineExceeded)
 	filtered := llms.NewError(llms.ErrCodeContentFilter, "googleai", "prompt blocked")
 
 	tests := []struct {
@@ -92,12 +93,26 @@ func TestRetry_RetryTransient_AsksAgainOnlyAfterATransientFailure(t *testing.T) 
 			wantCalls: 2,
 		},
 		{
-			name:      "a failure that persists gives up after three attempts, waiting between them",
+			name:      "a failure that persists gives up after five attempts, waiting between them",
 			delay:     100 * time.Millisecond,
 			errs:      []error{timeout},
-			wantCalls: 3,
+			wantCalls: 5,
 			wantIs:    timeout,
-			wantMsg:   "gave up after 3 attempts",
+			wantMsg:   "gave up after 5 attempts",
+		},
+		{
+			name:      "a deadline the call reports is not asked again while the context lives",
+			delay:     2 * time.Second,
+			errs:      []error{deadline},
+			wantCalls: 1,
+			wantIs:    context.DeadlineExceeded,
+		},
+		{
+			name:      "a gateway timeout status is transient and asked again",
+			delay:     50 * time.Millisecond,
+			errs:      []error{timeout, nil},
+			want:      "ok",
+			wantCalls: 2,
 		},
 		{
 			name:      "a rejected request is not asked again",
@@ -153,6 +168,84 @@ func TestRetry_RetryTransient_AsksAgainOnlyAfterATransientFailure(t *testing.T) 
 				"nothing is left to wait for after the last attempt")
 		})
 	}
+}
+
+func TestRetry_RetryTransient_UsesCappedExponentialBackoff(t *testing.T) {
+	t.Parallel()
+
+	const base = 5 * time.Second
+	want := []time.Duration{
+		5 * time.Second,
+		15 * time.Second,
+		45 * time.Second,
+		90 * time.Second,
+		150 * time.Second,
+		150 * time.Second,
+	}
+
+	for attempt, expected := range want {
+		assert.Equal(t, expected, retryBackoffDelay(base, attempt+1),
+			"attempt %d backoff", attempt+1)
+	}
+}
+
+// A deadline that has already passed ends the loop at once, and a done caller
+// context keeps deciding which error the caller sees.
+func TestRetry_RetryTransient_DeadlineThatHasPassedKeepsContextSemantics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an expired context deadline wins over the call error", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+
+		var calls int
+		_, err := retryTransient(ctx, time.Second, func() (string, error) {
+			calls++
+			<-ctx.Done()
+
+			return "", fmt.Errorf("provider call: %w", context.DeadlineExceeded)
+		})
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("a cancelled context wins over a deadline reported by the call", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		var calls int
+		_, err := retryTransient(ctx, time.Second, func() (string, error) {
+			calls++
+
+			return "", fmt.Errorf("provider call: %w", context.DeadlineExceeded)
+		})
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("an expired context deadline still wins over a transient call error", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		<-ctx.Done()
+
+		var calls int
+		_, err := retryTransient(ctx, time.Second, func() (string, error) {
+			calls++
+
+			return "", errors.New("API returned unexpected status code: 502: bad gateway")
+		})
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, 1, calls, "expired contexts must not ask again")
+	})
 }
 
 type retryCallExProvider struct {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"opsagi/pkg/database"
 	"opsagi/pkg/graph/subscriptions"
@@ -192,50 +193,88 @@ func (fc *flowController) finishFlowWork(
 		return fmt.Errorf("failed to get tasks of flow %d: %w", flowID, err)
 	}
 
+	var cleanupErrs []error
 	for _, task := range tasks {
 		subtasks, err := fc.db.GetTaskSubtasks(ctx, task.ID)
 		if err != nil {
-			return fmt.Errorf("failed to get subtasks of task %d: %w", task.ID, err)
-		}
-
-		hasFinishedSubtasks := false
-		for _, subtask := range subtasks {
-			if subtask.Status == database.SubtaskStatusFinished || subtask.Status == database.SubtaskStatusFailed {
-				continue
-			}
-
-			if _, err := fc.db.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
-				Status: targetSubtask,
-				ID:     subtask.ID,
-			}); err != nil {
-				return fmt.Errorf("failed to finish subtask %d: %w", subtask.ID, err)
-			}
-			hasFinishedSubtasks = true
-		}
-
-		isTaskClosed := task.Status == database.TaskStatusFinished || task.Status == database.TaskStatusFailed
-		if isTaskClosed && !hasFinishedSubtasks {
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("failed to get subtasks of task %d: %w", task.ID, err))
 			continue
 		}
 
-		updated := task
-		if !isTaskClosed {
-			updated, err = fc.db.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
-				Status: targetTask,
-				ID:     task.ID,
-			})
-			if err != nil {
-				return fmt.Errorf("failed to finish task %d: %w", task.ID, err)
+		hasFinishedSubtasks := false
+		taskCleanupFailed := false
+		for _, subtask := range subtasks {
+			if terminalSubtaskStatus(subtask.Status) {
+				if strings.TrimSpace(subtask.Result) != "" {
+					continue
+				}
+				// Historical rows can be terminal with an empty result from a
+				// build that predates the invariant. Backfill the result without
+				// rewriting the status; closeStoredSubtask re-reads the row first.
+				if _, err := closeStoredSubtask(
+					ctx, fc.db, subtask, subtask.Status, terminalSubtaskFallback(subtask.ID, subtask.Status),
+				); err != nil {
+					cleanupErrs = append(cleanupErrs, fmt.Errorf("failed to backfill subtask %d: %w", subtask.ID, err))
+					taskCleanupFailed = true
+				} else {
+					hasFinishedSubtasks = true
+				}
+
+				continue
 			}
+
+			missingResult := fmt.Sprintf(
+				"Subtask %d was closed as finished because flow %d was finalized before this subtask produced a result. Its evidence remains in the agent message chain.",
+				subtask.ID, flow.ID,
+			)
+			if targetSubtask == database.SubtaskStatusFailed {
+				missingResult = fmt.Sprintf(
+					"Subtask %d was closed as failed because flow %d failed before this subtask produced a result. Its evidence remains in the agent message chain.",
+					subtask.ID, flow.ID,
+				)
+			}
+			if _, err := closeStoredSubtask(ctx, fc.db, subtask, targetSubtask, missingResult); err != nil {
+				cleanupErrs = append(cleanupErrs, fmt.Errorf("failed to finish subtask %d: %w", subtask.ID, err))
+				taskCleanupFailed = true
+
+				continue
+			}
+			hasFinishedSubtasks = true
+		}
+		if taskCleanupFailed {
+			continue
+		}
+
+		// closeStoredTask reads the latest row, writes a result before a status,
+		// preserves any existing result, and keeps an already-terminal status.
+		// It therefore covers both open tasks and legacy terminal rows whose
+		// result is empty, so a published terminal task always has something to
+		// read.
+		updated, err := closeStoredTask(ctx, fc.db, task, targetTask, "")
+		if err != nil {
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("failed to record a result for task %d: %w", task.ID, err))
+
+			continue
+		}
+		if updated.ID == 0 {
+			continue
+		}
+
+		isTaskClosed := terminalTaskStatus(updated.Status)
+		taskChanged := updated.Status != task.Status || updated.Result != task.Result
+		if isTaskClosed && !hasFinishedSubtasks && !taskChanged {
+			continue
 		}
 
 		finishedSubtasks, err := fc.db.GetTaskSubtasks(ctx, task.ID)
 		if err != nil {
-			return fmt.Errorf("failed to get subtasks of task %d: %w", task.ID, err)
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("failed to get subtasks of task %d: %w", task.ID, err))
+
+			continue
 		}
 
 		publisher.TaskUpdated(ctx, updated, finishedSubtasks)
 	}
 
-	return nil
+	return errors.Join(cleanupErrs...)
 }

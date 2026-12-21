@@ -469,7 +469,7 @@ type ComplexityRoot struct {
 		CreateAPIToken          func(childComplexity int, input model.CreateAPITokenInput) int
 		CreateAssistant         func(childComplexity int, flowID int64, modelProvider string, input string, resourceIds []int64) int
 		CreateCredential        func(childComplexity int, input model.CredentialCreateInput) int
-		CreateFlow              func(childComplexity int, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64) int
+		CreateFlow              func(childComplexity int, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64, alertContext map[string]interface{}) int
 		CreateFlowTemplate      func(childComplexity int, input model.CreateFlowTemplateInput) int
 		CreateKnowledgeDocument func(childComplexity int, input model.CreateKnowledgeDocumentInput) int
 		CreatePrompt            func(childComplexity int, typeArg model.PromptType, template string) int
@@ -896,7 +896,7 @@ type ComplexityRoot struct {
 }
 
 type MutationResolver interface {
-	CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64) (*model.Flow, error)
+	CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64, alertContext map[string]interface{}) (*model.Flow, error)
 	PutUserInput(ctx context.Context, flowID int64, input string, modelProvider *string, resourceIds []int64) (model.ResultType, error)
 	StopFlow(ctx context.Context, flowID int64) (model.ResultType, error)
 	DecideCapabilityRequest(ctx context.Context, requestID int64, approve bool) (*model.CapabilityRequest, error)
@@ -3112,7 +3112,7 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 			return 0, false
 		}
 
-		return e.complexity.Mutation.CreateFlow(childComplexity, args["modelProvider"].(string), args["input"].(string), args["flowType"].(*model.FlowType), args["capabilityMode"].(*model.CapabilityMode), args["mode"].(*model.FlowMode), args["allowModeDowngrade"].(*bool), args["resourceIds"].([]int64)), true
+		return e.complexity.Mutation.CreateFlow(childComplexity, args["modelProvider"].(string), args["input"].(string), args["flowType"].(*model.FlowType), args["capabilityMode"].(*model.CapabilityMode), args["mode"].(*model.FlowMode), args["allowModeDowngrade"].(*bool), args["resourceIds"].([]int64), args["alertContext"].(map[string]interface{})), true
 
 	case "Mutation.createFlowTemplate":
 		if e.complexity.Mutation.CreateFlowTemplate == nil {
@@ -6358,6 +6358,11 @@ func (ec *executionContext) field_Mutation_createFlow_args(ctx context.Context, 
 		return nil, err
 	}
 	args["resourceIds"] = arg6
+	arg7, err := ec.field_Mutation_createFlow_argsAlertContext(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["alertContext"] = arg7
 	return args, nil
 }
 func (ec *executionContext) field_Mutation_createFlow_argsModelProvider(
@@ -6511,6 +6516,28 @@ func (ec *executionContext) field_Mutation_createFlow_argsResourceIds(
 	}
 
 	var zeroVal []int64
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_createFlow_argsAlertContext(
+	ctx context.Context,
+	rawArgs map[string]interface{},
+) (map[string]interface{}, error) {
+	// We won't call the directive if the argument is null.
+	// Set call_argument_directives_with_null to true to call directives
+	// even if the argument is null.
+	_, ok := rawArgs["alertContext"]
+	if !ok {
+		var zeroVal map[string]interface{}
+		return zeroVal, nil
+	}
+
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("alertContext"))
+	if tmp, ok := rawArgs["alertContext"]; ok {
+		return ec.unmarshalOJSON2map(ctx, tmp)
+	}
+
+	var zeroVal map[string]interface{}
 	return zeroVal, nil
 }
 
@@ -23337,7 +23364,7 @@ func (ec *executionContext) _Mutation_createFlow(ctx context.Context, field grap
 	}()
 	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (interface{}, error) {
 		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Mutation().CreateFlow(rctx, fc.Args["modelProvider"].(string), fc.Args["input"].(string), fc.Args["flowType"].(*model.FlowType), fc.Args["capabilityMode"].(*model.CapabilityMode), fc.Args["mode"].(*model.FlowMode), fc.Args["allowModeDowngrade"].(*bool), fc.Args["resourceIds"].([]int64))
+		return ec.resolvers.Mutation().CreateFlow(rctx, fc.Args["modelProvider"].(string), fc.Args["input"].(string), fc.Args["flowType"].(*model.FlowType), fc.Args["capabilityMode"].(*model.CapabilityMode), fc.Args["mode"].(*model.FlowMode), fc.Args["allowModeDowngrade"].(*bool), fc.Args["resourceIds"].([]int64), fc.Args["alertContext"].(map[string]interface{}))
 	})
 	if err != nil {
 		ec.Error(ctx, err)
@@ -54214,6 +54241,22 @@ func (ec *executionContext) marshalOInt2ᚖint(ctx context.Context, sel ast.Sele
 		return graphql.Null
 	}
 	res := graphql.MarshalInt(*v)
+	return res
+}
+
+func (ec *executionContext) unmarshalOJSON2map(ctx context.Context, v interface{}) (map[string]interface{}, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := graphql.UnmarshalMap(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOJSON2map(ctx context.Context, sel ast.SelectionSet, v map[string]interface{}) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	res := graphql.MarshalMap(v)
 	return res
 }
 

@@ -296,10 +296,11 @@ func CreateDummyTemplateData() map[string]any {
 		"Schema": "Test schema",
 
 		// Tool call fixer variables
-		"ToolCallName":   "test_tool_call",
-		"ToolCallArgs":   `{"param1": "value1", "param2": "value2"}`,
-		"ToolCallSchema": `{"type": "object", "properties": {"param1": {"type": "string"}, "param2": {"type": "string"}}}`,
-		"ToolCallError":  "Test tool call error: invalid argument format",
+		"ToolCallName":     "test_tool_call",
+		"ToolCallArgs":     `{"param1": "value1", "param2": "value2"}`,
+		"ToolCallSchema":   `{"type": "object", "properties": {"param1": {"type": "string"}, "param2": {"type": "string"}}}`,
+		"ToolCallError":    "Test tool call error: invalid argument format",
+		"ToolCallEvidence": "test tool evidence: param1=value1, param2=value2",
 
 		// Tool call ID collector variables
 		"RandomContext": "Test random context",

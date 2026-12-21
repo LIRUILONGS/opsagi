@@ -1,11 +1,15 @@
 package providers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"opsagi/pkg/database"
+	"opsagi/pkg/providers/provider"
+	"opsagi/pkg/providers/tester/mock"
 	"opsagi/pkg/templates"
 	"opsagi/pkg/tools"
 
@@ -522,4 +526,67 @@ func TestHelpers_ToolCallIDTemplateOrDefault_NeverYieldsAnEmptyTemplate(t *testi
 			assert.NotEmpty(t, templates.GenerateFromPattern(got, tools.TriageToolName), "the template must yield an ID")
 		})
 	}
+}
+
+type executionContextQuerier struct {
+	database.Querier
+
+	tasks    []database.Task
+	subtasks []database.Subtask
+	created  int
+}
+
+func (q *executionContextQuerier) GetFlowTasks(context.Context, int64) ([]database.Task, error) {
+	return q.tasks, nil
+}
+
+func (q *executionContextQuerier) GetFlowSubtasks(context.Context, int64) ([]database.Subtask, error) {
+	return q.subtasks, nil
+}
+
+func (q *executionContextQuerier) GetFlow(context.Context, int64) (database.Flow, error) {
+	return database.Flow{}, nil
+}
+
+func (q *executionContextQuerier) CreateMsgChain(
+	context.Context, database.CreateMsgChainParams,
+) (database.Msgchain, error) {
+	q.created++
+
+	return database.Msgchain{ID: 1}, nil
+}
+
+// full_execution_context.tmpl is itself the summarizer prompt. Passing it raw
+// into the agent prompt injected tens of kilobytes of <instructions> and raw
+// subtask results, which made the agent chain exceed its summarizer budget on
+// the first tool turn and compact before every model call (k8 regression).
+func TestHelpers_PrepareExecutionContext_SummarizesBeforeInjectingIntoTheAgentPrompt(t *testing.T) {
+	prv := &summarizerBudgetProvider{
+		Provider: mock.NewProvider(provider.ProviderOpenAI, "openai", "gpt-5.6-sol"),
+		content:  "compact execution summary",
+	}
+	db := &executionContextQuerier{
+		tasks: []database.Task{{ID: 7, Title: "Investigate the alert", Status: database.TaskStatusRunning}},
+		subtasks: []database.Subtask{
+			{
+				ID: 11, TaskID: 7, Title: "Check logs", Status: database.SubtaskStatusFinished,
+				Result: strings.Repeat("log evidence line ", 2000),
+			},
+			{ID: 12, TaskID: 7, Title: "Conclude", Status: database.SubtaskStatusRunning},
+		},
+	}
+	fp := newFlowProvider()
+	fp.flowID = 3
+	fp.db = db
+	fp.Provider = prv
+	fp.prompter = templates.NewDefaultPrompter()
+	fp.language = "English"
+
+	got, err := fp.prepareExecutionContext(context.Background(), 7, 12)
+
+	require.NoError(t, err)
+	assert.Equal(t, "compact execution summary", got,
+		"the raw summarization prompt must never be injected into the agent system prompt")
+	assert.Equal(t, 1, db.created, "the execution context must still go through the summarizer")
+	assert.Equal(t, 1, prv.calls)
 }

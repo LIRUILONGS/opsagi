@@ -3,7 +3,9 @@
   下面是本次要处理的告警。把它拆成几条可验证的假设，用 subtask_list 提交。
   子任务是一条一条执行的，所以计划越长，这次事故等结论的时间越久。**三到五条**，每条可以包含多次取证：同一台主机、同一类证据的合成一条，别把一个"面"拆成三步。先给能定位问题的 3–5 条，剩下的等 refiner 拿到证据后再补。
   如果 known_subtasks 里有已完成的条目，先读它们的 result：已经证实的事实不要重复验证，已经被证伪的方向不要重复投入。
-  主机资源类故障（CPU、内存、IO、网络异常，但一时指不出是哪个服务）不要从"翻日志"开始：第一条子任务就是"探测取证档位"——用 ops_sandbox 摸清内核版本、PSI 压力与 perf_event_paranoid，并说明这次能用哪一档取证；工具表里有 ops_trace 时，内核层直接用它，不必先找宿主机的 bpftrace。有明确报错来源的（某个服务在报错、某次发布之后开始）不必探测，直接顺那条线索查。
+  {{if .OpsProbesEnabled}}主机资源类故障（CPU、内存、IO、网络异常，但一时指不出是哪个服务）不要从"翻日志"开始：`ops_sandbox`、{{if .TraceEnabled}}`ops_trace`、{{end}}`ops_baseline`、`ops_diff`、`ops_watch`{{if .WritesEnabled}}、`ops_apply`{{end}} 都是 commander-only 工具，不得派给任何分析师。需要"探测取证档位"（用 `ops_sandbox` 摸清内核版本、PSI 压力与 perf_event_paranoid）{{if .TraceEnabled}}或需要内核层 `ops_trace`{{end}}时，把这些取证要求合并进最后一条 `assigned_to=commander` 的收口子任务，由 commander 执行后再结合其他子任务收口；不要为它额外新建第二条 commander 子任务。有明确报错来源的（某个服务在报错、某次发布之后开始）不必探测，直接顺那条线索查。{{else}}本 flow 没有配置主机探测工具，不要规划主机取证或写操作；缺失的主机证据写为缺口，只使用已配置的旁路工具或已有上下文。{{end}}
+  {{if .PromQueryEnabled}}需要指标序列时，可把查询要求交给 `metrics_analyst`（`prom_query` 已配置）。{{else}}本 flow 未配置指标查询工具，不要规划依赖指标查询的子任务，缺指标证据时写为缺口。{{end}}
+  {{if .K8sGetEnabled}}需要集群状态或事件时，可派给持有 `k8s_get` 的分析师。{{else}}本 flow 未配置集群查询工具，不要规划依赖集群查询的子任务，缺集群证据时写为缺口。{{end}}
   </instruction>
 
   <alert>

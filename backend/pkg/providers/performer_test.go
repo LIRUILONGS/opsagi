@@ -38,6 +38,110 @@ import (
 // performerNotFound is the start of the executor's answer to a call of a tool that does not exist.
 const performerNotFound = "function 'execute_task_and_return_summary' not found in available tools list"
 
+func TestProviders_SubtaskRoleChainType_MapsEveryRoleToItsOwnChain(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		role string
+		want database.MsgchainType
+	}{
+		{tools.CommanderRoleName, database.MsgchainTypeCommander},
+		{tools.TriageToolName, database.MsgchainTypeTriage},
+		{tools.LogAnalystToolName, database.MsgchainTypeLogAnalyst},
+		{tools.MetricsAnalystToolName, database.MsgchainTypeMetricsAnalyst},
+		{tools.ChangeAnalystToolName, database.MsgchainTypeChangeAnalyst},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.role, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := subtaskRoleChainType(tc.role)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, got)
+
+			promptType, ok := subtaskRolePromptType(tc.role)
+			require.True(t, ok, "every runnable role needs a prompt")
+			assert.NotEmpty(t, promptType)
+		})
+	}
+
+	if _, ok := subtaskRoleChainType("wizard"); ok {
+		t.Fatal("an unknown role must not resolve to a chain")
+	}
+	if _, err := normalizeSubtaskRole(context.Background(), "wizard"); err == nil {
+		t.Fatal("an unknown role must not silently fall back to commander")
+	}
+	if _, err := normalizeSubtaskRole(context.Background(), ""); err == nil {
+		t.Fatal("an empty role must not silently fall back to commander")
+	}
+}
+
+func TestProviders_RenderAnalystSubtaskPrompt_CarriesTheEngagement(t *testing.T) {
+	t.Parallel()
+
+	fp := newFlowProvider()
+	fp.prompter = templates.NewDefaultPrompter()
+	fp.language = "English"
+
+	prompt, err := fp.renderAnalystSubtaskPrompt(
+		tools.LogAnalystToolName,
+		database.Subtask{
+			Title:       "Inspect the checkout service",
+			Description: "unique-description-needle",
+		},
+		"unique-context-needle",
+	)
+
+	require.NoError(t, err)
+	assert.Contains(t, prompt, "Inspect the checkout service")
+	assert.Contains(t, prompt, "unique-description-needle")
+	assert.Contains(t, prompt, "unique-context-needle")
+	assert.Contains(t, prompt, "日志分析员", "an analyst subtask must not start from the commander prompt")
+}
+
+type rolePerformQuerier struct {
+	database.Querier
+	role string
+}
+
+func (q *rolePerformQuerier) GetSubtask(ctx context.Context, id int64) (database.Subtask, error) {
+	return database.Subtask{ID: id, AssignedRole: q.role}, nil
+}
+
+func (q *rolePerformQuerier) GetMsgChain(ctx context.Context, id int64) (database.Msgchain, error) {
+	return database.Msgchain{}, errors.New("chain missing")
+}
+
+func TestProviders_PerformAgentChain_DispatchesByAssignedRole(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		role string
+		want string
+	}{
+		{"an analyst runs its own chain", tools.LogAnalystToolName, "failed to get analyst msg chain"},
+		{"commander keeps the commander chain", tools.CommanderRoleName, "failed to get commander msg chain"},
+		{"an unknown role is refused", "wizard", "invalid assigned role"},
+		{"an empty role is refused", "", "invalid assigned role"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fp := newFlowProvider()
+			fp.db = &rolePerformQuerier{role: tc.role}
+			fp.flowID = 7
+			fp.Provider = mock.NewProvider(provider.ProviderOpenAI, "openai", "role-test-model")
+
+			result, err := fp.PerformAgentChain(context.Background(), 5, 9, 33)
+
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, PerformResultError, result)
+		})
+	}
+}
+
 func TestPerformer_CorrectorFailure_ReportsTheToolErrorUnlessTheFlowStopped(t *testing.T) {
 	toolErr := errors.New("exit status 2: no such option --frobnicate")
 	expired, cancelExpired := context.WithDeadline(context.Background(), time.Unix(0, 0))
@@ -377,6 +481,7 @@ func TestPerformer_PerformReflector_ChargesTheAgentThatAnswered(t *testing.T) {
 		"run the scan",
 		"I am not sure which tool to call.",
 		"",
+		agentChainDuration(pconfig.OptionsTypeSimple),
 		1,
 	)
 	require.NoError(t, err)
@@ -391,7 +496,8 @@ func TestPerformer_PerformReflector_ChargesTheAgentThatAnswered(t *testing.T) {
 type performerToolListExecutor struct {
 	tools.ContextToolsExecutor
 
-	toolset []string
+	toolset  []string
+	barriers []string
 }
 
 func (e performerToolListExecutor) Tools() []llms.Tool {
@@ -403,20 +509,46 @@ func (e performerToolListExecutor) Tools() []llms.Tool {
 	return tools
 }
 
+func (e performerToolListExecutor) IsBarrierFunction(name string) bool {
+	return slices.Contains(e.barriers, name)
+}
+
+func (e performerToolListExecutor) GetBarrierToolNames() []string { return e.barriers }
+
 func TestFlowProvider_chainsToAnExit_NoticesTheToolThatEndsTheWork(t *testing.T) {
 	tests := []struct {
-		name    string
-		toolset []string
-		want    bool
+		name     string
+		toolset  []string
+		barriers []string
+		want     bool
 	}{
-		{name: "an agent that was handed its exit", toolset: []string{tools.OpsExecToolName, tools.DiagnosisToolName}, want: true},
+		{
+			name:     "an agent whose executor marks its diagnosis tool as the exit",
+			toolset:  []string{tools.OpsExecToolName, tools.DiagnosisToolName},
+			barriers: []string{tools.DiagnosisToolName},
+			want:     true,
+		},
+		{
+			name:     "an analyst whose executor marks its finding tool as the exit",
+			toolset:  []string{tools.OpsExecToolName, tools.ChangeFindingToolName},
+			barriers: []string{tools.ChangeFindingToolName},
+			want:     true,
+		},
+		{
+			name:     "an executor barrier that is not in the agent's tool list",
+			toolset:  []string{tools.OpsExecToolName},
+			barriers: []string{tools.DiagnosisToolName},
+		},
 		{name: "an agent that only gathers evidence", toolset: []string{tools.OpsExecToolName, tools.OpsBaselineToolName}},
 		{name: "an agent with no tools at all"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, chainsToAnExit(performerToolListExecutor{toolset: tt.toolset}))
+			assert.Equal(t, tt.want, chainsToAnExit(performerToolListExecutor{
+				toolset:  tt.toolset,
+				barriers: tt.barriers,
+			}))
 		})
 	}
 }
@@ -533,7 +665,8 @@ func TestPerformer_OnlyModelFailuresAreMarkedAsOptionalRefinerFailures(t *testin
 		fp.Provider = &performerFailingProvider{err: refusal}
 
 		_, err := fp.performReflector(context.Background(), pconfig.OptionsTypeRefiner, 42,
-			nil, nil, nil, oneToolExecutor{}, "revise the plan", "still no tool call", "", maxReflectorCallsPerChain+1)
+			nil, nil, nil, oneToolExecutor{}, "revise the plan", "still no tool call", "",
+			agentChainDuration(pconfig.OptionsTypeRefiner), maxReflectorCallsPerChain+1)
 
 		assert.ErrorIs(t, err, ErrAgentModelCall)
 	})
@@ -547,7 +680,8 @@ func TestPerformer_OnlyModelFailuresAreMarkedAsOptionalRefinerFailures(t *testin
 		_, err := fp.performReflector(context.Background(), pconfig.OptionsTypeRefiner, 42,
 			nil, nil,
 			[]llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "revise the plan")},
-			oneToolExecutor{}, "revise the plan", "choose a tool", "", 1)
+			oneToolExecutor{}, "revise the plan", "choose a tool", "",
+			agentChainDuration(pconfig.OptionsTypeRefiner), 1)
 
 		require.ErrorIs(t, err, storageFailure)
 		assert.NotErrorIs(t, err, ErrAgentModelCall,
@@ -555,17 +689,20 @@ func TestPerformer_OnlyModelFailuresAreMarkedAsOptionalRefinerFailures(t *testin
 	})
 }
 
-func TestPerformer_AnEmptyGeneratorPlanMustBeExplicit(t *testing.T) {
+func TestPerformer_AnEmptyGeneratorPlanFallsBackToCommander(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		args    string
-		wantErr bool
+		name        string
+		args        string
+		wantErr     bool
+		wantMessage string
 	}{
-		{"an explicit empty plan", `{"subtasks":[],"message":"one step"}`, false},
-		{"a quoted empty plan", `{"subtasks":"[]","message":"one step"}`, false},
-		{"a missing plan", `{"message":"one step"}`, true},
-		{"a null plan", `{"subtasks":null,"message":"one step"}`, true},
-		{"malformed arguments", `{`, true},
+		{"an explicit empty plan", `{"subtasks":[],"message":"one step"}`, false, "one step"},
+		{"a quoted empty plan", `{"subtasks":"[]","message":"one step"}`, false, "one step"},
+		{"a missing plan", `{}`, false, ""},
+		{"a missing plan with a message", `{"message":"no decomposition needed"}`, false, "no decomposition needed"},
+		{"a null plan", `{"subtasks":null,"message":"one step"}`, false, "one step"},
+		{"malformed arguments", `{`, true, ""},
+		{"a plan of the wrong type", `{"subtasks":"not-an-array"}`, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			list, err := decodeGeneratorSubtaskList(json.RawMessage(tc.args))
@@ -574,8 +711,9 @@ func TestPerformer_AnEmptyGeneratorPlanMustBeExplicit(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.NotNil(t, list.Subtasks, "only an actual empty array may become an executable fallback")
+			assert.NotNil(t, list.Subtasks, "an empty plan must be executable by the commander fallback")
 			assert.Empty(t, list.Subtasks)
+			assert.Equal(t, tc.wantMessage, list.Message)
 		})
 	}
 }
@@ -714,6 +852,7 @@ func TestPerformer_ExecToolCall_AnswersARepeatWithWhatTheToolSaidUntilItAborts(t
 
 	_, err := call()
 	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrRepeatingToolCall)
 	assert.Contains(t, err.Error(), "repeated 7 times consecutively, aborting chain")
 }
 
@@ -787,6 +926,8 @@ func (oneToolExecutor) GetBarrierToolNames() []string { return []string{"report"
 
 func (oneToolExecutor) GetBarrierTools() []tools.FunctionInfo { return nil }
 
+func (oneToolExecutor) IsBarrierFunction(name string) bool { return name == "report" }
+
 // performerLocalRefusal ends performAgentChain at its first agent call: isLocalRefusal stops the retries.
 var performerLocalRefusal = &reasoning.ErrReasoningOffUnsupported{Model: "small-model"}
 
@@ -845,6 +986,8 @@ type performerSchemaExecutor struct {
 }
 
 func (e performerSchemaExecutor) Tools() []llms.Tool { return e.schemas }
+
+func (e performerSchemaExecutor) IsBarrierFunction(string) bool { return false }
 
 func TestPerformer_PerformAgentChain_CompactsAChainItsToolSchemasPushOutOfTheWindow(t *testing.T) {
 	const chainBytes = 24016

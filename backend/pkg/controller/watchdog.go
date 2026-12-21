@@ -59,20 +59,27 @@ type watchTarget struct {
 	explained   bool
 }
 
-// flowWatchdog replays flows that stopped on a transient upstream failure.
+// flowWatchdog runs lifecycle housekeeping and replays flows that stopped on a
+// transient upstream failure when auto-resume is enabled.
 type flowWatchdog struct {
-	fc       *flowController
-	mu       sync.Mutex
-	targets  map[int64]*watchTarget
-	now      func() time.Time
-	resumeTo func(context.Context, database.Flow, *database.Task) error
+	fc           *flowController
+	mu           sync.Mutex
+	targets      map[int64]*watchTarget
+	now          func() time.Time
+	createdLease time.Duration
+	// scanInterval is the housekeeping cadence; tests shorten it so a real Run
+	// can prove the loop is alive without waiting the production 30 seconds.
+	scanInterval time.Duration
+	resumeTo     func(context.Context, database.Flow, *database.Task) error
 }
 
 func newFlowWatchdog(fc *flowController) *flowWatchdog {
 	w := &flowWatchdog{
-		fc:      fc,
-		targets: make(map[int64]*watchTarget),
-		now:     time.Now,
+		fc:           fc,
+		targets:      make(map[int64]*watchTarget),
+		now:          time.Now,
+		createdLease: flowCreatedLease(),
+		scanInterval: watchdogScanInterval,
 	}
 	w.resumeTo = w.resume
 
@@ -82,7 +89,12 @@ func newFlowWatchdog(fc *flowController) *flowWatchdog {
 // Run scans until ctx is cancelled. Each scan is bounded by its own timeout so a
 // stuck database cannot pin the loop and stop it from noticing a later flow.
 func (w *flowWatchdog) Run(ctx context.Context) {
-	ticker := time.NewTicker(watchdogScanInterval)
+	interval := w.scanInterval
+	if interval <= 0 {
+		interval = watchdogScanInterval
+	}
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -121,6 +133,12 @@ func (w *flowWatchdog) scan(ctx context.Context) {
 		case database.FlowStatusFailed:
 			w.reconcileTerminal(ctx, flow)
 			w.consider(ctx, flow)
+		case database.FlowStatusCreated:
+			if w.shouldReclaimCreated(ctx, flow) {
+				w.reclaimCreated(ctx, flow)
+				continue
+			}
+			w.forgetFlow(flow.ID)
 		case database.FlowStatusWaiting:
 			if w.shouldExpireWaiting(flow) {
 				w.expireWaiting(ctx, flow)
@@ -139,6 +157,105 @@ func (w *flowWatchdog) scan(ctx context.Context) {
 	}
 
 	w.forgetFlowsNotIn(flows)
+}
+
+// shouldReclaimCreated reports whether a created flow is an orphan the process
+// cannot finish preparing. The checks are deliberately conservative: a live
+// preparation has an entry in memory and is skipped even when its row is old;
+// a row with any task or any message log is left for the ordinary lifecycle.
+// Only a created row that has outlived its lease with no activity at all is
+// reclaimed.
+func (w *flowWatchdog) shouldReclaimCreated(ctx context.Context, flow database.Flow) bool {
+	if w.residentEntry(flow.ID) {
+		return false
+	}
+
+	age := w.createdAge(flow)
+	if age <= 0 || age <= w.createdLeaseDuration() {
+		return false
+	}
+
+	tasks, err := w.fc.db.GetFlowTasks(ctx, flow.ID)
+	if err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not read an orphan candidate's tasks")
+
+		return false
+	}
+	if len(tasks) != 0 {
+		return false
+	}
+
+	logs, err := w.fc.db.GetFlowMsgLogs(ctx, flow.ID)
+	if err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not read an orphan candidate's messages")
+
+		return false
+	}
+
+	return len(logs) == 0
+}
+
+// reclaimCreated closes an orphaned created flow and records the reason in the
+// flow's message log, so the operator sees why an accepted create never ran.
+// The row is marked failed rather than deleted: it may still carry a trace id,
+// provider metadata and the operator's request.
+func (w *flowWatchdog) reclaimCreated(ctx context.Context, flow database.Flow) {
+	age := w.createdAge(flow)
+	cause := fmt.Errorf(
+		"flow %d stayed in created for %s (lease %s) with no task and no message log; "+
+			"it was reclaimed as an orphan left by an interrupted preparation",
+		flow.ID, age.Round(time.Second), w.createdLeaseDuration(),
+	)
+	if err := w.fc.failFlow(ctx, flow, cause); err != nil {
+		logrus.WithContext(ctx).WithField("flow_id", flow.ID).WithError(err).
+			Warn("watchdog could not reclaim an orphaned created flow")
+
+		return
+	}
+
+	w.fc.createdReclaims.Add(1)
+	logrus.WithContext(ctx).WithFields(logrus.Fields{
+		"flow_id": flow.ID,
+		"age":     age.Round(time.Second),
+		"lease":   w.createdLeaseDuration(),
+	}).Warn("watchdog reclaimed an orphaned created flow")
+}
+
+// residentEntry reports whether this process still owns any slot for flowID.
+// A created row with a live preparation must not be reaped, and a closing slot
+// is already on its way out.
+func (w *flowWatchdog) residentEntry(flowID int64) bool {
+	w.fc.mx.Lock()
+	defer w.fc.mx.Unlock()
+
+	_, ok := w.fc.flows[flowID]
+
+	return ok
+}
+
+// createdAge uses the row's last update as its lease clock. UpdateFlow refreshes
+// updated_at while a preparation is making progress, so a slow but live build
+// keeps deferring the reaper; a row whose process died stops moving.
+func (w *flowWatchdog) createdAge(flow database.Flow) time.Duration {
+	at := flow.CreatedAt.Time
+	if flow.UpdatedAt.Valid && !flow.UpdatedAt.Time.IsZero() {
+		at = flow.UpdatedAt.Time
+	}
+	if at.IsZero() {
+		return 0
+	}
+
+	return w.now().Sub(at)
+}
+
+func (w *flowWatchdog) createdLeaseDuration() time.Duration {
+	if w.createdLease > 0 {
+		return w.createdLease
+	}
+
+	return flowCreatedLease()
 }
 
 // shouldExpireWaiting reports whether an autonomous flow has been parked longer
@@ -285,38 +402,72 @@ func (w *flowWatchdog) reconcileTerminal(ctx context.Context, flow database.Flow
 	publisher := w.fc.subs.NewFlowPublisher(flow.UserID, flow.ID)
 	reconciled := false
 	for _, task := range tasks {
-		if task.Status == database.TaskStatusFinished || task.Status == database.TaskStatusFailed {
-			continue
-		}
-		reconciled = true
-
 		subtasks, subErr := w.fc.db.GetTaskSubtasks(ctx, task.ID)
 		if subErr != nil {
 			logrus.WithContext(ctx).WithField("task_id", task.ID).WithError(subErr).
 				Warn("watchdog could not read a terminal task's subtasks")
-		} else {
-			for _, subtask := range subtasks {
-				if subtask.Status == database.SubtaskStatusFinished || subtask.Status == database.SubtaskStatusFailed {
-					continue
-				}
-				if _, err := w.fc.db.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
-					Status: targetSubtask,
-					ID:     subtask.ID,
-				}); err != nil {
-					logrus.WithContext(ctx).WithField("subtask_id", subtask.ID).WithError(err).
-						Warn("watchdog could not close a terminal task's subtask")
-				}
+		}
+		closedSubtask := false
+		for _, subtask := range subtasks {
+			// A terminal subtask with a written result needs no write. A terminal
+			// subtask with an empty result still gets the fallback, while its
+			// original terminal status is preserved.
+			if terminalSubtaskStatus(subtask.Status) && strings.TrimSpace(subtask.Result) != "" {
+				continue
 			}
+
+			closeStatus := targetSubtask
+			if terminalSubtaskStatus(subtask.Status) {
+				closeStatus = subtask.Status
+			}
+
+			missingResult := fmt.Sprintf(
+				"Subtask %d was closed as %s because flow %d was already %s and the watchdog reconciled its live work. Its evidence remains in the agent message chain.",
+				subtask.ID, closeStatus, flow.ID, flow.Status,
+			)
+			if _, err := closeStoredSubtask(ctx, w.fc.db, subtask, closeStatus, missingResult); err != nil {
+				logrus.WithContext(ctx).WithField("subtask_id", subtask.ID).WithError(err).
+					Warn("watchdog could not close a terminal task's subtask")
+				continue
+			}
+			closedSubtask = true
+			reconciled = true
 		}
 
-		updated, err := w.fc.db.UpdateTaskStatus(ctx, database.UpdateTaskStatusParams{
-			Status: targetTask,
-			ID:     task.ID,
-		})
+		// A terminal task with a usable result needs no task write. A terminal
+		// task with an empty or unusable result is still repaired below, because
+		// old rows predate the write-up invariant.
+		if terminalTaskStatus(task.Status) &&
+			(hasTaskWriteUp(task.Result) || strings.HasPrefix(strings.TrimSpace(task.Result), writeUpMissingPrefix)) {
+			if closedSubtask {
+				freshSubtasks, err := w.fc.db.GetTaskSubtasks(ctx, task.ID)
+				if err == nil {
+					publisher.TaskUpdated(ctx, task, freshSubtasks)
+				}
+			}
+			continue
+		}
+
+		closeStatus := targetTask
+		if terminalTaskStatus(task.Status) {
+			closeStatus = task.Status
+		}
+		updated, err := closeStoredTask(ctx, w.fc.db, task, closeStatus, "")
 		if err != nil {
 			logrus.WithContext(ctx).WithField("task_id", task.ID).WithError(err).
-				Warn("watchdog could not close a live task of a terminal flow")
+				Warn("watchdog could not close an incomplete task of a terminal flow")
 			continue
+		}
+		if updated.ID == 0 {
+			continue
+		}
+
+		wroteResult := updated.Status != task.Status || updated.Result != task.Result
+		if wroteResult {
+			reconciled = true
+		}
+		if !terminalTaskStatus(task.Status) {
+			reconciled = true
 		}
 
 		freshSubtasks, err := w.fc.db.GetTaskSubtasks(ctx, task.ID)
@@ -330,7 +481,7 @@ func (w *flowWatchdog) reconcileTerminal(ctx context.Context, flow database.Flow
 	}
 
 	w.record(ctx, flow.ID, fmt.Sprintf(
-		"watchdog: flow %d was already %s but still had live tasks; they were closed as %s to make the terminal state consistent.",
+		"watchdog: flow %d was already %s but still had live or incomplete work; its tasks and subtasks were reconciled as %s and any empty task result was given a written reason.",
 		flow.ID, flow.Status, targetTask,
 	))
 }
@@ -379,12 +530,21 @@ func (w *flowWatchdog) consider(ctx context.Context, flow database.Flow) {
 	stopped, verdict := w.judge(flow, tasks)
 	switch verdict.result {
 	case resumeRetry:
+		if !w.autoResumeEnabled() {
+			return
+		}
 		w.retry(ctx, flow, stopped)
 	case resumeAbandon:
 		w.explainAbandon(ctx, flow, stopped, verdict.stop)
 	case resumeNever:
 		w.forgetFlow(flow.ID)
 	}
+}
+
+// autoResumeEnabled reports whether an operator opted in to automatic flow
+// replay. A missing configuration is the safe default: disabled.
+func (w *flowWatchdog) autoResumeEnabled() bool {
+	return w.fc != nil && w.fc.cfg != nil && w.fc.cfg.FlowAutoResumeEnabled
 }
 
 // verdict is what the watchdog concluded about one flow, with the task it
@@ -549,6 +709,14 @@ func (w *flowWatchdog) resume(ctx context.Context, flow database.Flow, stopped *
 		return fmt.Errorf("it has no live worker; the flow needs to be started once to be resumed")
 	}
 	defer entry.release()
+
+	if preparer, ok := worker.(interface {
+		PrepareReplay(context.Context) error
+	}); ok {
+		if err := preparer.PrepareReplay(ctx); err != nil {
+			return fmt.Errorf("the worker could not reopen the flow: %w", err)
+		}
+	}
 
 	if err := worker.PutInput(ctx, resumeInput, nil, nil); err != nil {
 		return fmt.Errorf("the worker refused the input: %w", err)

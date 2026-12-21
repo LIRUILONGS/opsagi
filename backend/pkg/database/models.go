@@ -1002,24 +1002,25 @@ type Credential struct {
 }
 
 type Flow struct {
-	ID                 int64          `json:"id"`
-	Status             FlowStatus     `json:"status"`
-	Title              string         `json:"title"`
-	Model              string         `json:"model"`
-	ModelProviderName  string         `json:"model_provider_name"`
-	Language           string         `json:"language"`
-	UserID             int64          `json:"user_id"`
-	CreatedAt          sql.NullTime   `json:"created_at"`
-	UpdatedAt          sql.NullTime   `json:"updated_at"`
-	DeletedAt          sql.NullTime   `json:"deleted_at"`
-	TraceID            sql.NullString `json:"trace_id"`
-	ModelProviderType  ProviderType   `json:"model_provider_type"`
-	ToolCallIDTemplate string         `json:"tool_call_id_template"`
-	FlowType           string         `json:"flow_type"`
-	CapabilityMode     string         `json:"capability_mode"`
-	RequestedMode      string         `json:"requested_mode"`
-	EffectiveMode      string         `json:"effective_mode"`
-	ModeReason         string         `json:"mode_reason"`
+	ID                 int64           `json:"id"`
+	Status             FlowStatus      `json:"status"`
+	Title              string          `json:"title"`
+	Model              string          `json:"model"`
+	ModelProviderName  string          `json:"model_provider_name"`
+	Language           string          `json:"language"`
+	UserID             int64           `json:"user_id"`
+	CreatedAt          sql.NullTime    `json:"created_at"`
+	UpdatedAt          sql.NullTime    `json:"updated_at"`
+	DeletedAt          sql.NullTime    `json:"deleted_at"`
+	TraceID            sql.NullString  `json:"trace_id"`
+	ModelProviderType  ProviderType    `json:"model_provider_type"`
+	ToolCallIDTemplate string          `json:"tool_call_id_template"`
+	FlowType           string          `json:"flow_type"`
+	CapabilityMode     string          `json:"capability_mode"`
+	RequestedMode      string          `json:"requested_mode"`
+	EffectiveMode      string          `json:"effective_mode"`
+	ModeReason         string          `json:"mode_reason"`
+	AlertContext       json.RawMessage `json:"alert_context"`
 }
 
 type FlowModeTransition struct {
@@ -1150,16 +1151,17 @@ type Searchlog struct {
 }
 
 type Subtask struct {
-	ID          int64         `json:"id"`
-	Status      SubtaskStatus `json:"status"`
-	Title       string        `json:"title"`
-	Description string        `json:"description"`
-	Result      string        `json:"result"`
-	TaskID      int64         `json:"task_id"`
-	CreatedAt   sql.NullTime  `json:"created_at"`
-	UpdatedAt   sql.NullTime  `json:"updated_at"`
-	Context     string        `json:"context"`
-	PlanMode    string        `json:"plan_mode"`
+	ID           int64         `json:"id"`
+	Status       SubtaskStatus `json:"status"`
+	Title        string        `json:"title"`
+	Description  string        `json:"description"`
+	Result       string        `json:"result"`
+	TaskID       int64         `json:"task_id"`
+	CreatedAt    sql.NullTime  `json:"created_at"`
+	UpdatedAt    sql.NullTime  `json:"updated_at"`
+	Context      string        `json:"context"`
+	PlanMode     string        `json:"plan_mode"`
+	AssignedRole string        `json:"assigned_role"`
 }
 
 type Task struct {

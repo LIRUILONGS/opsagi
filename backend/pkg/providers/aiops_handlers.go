@@ -31,6 +31,72 @@ var analystPromptType = map[string]templates.PromptType{
 	tools.ChangeAnalystToolName:  templates.PromptTypeChangeAnalyst,
 }
 
+// subtaskRoleChainType resolves a persisted subtask owner to the chain the
+// worker runs. Commander is the only role that is not an analyst.
+func subtaskRoleChainType(role string) (database.MsgchainType, bool) {
+	if role == tools.CommanderRoleName {
+		return database.MsgchainTypeCommander, true
+	}
+	chainType, ok := analystChainType[role]
+
+	return chainType, ok
+}
+
+func subtaskRolePromptType(role string) (templates.PromptType, bool) {
+	if role == tools.CommanderRoleName {
+		return templates.PromptTypeCommander, true
+	}
+	promptType, ok := analystPromptType[role]
+
+	return promptType, ok
+}
+
+// normalizeSubtaskRole rejects a missing or unknown owner. Historical rows
+// were backfilled to commander by the migration, so a blank row at runtime is
+// corruption or a broken write, not a legacy value to paper over.
+func normalizeSubtaskRole(ctx context.Context, role string) (string, error) {
+	canonical, err := tools.RequireRole(role)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).WithField("assigned_role", role).
+			Error("invalid subtask role")
+		return "", err
+	}
+	if _, ok := subtaskRoleChainType(canonical); !ok {
+		err := fmt.Errorf("assigned_role=%q 没有可执行的 agent chain", canonical)
+		logrus.WithContext(ctx).WithError(err).WithField("assigned_role", canonical).
+			Error("invalid subtask role")
+		return "", err
+	}
+
+	return canonical, nil
+}
+
+// renderAnalystSubtaskPrompt renders the specialist prompt for a directly
+// assigned subtask and appends the engagement context the analyst cannot
+// discover on its own.
+func (fp *flowProvider) renderAnalystSubtaskPrompt(
+	role string,
+	subtask database.Subtask,
+	executionContext string,
+) (string, error) {
+	promptType, ok := subtaskRolePromptType(role)
+	if !ok {
+		return "", fmt.Errorf("unknown analyst role %q", role)
+	}
+
+	tmpl, err := fp.prompter.RenderTemplate(promptType, map[string]any{"Lang": fp.language})
+	if err != nil {
+		return "", err
+	}
+
+	tmpl += fmt.Sprintf("\n\n<subtask>\n%s\n\n%s\n</subtask>", subtask.Title, subtask.Description)
+	if strings.TrimSpace(executionContext) != "" {
+		tmpl += "\n\n<context>\n" + executionContext + "\n</context>"
+	}
+
+	return tmpl, nil
+}
+
 // GetTriageHandler and its three siblings are the delegation surface of the
 // commander: each runs its specialist's chain under its own prompt and tools,
 // and returns that specialist's finding as the tool result.
@@ -60,11 +126,6 @@ func (fp *flowProvider) getAnalystHandler(
 		return nil, fmt.Errorf("unknown analyst role %q", role)
 	}
 
-	executionContext, err := fp.getExecutionContext(ctx, taskID, subtaskID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get execution context: %w", err)
-	}
-
 	return func(ctx context.Context, name string, args json.RawMessage) (string, error) {
 		ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider."+role)
 		defer span.End()
@@ -75,6 +136,16 @@ func (fp *flowProvider) getAnalystHandler(
 		}
 		if strings.TrimSpace(question.Question) == "" {
 			return "", fmt.Errorf("question 为空：写清要它验什么，带上告警原文、受影响负载与时间窗")
+		}
+
+		// Read the engagement context when the delegation is actually used, not
+		// when the commander builds its toolset. A transient database read must
+		// not silently remove an analyst from that toolset: the commander prompt
+		// still names all four specialists, and a missing tool turns the chain
+		// into a commander-only chain without any visible failure.
+		executionContext, err := fp.getExecutionContext(ctx, taskID, subtaskID)
+		if err != nil {
+			return "", fmt.Errorf("failed to get %s execution context: %w", role, err)
 		}
 
 		systemTmpl, err := fp.prompter.RenderTemplate(promptType, map[string]any{
@@ -186,6 +257,82 @@ func (fp *flowProvider) performAnalyst(
 	}
 
 	return finding, nil
+}
+
+// performAnalystSubtask runs a subtask whose owner is a specialist. The subtask
+// description is the engagement and the specialist's finding is the subtask
+// result, so an analyst entry does not need a commander to relay its evidence.
+func (fp *flowProvider) performAnalystSubtask(
+	ctx context.Context,
+	role string,
+	taskID, subtaskID, msgChainID int64,
+	subtask database.Subtask,
+) (PerformResult, error) {
+	msgChainType, ok := analystChainType[role]
+	if !ok {
+		return PerformResultError, fmt.Errorf("unknown analyst role %q", role)
+	}
+	optAgentType := agentByChain[msgChainType]
+
+	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
+		"provider":      fp.Type(),
+		"agent":         optAgentType,
+		"role":          role,
+		"flow_id":       fp.flowID,
+		"task_id":       taskID,
+		"subtask_id":    subtaskID,
+		"msg_chain_id":  msgChainID,
+		"subtask_title": subtask.Title,
+	})
+
+	msgChain, err := fp.db.GetMsgChain(ctx, msgChainID)
+	if err != nil {
+		logger.WithError(err).Error("failed to get analyst msg chain")
+		return PerformResultError, fmt.Errorf("failed to get analyst msg chain %d: %w", msgChainID, err)
+	}
+
+	var chain []llms.MessageContent
+	if err := json.Unmarshal(msgChain.Chain, &chain); err != nil {
+		logger.WithError(err).Error("failed to unmarshal analyst msg chain")
+		return PerformResultError, fmt.Errorf("failed to unmarshal analyst msg chain %d: %w", msgChainID, err)
+	}
+
+	performResult := PerformResultError
+	finding := func(ctx context.Context, name string, args json.RawMessage) (string, error) {
+		rendered, err := renderAnalystFinding(role, fp.language, args)
+		if err != nil {
+			logger.WithError(err).Error("failed to render analyst finding")
+			return "", err
+		}
+		if err := fp.finishSubtask(ctx, taskID, subtaskID, rendered, role+": accepted"); err != nil {
+			logger.WithError(err).Error("failed to finish analyst subtask")
+			return "", err
+		}
+
+		performResult = PerformResultDone
+
+		return "finding accepted", nil
+	}
+
+	cfg := tools.AnalystExecutorConfig{
+		TaskID:     &taskID,
+		SubtaskID:  &subtaskID,
+		Role:       role,
+		Finding:    finding,
+		Summarizer: fp.GetSummarizeResultHandler(&taskID, &subtaskID),
+		Capability: fp.capabilityGuard(ctx, subtaskID, role),
+	}
+	executor, err := fp.executor.GetAnalystExecutor(cfg)
+	if err != nil {
+		return PerformResultError, fmt.Errorf("failed to get %s executor: %w", role, err)
+	}
+
+	ctx = tools.PutAgentContext(ctx, msgChainType)
+	if err := fp.performAgentChain(ctx, optAgentType, msgChain.ID, &taskID, &subtaskID, chain, executor, fp.summarizer); err != nil {
+		return PerformResultError, fmt.Errorf("failed to perform %s chain: %w", role, err)
+	}
+
+	return performResult, nil
 }
 
 // renderAnalystFinding validates a finding before it is accepted, so an

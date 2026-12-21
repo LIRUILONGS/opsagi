@@ -172,6 +172,69 @@ func RoleNames() []string {
 	return cloneStrings(roleOrder)
 }
 
+// RequireRole trims and validates an executor named by the planner, refiner or
+// a persisted subtask. Empty and unknown roles are errors: defaulting either to
+// commander collapses specialist work into duplicate commander closures.
+func RequireRole(role string) (string, error) {
+	role = strings.TrimSpace(role)
+	if role == "" {
+		return "", fmt.Errorf("assigned_role 为空：必须显式指定执行者（%s）", strings.Join(roleOrder, " / "))
+	}
+	if _, ok := roleCapabilities[role]; !ok {
+		return "", fmt.Errorf("assigned_role=%q 不是可用的执行者，只能是 %s", role, strings.Join(roleOrder, " / "))
+	}
+
+	return role, nil
+}
+
+// CommanderOnlyTools lists the tools only commander may call. It is derived
+// from roleCapabilities so the prompt and schema can never drift from the
+// runtime guard.
+func CommanderOnlyTools() []string {
+	shared := make(map[string]struct{})
+	for _, role := range roleOrder {
+		if role == CommanderRoleName {
+			continue
+		}
+		for _, tool := range roleCapabilities[role].AllowedTools {
+			shared[tool] = struct{}{}
+		}
+	}
+
+	commander := roleCapabilities[CommanderRoleName].AllowedTools
+	out := make([]string, 0, len(commander))
+	for _, tool := range commander {
+		if _, ok := shared[tool]; !ok {
+			out = append(out, tool)
+		}
+	}
+
+	return out
+}
+
+// CommanderOnlyEvidenceTools is the target-inspection subset of
+// CommanderOnlyTools. Delegation entry points and ops_apply are excluded
+// because they are not evidence tools a planner should hand to an analyst.
+func CommanderOnlyEvidenceTools() []string {
+	notEvidence := map[string]struct{}{
+		OpsApplyToolName:       {},
+		TriageToolName:         {},
+		LogAnalystToolName:     {},
+		MetricsAnalystToolName: {},
+		ChangeAnalystToolName:  {},
+	}
+
+	out := make([]string, 0, len(CommanderOnlyTools()))
+	for _, tool := range CommanderOnlyTools() {
+		if _, skip := notEvidence[tool]; skip {
+			continue
+		}
+		out = append(out, tool)
+	}
+
+	return out
+}
+
 // RoleMatrixPrompt renders the planner-facing role table. It is generated from
 // roleCapabilities so the prompt cannot describe a toolset the executor does
 // not have.
@@ -188,6 +251,8 @@ func RoleMatrixPrompt() string {
 			strings.Join(capabilities.FallbackRoles, ", "),
 		)
 	}
+	fmt.Fprintf(&builder, "- commander-only evidence tools（只能派给 assigned_to=commander，或合并进 commander 收口；不得派给任何分析师）: %s\n",
+		strings.Join(CommanderOnlyEvidenceTools(), ", "))
 
 	return builder.String()
 }
@@ -325,12 +390,21 @@ func applyRoleMatrixToSchemas() {
 		for _, role := range roleOrder {
 			assigned.Enum = append(assigned.Enum, role)
 		}
-		assigned.Description = "建议由谁执行；可用值由 RoleCapabilities 生成：" + strings.Join(roleOrder, " / ") + "。留空表示交给主 agent 判断。"
+		roles := strings.Join(roleOrder, " / ")
+		if toolName == SubtaskListToolName {
+			assigned.Description = "必填。建议由谁执行；可用值由 RoleCapabilities 生成：" + roles + "。留空会被拒绝，不能依赖默认 commander。"
+		} else {
+			assigned.Description = "新增子任务（add）时必填；修改（modify）时留空表示保持原执行者。可用值由 RoleCapabilities 生成：" + roles + "。"
+		}
 	}
 
-	if definition, ok := registryDefinitions[SubtaskListToolName]; ok {
+	for _, toolName := range []string{SubtaskListToolName, SubtaskPatchToolName, PatchFlowSubtasksToolName} {
+		definition, ok := registryDefinitions[toolName]
+		if !ok || strings.Contains(definition.Description, "角色能力矩阵（RoleCapabilities 生成）") {
+			continue
+		}
 		definition.Description += "\n角色能力矩阵（RoleCapabilities 生成）：\n" + RoleMatrixPrompt()
-		registryDefinitions[SubtaskListToolName] = definition
+		registryDefinitions[toolName] = definition
 	}
 }
 

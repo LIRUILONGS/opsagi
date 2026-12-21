@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -39,6 +40,10 @@ type FlowContext struct {
 	// It is copied from the flow row so a task close can tell an autonomous flow
 	// from a conversational HITL flow without another database read.
 	EffectiveMode string
+
+	// AlertContext is the incident binding supplied at creation. The tools
+	// executor reads it through SetTargetScope before any probe runs.
+	AlertContext json.RawMessage
 }
 
 type TaskContext struct {
@@ -54,6 +59,7 @@ type SubtaskContext struct {
 	SubtaskID          int64
 	SubtaskTitle       string
 	SubtaskDescription string
+	AssignedRole       string
 
 	TaskContext
 }

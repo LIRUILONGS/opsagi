@@ -2,6 +2,8 @@ package providers
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -15,7 +17,46 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vxcontrol/langchaingo/llms"
 )
+
+type taskChainQuerier struct {
+	database.Querier
+
+	calls []database.MsgchainType
+}
+
+func (q *taskChainQuerier) GetFlowTaskTypeLastMsgChain(
+	_ context.Context, arg database.GetFlowTaskTypeLastMsgChainParams,
+) (database.Msgchain, error) {
+	q.calls = append(q.calls, arg.Type)
+	if arg.Type != database.MsgchainTypeGenerator {
+		return database.Msgchain{}, sql.ErrNoRows
+	}
+
+	chain, err := json.Marshal([]llms.MessageContent{
+		llms.TextParts(llms.ChatMessageTypeHuman, "initial task plan"),
+	})
+	if err != nil {
+		return database.Msgchain{}, err
+	}
+
+	return database.Msgchain{ID: 12, Type: arg.Type, Chain: chain}, nil
+}
+
+func TestFlowProvider_getTaskMainChain_FallsBackToTheTaskGeneratorChain(t *testing.T) {
+	q := &taskChainQuerier{}
+	fp := &flowProvider{db: q, flowID: 9}
+
+	chain, err := fp.getTaskMainChain(context.Background(), 7)
+
+	require.NoError(t, err)
+	assert.Equal(t, database.MsgchainTypeGenerator, chain.Type)
+	assert.Equal(t, []database.MsgchainType{
+		database.MsgchainTypeCommander,
+		database.MsgchainTypeGenerator,
+	}, q.calls, "refiner must read the task-level generator chain when no commander chain exists")
+}
 
 // providerTemplateStub resolves the tool call ID template to template, or fails with err.
 type providerTemplateStub struct {

@@ -265,6 +265,144 @@ func TestAIOps_Diagnosis_ValidateQuotesTheEvidenceItRefuses(t *testing.T) {
 	}
 }
 
+func TestAIOps_Diagnosis_EmptyArgumentsGuideAResubmission(t *testing.T) {
+	t.Parallel()
+
+	var diagnosis Diagnosis
+
+	err := diagnosis.Validate()
+	require.Error(t, err)
+
+	text, refused := refusalText(err)
+	require.True(t, refused, "an empty diagnosis must be a correctable refusal, got %v", err)
+	for _, want := range []string{
+		"diagnosis 参数为空",
+		"不要针对这个报错写诊断",
+		"重新提交真实诊断",
+		"ops_containers",
+		"ops_logs",
+		"只改本次调用",
+	} {
+		assert.Contains(t, text, want)
+	}
+}
+
+func TestAIOps_Evidence_RefusesFabricatedFactIDs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{
+			name:  "a handler error dressed up as a fact",
+			query: "fact:diagnosis-empty-args",
+			want:  []string{"必须是纯数字", "工具报错", "handler error", "不是事实", "ops_containers"},
+		},
+		{
+			name:  "a named placeholder that is not a task id",
+			query: "fact:task-input",
+			want:  []string{"必须是纯数字", "不是事实"},
+		},
+		{
+			name:  "a numeric id with appended prose",
+			query: "fact:900440 baseline cpu 0.4%",
+			want:  []string{"必须是纯数字", "只改这一条"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			diagnosis := validDiagnosis()
+			diagnosis.Evidence[0].Source = "fact"
+			diagnosis.Evidence[0].Query = tt.query
+
+			err := diagnosis.Validate()
+			require.Error(t, err)
+
+			text, refused := refusalText(err)
+			require.True(t, refused, "a fabricated fact id must be a correctable refusal, got %v", err)
+			for _, want := range tt.want {
+				assert.Contains(t, text, want)
+			}
+		})
+	}
+}
+
+func TestAIOps_Evidence_AllFactsGuideToSubtaskList(t *testing.T) {
+	t.Parallel()
+
+	diagnosis := validDiagnosis()
+	diagnosis.Evidence[0].Source = "fact"
+	diagnosis.Evidence[0].Query = "fact:900440"
+	diagnosis.Evidence[1].Source = "fact"
+	diagnosis.Evidence[1].Query = "fact:900441"
+
+	err := diagnosis.Validate()
+	require.Error(t, err)
+
+	text, refused := refusalText(err)
+	require.True(t, refused, "all-fact evidence must be a correctable refusal, got %v", err)
+	for _, want := range []string{"全部是 fact:<id>", "subtask_list", "真实数字", "直接引用你已成功执行的工具调用"} {
+		assert.Contains(t, text, want)
+	}
+	assert.NotContains(t, text, "fact:diagnosis-")
+}
+
+func TestAIOps_Evidence_RefusesPlaceholderTimestamps(t *testing.T) {
+	t.Parallel()
+
+	for _, ts := range []string{"1970-01-01T00:00:00Z", "0001-01-01T00:00:00Z", "2025-01-01T00:00:00Z"} {
+		diagnosis := validDiagnosis()
+		diagnosis.Evidence[1].Timestamp = ts
+
+		err := diagnosis.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "占位时间")
+		assert.Contains(t, err.Error(), "只改这一条")
+	}
+}
+
+func TestValidateEvidenceAgainstExecutedTools(t *testing.T) {
+	t.Parallel()
+
+	executed := map[string]bool{"ops_containers": true, "ops_logs": true}
+
+	t.Run("rejects an uncalled tool", func(t *testing.T) {
+		err := ValidateEvidenceAgainstExecutedTools([]EvidenceItem{
+			{Query: "prom_query query=up"},
+		}, executed)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "从未调用过")
+		assert.Contains(t, err.Error(), "prom_query")
+		assert.Contains(t, err.Error(), "ops_containers")
+	})
+
+	t.Run("accepts a called tool", func(t *testing.T) {
+		err := ValidateEvidenceAgainstExecutedTools([]EvidenceItem{
+			{Query: "ops_logs source=orders-api lines=200"},
+		}, executed)
+		require.NoError(t, err)
+	})
+
+	t.Run("accepts an explicit unavailability note", func(t *testing.T) {
+		err := ValidateEvidenceAgainstExecutedTools([]EvidenceItem{
+			{Query: "prom_query 不可用：Prometheus 未配置"},
+		}, executed)
+		require.NoError(t, err)
+	})
+
+	t.Run("skips fact queries", func(t *testing.T) {
+		err := ValidateEvidenceAgainstExecutedTools([]EvidenceItem{
+			{Query: "fact:900440"},
+		}, executed)
+		require.NoError(t, err)
+	})
+}
+
 func TestAIOps_Diagnosis_RenderKeepsTheEvidenceVerbatim(t *testing.T) {
 	diagnosis := validDiagnosis()
 
@@ -499,6 +637,22 @@ func TestAIOps_Findings_ValidateRefusesAnEmptyReport(t *testing.T) {
 			},
 		},
 		{
+			name: "a metric finding that cites a fact supplied by the task",
+			finding: MetricFinding{
+				Metric: "container_cpu_usage_seconds_total", Onset: "13:40", Result: "报告",
+				Evidence: []EvidenceItem{
+					{
+						Source: "metrics", Query: "prom_query metric=container_cpu_usage_seconds_total",
+						Timestamp: "13:40", Excerpt: "0.4%",
+					},
+					{
+						Source: "fact", Query: "fact:900440",
+						Timestamp: "13:40", Excerpt: "基线 CPU 0.4%",
+					},
+				},
+			},
+		},
+		{
 			name: "a triage whose evidence names two tools, both of them its own",
 			finding: TriageResult{
 				Severity: "high", BlastRadius: "单机", KnownPattern: &knownPattern, Result: "报告",
@@ -720,6 +874,47 @@ func TestAIOps_Optimization_RefusesAConclusionThatWasNeverMeasured(t *testing.T)
 			mutate: func(o *OptimizationResult) {
 				o.Verdict = "unverified"
 			},
+			wantErr: "observed_gain 非空",
+		},
+		{
+			name: "unverified without a measured value",
+			mutate: func(o *OptimizationResult) {
+				o.Verdict = "unverified"
+				o.ObservedGain = ""
+			},
+		},
+		{
+			name: "evidence described instead of cited",
+			mutate: func(o *OptimizationResult) {
+				o.Evidence = []EvidenceItem{
+					{Source: "logs", Query: "查了 opslab-broken 的容器日志", Timestamp: "2026-11-06T18:20:00+08:00", Excerpt: "PANIC"},
+					{Source: "metrics", Query: "ops_diff", Timestamp: "2026-11-06T18:41:00+08:00", Excerpt: "avg_latency_ms 2043 -> 559"},
+				}
+			},
+			wantErr: "没有点名工具或分析角色",
+		},
+		{
+			name: "evidence from an analyst role is allowed",
+			mutate: func(o *OptimizationResult) {
+				o.Evidence[0].Query = "change_analyst: 72小时内变更分析"
+			},
+		},
+		{
+			name: "all evidence is task-supplied facts",
+			mutate: func(o *OptimizationResult) {
+				o.Evidence[0].Source = "fact"
+				o.Evidence[0].Query = "fact:900441"
+				o.Evidence[1].Source = "fact"
+				o.Evidence[1].Query = "fact:900442"
+			},
+			wantErr: "全部是 fact:<id>",
+		},
+		{
+			name: "a fact supplement alongside tool evidence is allowed",
+			mutate: func(o *OptimizationResult) {
+				o.Evidence[0].Source = "fact"
+				o.Evidence[0].Query = "fact:900443"
+			},
 		},
 		{
 			name:    "no confidence",
@@ -748,6 +943,83 @@ func TestAIOps_Optimization_RefusesAConclusionThatWasNeverMeasured(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestAIOps_Optimization_UnmarshalAcceptsUnfilledMeasurements(t *testing.T) {
+	tests := []struct {
+		name      string
+		payload   string
+		wantValue *float64
+		wantMet   *Bool
+	}{
+		{
+			name:    "empty strings mean the model did not measure",
+			payload: `{"verdict":"unverified","measured_value":"","target_met":""}`,
+		},
+		{
+			name:    "nulls mean the model did not measure",
+			payload: `{"verdict":"unverified","measured_value":null,"target_met":null}`,
+		},
+		{
+			name:      "a numeric string with a unit is accepted",
+			payload:   `{"verdict":"improved","measured_value":"140ms","target_met":"true"}`,
+			wantValue: floatPtr(140),
+			wantMet:   optimizationBoolPtr(true),
+		},
+		{
+			name:      "plain numbers and booleans still parse",
+			payload:   `{"verdict":"degraded","measured_value":260.5,"target_met":false}`,
+			wantValue: floatPtr(260.5),
+			wantMet:   optimizationBoolPtr(false),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got OptimizationResult
+			require.NoError(t, json.Unmarshal([]byte(tt.payload), &got))
+
+			if tt.wantValue == nil {
+				assert.Nil(t, got.MeasuredValue)
+			} else {
+				require.NotNil(t, got.MeasuredValue)
+				assert.Equal(t, *tt.wantValue, *got.MeasuredValue)
+			}
+			if tt.wantMet == nil {
+				assert.Nil(t, got.TargetMet)
+			} else {
+				require.NotNil(t, got.TargetMet)
+				assert.Equal(t, *tt.wantMet, *got.TargetMet)
+			}
+		})
+	}
+}
+
+func TestAIOps_Optimization_UnverifiedDropsMeasurementFields(t *testing.T) {
+	var got OptimizationResult
+	payload := `{"verdict":"unverified","observed_gain":"预期从 200ms 降到 80ms","measured_against":"p99 < 200ms","measured_value":"140ms","target_met":"true"}`
+	require.NoError(t, json.Unmarshal([]byte(payload), &got))
+
+	assert.Empty(t, got.ObservedGain)
+	assert.Empty(t, got.MeasuredAgainst)
+	assert.Nil(t, got.MeasuredValue)
+	assert.Nil(t, got.TargetMet)
+}
+
+func TestAIOps_Evidence_NormalizesOpsExecCommandShorthand(t *testing.T) {
+	var items EvidenceItems
+	payload := `[{"source":"host","query":"docker_stats target=target-203","timestamp":"2026-12-15T00:00:00Z","excerpt":"nginx 1.2%"},{"source":"host","query":"file_read path=/tmp/x lines=20","timestamp":"2026-12-15T00:00:00Z","excerpt":"x"}]`
+	require.NoError(t, json.Unmarshal([]byte(payload), &items))
+
+	require.Len(t, items, 2)
+	assert.Equal(t, "ops_exec command=docker_stats target=target-203", items[0].Query)
+	assert.Equal(t, "ops_exec command=file_read path=/tmp/x lines=20", items[1].Query)
+	assert.NoError(t, validateCitedToolNames(items))
+}
+
+func optimizationBoolPtr(value bool) *Bool {
+	converted := Bool(value)
+	return &converted
 }
 
 func TestAIOps_Optimization_RenderLeadsWithTheVerdict(t *testing.T) {
@@ -1041,15 +1313,20 @@ func TestAIOps_PerformanceGoal_WithoutAGoalNothingIsChecked(t *testing.T) {
 
 func TestAIOps_EvidenceSourceAliasesMatchWhatToolsActuallyReturn(t *testing.T) {
 	tests := map[string]string{
-		"ops_baseline": "metrics",
-		"ops_diff":     "metrics",
-		"ops_watch":    "metrics",
-		"prom_query":   "metrics",
-		"ops_trace":    "host",
-		"ops_sandbox":  "host",
-		"k8s_get":      "k8s",
-		"kubectl":      "k8s",
-		"fact:alert-1": "changes",
+		"ops_baseline":   "metrics",
+		"ops_diff":       "metrics",
+		"ops_watch":      "metrics",
+		"prom_query":     "metrics",
+		"ops_trace":      "host",
+		"ops_sandbox":    "host",
+		"sandbox":        "host",
+		"exec":           "host",
+		"docker_inspect": "containers",
+		"docker_stats":   "containers",
+		"k8s_get":        "k8s",
+		"kubectl":        "k8s",
+		"fact:alert-1":   "changes",
+		"facts":          "changes",
 	}
 
 	for input, want := range tests {

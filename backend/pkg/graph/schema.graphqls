@@ -1222,7 +1222,7 @@ type Query {
 
 type Mutation {
   # Flow management
-  createFlow(modelProvider: String!, input: String!, flowType: FlowType, capabilityMode: CapabilityMode, mode: FlowMode, allowModeDowngrade: Boolean, resourceIds: [ID!]): Flow!
+  createFlow(modelProvider: String!, input: String!, flowType: FlowType, capabilityMode: CapabilityMode, mode: FlowMode, allowModeDowngrade: Boolean, resourceIds: [ID!], alertContext: JSON): Flow!
   putUserInput(flowId: ID!, input: String!, modelProvider: String, resourceIds: [ID!]): ResultType!
   stopFlow(flowId: ID!): ResultType!
   decideCapabilityRequest(requestId: ID!, approve: Boolean!): CapabilityRequest!

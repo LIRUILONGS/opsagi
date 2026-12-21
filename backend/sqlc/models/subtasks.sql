@@ -83,9 +83,10 @@ INSERT INTO subtasks (
   title,
   description,
   task_id,
-  plan_mode
+  plan_mode,
+  assigned_role
 ) VALUES (
-  $1, $2, $3, $4, $5
+  $1, $2, $3, $4, $5, $6
 )
 RETURNING *;
 
@@ -99,6 +100,12 @@ RETURNING *;
 UPDATE subtasks
 SET result = $1
 WHERE id = $2
+RETURNING *;
+
+-- name: UpdateSubtaskResultIfEmpty :one
+UPDATE subtasks
+SET result = $1
+WHERE id = $2 AND (result IS NULL OR btrim(result) = '')
 RETURNING *;
 
 -- name: UpdateSubtaskFinishedResult :one

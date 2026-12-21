@@ -246,7 +246,7 @@ func TestArgs_SubtaskPatch_NamesTheOperationItRefusesAndWhy(t *testing.T) {
 	}{
 		{
 			name: "valid add operation",
-			ops:  []SubtaskOperation{{Op: SubtaskOpAdd, Title: "t", Description: "d"}},
+			ops:  []SubtaskOperation{{Op: SubtaskOpAdd, Title: "t", Description: "d", AssignedTo: "triage"}},
 		},
 		{
 			name:    "add missing title",
@@ -306,7 +306,7 @@ func TestArgs_SubtaskPatch_NamesTheOperationItRefusesAndWhy(t *testing.T) {
 		{
 			name: "the failing operation is named by its position",
 			ops: []SubtaskOperation{
-				{Op: SubtaskOpAdd, Title: "t", Description: "d"},
+				{Op: SubtaskOpAdd, Title: "t", Description: "d", AssignedTo: "triage"},
 				{Op: SubtaskOpRemove},
 			},
 			wantErr: "operation 1: remove requires id",
@@ -414,6 +414,7 @@ func TestArgs_SubtaskOperations_AcceptsADoubleEncodedList(t *testing.T) {
 	t.Parallel()
 
 	seven := int64(7)
+	eight := int64(8)
 
 	tests := []struct {
 		name string
@@ -432,6 +433,16 @@ func TestArgs_SubtaskOperations_AcceptsADoubleEncodedList(t *testing.T) {
 			name: "a plain array",
 			args: `{"operations":[{"op":"remove","id":7}],"message":"drop it"}`,
 			want: SubtaskPatch{Operations: SubtaskOperations{{Op: SubtaskOpRemove, ID: &seven}}, Message: "drop it"},
+		},
+		{
+			name: "a numeric id quoted as a string",
+			args: `{"operations":[{"op":"modify","id":"7","title":"tighten the check"}],"message":"fix it"}`,
+			want: SubtaskPatch{Operations: SubtaskOperations{{Op: SubtaskOpModify, ID: &seven, Title: "tighten the check"}}, Message: "fix it"},
+		},
+		{
+			name: "quoted ids with trailing commas",
+			args: `{"operations":[{"op":"reorder","id":"7,","after_id":"8,"}],"message":"move it"}`,
+			want: SubtaskPatch{Operations: SubtaskOperations{{Op: SubtaskOpReorder, ID: &seven, AfterID: &eight}}, Message: "move it"},
 		},
 		{
 			name: "an empty array",
@@ -463,14 +474,18 @@ func TestArgs_SubtaskOperations_AcceptsADoubleEncodedList(t *testing.T) {
 func TestArgs_SubtaskOperations_RefusesWhatItCannotRecover(t *testing.T) {
 	t.Parallel()
 
-	tests := append(
-		argsListRefusals("operations", `[{"op":"modify","id":"7"}]`, "SubtaskOperation", "id"),
-		argsListRefusal{
+	tests := []argsListRefusal{
+		{
+			name: "a non-numeric id",
+			args: `[{"op":"modify","id":"seven"}]`,
+			want: []string{"cannot unmarshal string"},
+		},
+		{
 			name: "a scalar",
 			args: `42`,
 			want: []string{"cannot unmarshal number"},
 		},
-	)
+	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1333,9 +1348,9 @@ func TestArgs_RepairJSONStringEscapes_LeavesEverythingElseByteIdentical(t *testi
 func TestArgs_TaskResult_RequiresAnExplicitSuccessFlag(t *testing.T) {
 	t.Parallel()
 
-	// An omitted flag must stay distinguishable from false: decoding it as false
-	// records finished work as a failed task, and decoding it as true hides a
-	// real failure.
+	// An omitted flag must stay distinguishable from false: the controller needs
+	// the reporter's explicit delivery outcome to preserve unverified or failure
+	// semantics in the report audit.
 	tests := []struct {
 		name        string
 		args        string
@@ -1394,6 +1409,55 @@ func TestArgs_TaskResult_RequiresAnExplicitSuccessFlag(t *testing.T) {
 	}
 }
 
+func TestArgs_TaskResult_SchemaExplainsReportDeliveryAndUnverified(t *testing.T) {
+	t.Parallel()
+
+	schema := reflector.Reflect(&TaskResult{})
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatalf("failed to marshal schema: %v", err)
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("failed to unmarshal schema: %v", err)
+	}
+	properties, ok := doc["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema has no 'properties' object, got: %s", raw)
+	}
+
+	success, ok := properties["success"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema has no success property, got: %s", raw)
+	}
+	successDesc, _ := success["description"].(string)
+	lowerSuccess := strings.ToLower(successDesc)
+	for _, want := range []string{
+		"report delivery",
+		"not diagnostic confidence",
+		"set success=true",
+		"never encode unverified as success=false",
+	} {
+		if !strings.Contains(lowerSuccess, want) {
+			t.Errorf("TaskResult.success description must explain %q, got: %q", want, successDesc)
+		}
+	}
+
+	result, ok := properties["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema has no result property, got: %s", raw)
+	}
+	resultDesc, _ := result["description"].(string)
+	lowerResult := strings.ToLower(resultDesc)
+	if !strings.Contains(lowerResult, "complete report") {
+		t.Errorf("TaskResult.result description must require the complete report, got: %q", resultDesc)
+	}
+	if !strings.Contains(lowerResult, "unverified") {
+		t.Errorf("TaskResult.result description must retain unverified semantics, got: %q", resultDesc)
+	}
+}
+
 func TestArgs_SubtaskInfo_PlanDescriptionKeepsTheHypothesisAndAppendsTheSignal(t *testing.T) {
 	info := SubtaskInfo{
 		Mode:           PlanModeOptimization,
@@ -1434,11 +1498,82 @@ func TestArgs_SubtaskInfo_PlanDescriptionKeepsTheHypothesisAndAppendsTheSignal(t
 	}
 }
 
+// Refiner prompts carry the persisted description, which already ends with the
+// hint blocks. Echoing it back through PlanDescription must not stack a second
+// copy, and a modify that omits expected_signal must keep the existing one.
+func TestArgs_SubtaskInfo_PlanDescriptionIsIdempotentAcrossRefinement(t *testing.T) {
+	original := SubtaskInfo{
+		Mode:           PlanModeDiagnosis,
+		Title:          "检查生成器输出",
+		Description:    "核对结果文件字段是否齐全。",
+		AssignedTo:     "log_analyst",
+		ExpectedSignal: "missing field: impact",
+	}
+
+	for _, lang := range []string{"Chinese", "English"} {
+		t.Run(lang, func(t *testing.T) {
+			stored := original.PlanDescription(lang)
+			if again := original.PlanDescription(lang); again != stored {
+				t.Errorf("re-rendering the same entry changed it:\nfirst: %q\nagain: %q", stored, again)
+			}
+
+			refined := SubtaskInfo{
+				Mode:        PlanModeDiagnosis,
+				Title:       "复查生成器输出",
+				Description: stored,
+				AssignedTo:  "change_analyst",
+			}
+			rendered := refined.PlanDescription(lang)
+			labels := PlanLabelsFor(lang)
+
+			if got := strings.Count(rendered, labels.AssignedTo+labels.Sep); got != 1 {
+				t.Errorf("refinement must keep a single owner block, got %d in %q", got, rendered)
+			}
+			if got := strings.Count(rendered, labels.ExpectedSignal+labels.Sep); got != 1 {
+				t.Errorf("refinement must keep a single signal block even when modify omits the field, got %d in %q", got, rendered)
+			}
+			if !strings.Contains(rendered, "missing field: impact") {
+				t.Errorf("an omitted expected_signal must be preserved, got %q", rendered)
+			}
+			if !strings.Contains(rendered, "change_analyst") {
+				t.Errorf("a new owner must replace the stale one, got %q", rendered)
+			}
+			if strings.Contains(rendered, "log_analyst") {
+				t.Errorf("the previous owner block must be stripped, got %q", rendered)
+			}
+		})
+	}
+}
+
+func TestArgs_SubtaskInfo_PlanDescriptionCollapsesLegacyDuplicateHints(t *testing.T) {
+	original := SubtaskInfo{
+		Mode:           PlanModeDiagnosis,
+		Title:          "检查生成器输出",
+		Description:    "核对结果文件字段是否齐全。",
+		AssignedTo:     "log_analyst",
+		ExpectedSignal: "missing field: impact",
+	}
+	once := original.PlanDescription("Chinese")
+	legacy := once + "\n\n期望信号：" + original.ExpectedSignal + "\n\n建议执行者：" + original.AssignedTo
+
+	cleaned := SubtaskInfo{Description: legacy, AssignedTo: original.AssignedTo}.PlanDescription("Chinese")
+
+	if cleaned != once {
+		t.Errorf("legacy duplicate hints were not collapsed:\ngot:  %q\nwant: %q", cleaned, once)
+	}
+	if got := strings.Count(cleaned, "期望信号："); got != 1 {
+		t.Errorf("expected signal block count = %d, want 1", got)
+	}
+	if got := strings.Count(cleaned, "建议执行者："); got != 1 {
+		t.Errorf("suggested owner block count = %d, want 1", got)
+	}
+}
+
 func planOf(entries int) []SubtaskInfo {
 	plan := make([]SubtaskInfo, 0, entries)
 	for i := range entries {
 		plan = append(plan, SubtaskInfo{
-			Mode: PlanModeDiagnosis, Title: fmt.Sprintf("step %d", i), Description: "look",
+			Mode: PlanModeDiagnosis, Title: fmt.Sprintf("step %d", i), Description: "look", AssignedTo: "commander",
 		})
 	}
 
@@ -1456,7 +1591,7 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 			name: "a complete plan",
 			subtasks: []SubtaskInfo{
 				{Mode: PlanModeDiagnosis, Title: "a", Description: "b", AssignedTo: "log_analyst", ExpectedSignal: "c"},
-				{Mode: PlanModeOptimization, Title: "d", Description: "e"},
+				{Mode: PlanModeOptimization, Title: "d", Description: "e", AssignedTo: "metrics_analyst"},
 			},
 		},
 		{
@@ -1501,7 +1636,7 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 			name: "a lock hypothesis handed to the log analyst is reassigned to a role that can run ops_exec",
 			subtasks: []SubtaskInfo{{
 				Mode: PlanModeDiagnosis, Title: "锁竞争", AssignedTo: "log_analyst",
-				Description:    "如果 lock competition 是原因，pg_locks / pg_stat_activity 的实时读数应显示有锁等待关系",
+				Description:    "使用 ops_exec 查询 pg_locks 与 pg_stat_activity 的实时读数，确认是否存在锁等待关系",
 				ExpectedSignal: "pg_locks 里 granted=false 的行",
 			}},
 			wantAssignedTo: "triage",
@@ -1510,7 +1645,7 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 			name: "the same lock hypothesis handed to a role that does hold ops_exec",
 			subtasks: []SubtaskInfo{{
 				Mode: PlanModeDiagnosis, Title: "锁竞争", AssignedTo: "change_analyst",
-				Description: "pg_locks / pg_stat_activity 的实时读数显示有锁等待关系",
+				Description: "使用 ops_exec 查询 pg_locks 与 pg_stat_activity 的读数，确认是否存在锁等待",
 			}},
 		},
 		{
@@ -1521,11 +1656,12 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 			}},
 		},
 		{
-			name: "the same hypothesis with no owner, which leaves the choice to the primary agent",
+			name: "the same hypothesis with no owner is refused instead of defaulting to commander",
 			subtasks: []SubtaskInfo{{
 				Mode: PlanModeDiagnosis, Title: "锁竞争",
 				Description: "pg_locks / pg_stat_activity 的实时读数显示有锁等待关系",
 			}},
+			wantErr: "缺少 assigned_to",
 		},
 	}
 
@@ -1548,10 +1684,108 @@ func TestArgs_SubtaskList_ValidateRefusesAPlanWithoutAnExecutableHypothesis(t *t
 		if tc.wantAssignedTo != "" && tc.subtasks[0].AssignedTo != tc.wantAssignedTo {
 			t.Errorf("assigned_to = %q, want %q", tc.subtasks[0].AssignedTo, tc.wantAssignedTo)
 		}
-		if tc.wantAssignedTo != "" && !strings.Contains(tc.subtasks[0].Description, "已自动改派") {
+		if tc.wantAssignedTo != "" && !strings.Contains(tc.subtasks[0].Description, AutoReassignNotePrefix) {
 			t.Errorf("the plan does not record the reassignment reason: %q", tc.subtasks[0].Description)
 		}
 	}
+}
+
+func TestArgs_SubtaskList_RequiresAKnownAssignee(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		assignedTo string
+		wantErr    string
+	}{
+		{name: "missing owner", wantErr: "缺少 assigned_to"},
+		{name: "blank owner", assignedTo: "   ", wantErr: "缺少 assigned_to"},
+		{name: "unknown owner", assignedTo: "log-analyzer", wantErr: "不是可用的执行者"},
+		{name: "commander", assignedTo: "commander"},
+		{name: "triage", assignedTo: "triage"},
+		{name: "log analyst", assignedTo: "log_analyst"},
+		{name: "metrics analyst", assignedTo: "metrics_analyst"},
+		{name: "change analyst", assignedTo: "change_analyst"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := SubtaskList{Subtasks: SubtaskInfos{{
+				Mode:        PlanModeDiagnosis,
+				Title:       "核对目标状态",
+				Description: "读取目标状态，验证假设是否成立",
+				AssignedTo:  tc.assignedTo,
+			}}}.Validate()
+
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("refused assignee %q: %v", tc.assignedTo, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("accepted assignee %q", tc.assignedTo)
+			}
+			if !strings.Contains(err.Error(), "assigned_to") || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("refusal %q does not contain assigned_to and %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestArgs_SubtaskPatch_AddRequiresAKnownAssignee(t *testing.T) {
+	t.Parallel()
+
+	add := func(assignedTo string) SubtaskPatch {
+		return SubtaskPatch{Operations: SubtaskOperations{{
+			Op:          SubtaskOpAdd,
+			Title:       "补充检查",
+			Description: "读取目标状态，验证假设是否成立",
+			AssignedTo:  assignedTo,
+		}}}
+	}
+
+	for _, role := range []string{"commander", "triage", "log_analyst", "metrics_analyst", "change_analyst"} {
+		t.Run("accepts "+role, func(t *testing.T) {
+			t.Parallel()
+
+			if err := add(role).Validate(); err != nil {
+				t.Fatalf("refused valid assignee %q: %v", role, err)
+			}
+		})
+	}
+
+	t.Run("refuses a missing owner", func(t *testing.T) {
+		t.Parallel()
+
+		err := add("").Validate()
+		if err == nil || !strings.Contains(err.Error(), "缺少 assigned_to") {
+			t.Fatalf("Validate() = %v, want a missing assigned_to error", err)
+		}
+	})
+
+	t.Run("refuses an unknown owner", func(t *testing.T) {
+		t.Parallel()
+
+		err := add("triage_v2").Validate()
+		if err == nil || !strings.Contains(err.Error(), "不是可用的执行者") {
+			t.Fatalf("Validate() = %v, want an unknown-role error", err)
+		}
+	})
+
+	t.Run("modify can still leave the owner unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		id := int64(7)
+		patch := SubtaskPatch{Operations: SubtaskOperations{{
+			Op: SubtaskOpModify, ID: &id, Title: "narrow the window",
+		}}}
+		if err := patch.Validate(); err != nil {
+			t.Fatalf("modify without assigned_to was refused: %v", err)
+		}
+	})
 }
 
 func TestArgs_SubtaskPatch_ValidateRefusesAnAddedEntryWithAnUnknownOwner(t *testing.T) {

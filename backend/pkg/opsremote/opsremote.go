@@ -319,15 +319,19 @@ type limitedWriter struct {
 }
 
 func (w *limitedWriter) Write(p []byte) (int, error) {
+	written := len(p)
 	if w.remaining <= 0 {
-		return len(p), nil
+		return written, nil
 	}
 	if len(p) > w.remaining {
 		p = p[:w.remaining]
 	}
 	n, err := w.buf.Write(p)
 	w.remaining -= n
-	return len(p), err
+	if err != nil {
+		return n, err
+	}
+	return written, nil
 }
 
 // RedactPassword strips the target password from any text that may be echoed

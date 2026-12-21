@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -1633,4 +1634,34 @@ func TestFlows_flowForAssistant_RespectsTheActiveFlowLimit(t *testing.T) {
 	var createErr *FlowCreateError
 	require.ErrorAs(t, err, &createErr)
 	assert.Equal(t, CodeFlowCapacityExceeded, createErr.Code)
+}
+
+func TestFlows_FlowPreparationAndCreatedLeaseAreConfigurable(t *testing.T) {
+	t.Setenv("OPSAGI_FLOW_PREPARE_TIMEOUT", "40m")
+	t.Setenv("OPSAGI_FLOW_CREATED_LEASE", "25m")
+
+	assert.Equal(t, 40*time.Minute, flowPrepareTimeout())
+	assert.Equal(t, 25*time.Minute, flowCreatedLease())
+
+	t.Setenv("OPSAGI_FLOW_PREPARE_TIMEOUT", "not-a-duration")
+	t.Setenv("OPSAGI_FLOW_CREATED_LEASE", "-1m")
+
+	assert.Equal(t, defaultFlowPrepareTimeout, flowPrepareTimeout())
+	assert.Equal(t, defaultFlowCreatedLease, flowCreatedLease())
+}
+
+func TestFlows_CreateFlowWithAlertContext_RefusesMalformedTargetRefsBeforeReserving(t *testing.T) {
+	fc := &flowController{}
+
+	_, err := fc.createFlowWithModeAndAlert(
+		context.Background(), 1, "restart the broken container", "diagnosis", "off", "enforce", false,
+		json.RawMessage(`{"target_refs":[{"kind":"container"}]}`),
+		"anthropic", "anthropic", nil,
+	)
+
+	require.Error(t, err)
+	var createErr *FlowCreateError
+	require.ErrorAs(t, err, &createErr)
+	assert.Equal(t, CodeFlowInvalidAlertContext, createErr.Code)
+	assert.Contains(t, createErr.Message, "no usable container name")
 }

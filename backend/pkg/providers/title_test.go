@@ -3,12 +3,16 @@ package providers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"opsagi/pkg/config"
 	"opsagi/pkg/database"
 	"opsagi/pkg/docker"
+	"opsagi/pkg/providers/pconfig"
 	"opsagi/pkg/providers/provider"
 	"opsagi/pkg/providers/tester/mock"
 	"opsagi/pkg/templates"
@@ -16,6 +20,118 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type titleBudgetProvider struct {
+	provider.Provider
+
+	calls           int
+	block           bool
+	response        string
+	err             error
+	deadlinePresent bool
+}
+
+func (p *titleBudgetProvider) Call(
+	ctx context.Context, _ pconfig.ProviderOptionsType, _ string,
+) (string, error) {
+	p.calls++
+	_, p.deadlinePresent = ctx.Deadline()
+
+	if p.block {
+		<-ctx.Done()
+	}
+	if p.err != nil {
+		return "", p.err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	return p.response, nil
+}
+
+func TestTitle_GetTaskTitle_ModelCallBudget(t *testing.T) {
+	t.Run("normal response", func(t *testing.T) {
+		prv := &titleBudgetProvider{response: "**Check Kernel Version**"}
+		fp := newFlowProvider()
+		fp.Provider = prv
+		fp.prompter = templates.NewDefaultPrompter()
+
+		title, err := fp.GetTaskTitle(context.Background(), "check the kernel version")
+
+		require.NoError(t, err)
+		assert.Equal(t, "Check Kernel Version", title)
+		assert.Equal(t, 1, prv.calls)
+		assert.True(t, prv.deadlinePresent, "the title model call must run under a wall-clock deadline")
+	})
+
+	t.Run("budget exhausted", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			prv := &titleBudgetProvider{
+				block: true,
+				err:   errors.New("provider ignored cancellation"),
+			}
+			fp := newFlowProvider()
+			fp.Provider = prv
+			fp.prompter = templates.NewDefaultPrompter()
+
+			started := time.Now()
+			_, err := fp.GetTaskTitle(context.Background(), "check the kernel version")
+			elapsed := time.Since(started)
+
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrTaskTitleBudget)
+			assert.NotErrorIs(t, err, context.DeadlineExceeded,
+				"an internal title budget must not look like an operator-owned context deadline")
+			assert.Equal(t, maxTaskTitleModelCallBudget, elapsed)
+			assert.Equal(t, 1, prv.calls)
+		})
+	})
+
+	t.Run("parent deadline wins", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			const parentTimeout = 30 * time.Second
+
+			prv := &titleBudgetProvider{
+				block: true,
+				err:   errors.New("provider masked the deadline"),
+			}
+			fp := newFlowProvider()
+			fp.Provider = prv
+			fp.prompter = templates.NewDefaultPrompter()
+			ctx, cancel := context.WithTimeout(context.Background(), parentTimeout)
+			defer cancel()
+
+			started := time.Now()
+			_, err := fp.GetTaskTitle(ctx, "check the kernel version")
+
+			require.Error(t, err)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.NotErrorIs(t, err, ErrTaskTitleBudget,
+				"a caller deadline must remain distinguishable from the internal title budget")
+			assert.Equal(t, parentTimeout, time.Since(started))
+			assert.Equal(t, 1, prv.calls)
+		})
+	})
+
+	t.Run("parent cancellation wins", func(t *testing.T) {
+		prv := &titleBudgetProvider{
+			block: true,
+			err:   errors.New("provider ignored cancellation"),
+		}
+		fp := newFlowProvider()
+		fp.Provider = prv
+		fp.prompter = templates.NewDefaultPrompter()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := fp.GetTaskTitle(ctx, "check the kernel version")
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, ErrTaskTitleBudget)
+		assert.Zero(t, prv.calls, "a canceled caller must stop before the model call")
+	})
+}
 
 func TestTitle_NormalizeTitle_KeepsOnlyThePlainTitleText(t *testing.T) {
 	t.Parallel()

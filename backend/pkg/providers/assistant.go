@@ -619,12 +619,21 @@ func (ap *assistantProvider) patchAssistantFlowSubtasks(
 	// result contains only entries that were in patchableSubs (minus removed ones)
 	// plus any new entries from add operations — all safe to create unconditionally.
 	for _, info := range result {
+		role, err := tools.RequireRole(info.AssignedTo)
+		if err != nil {
+			return fmt.Errorf("failed to create subtask %q for task %d: assigned_to 不合法: %w", info.Title, taskID, err)
+		}
+		mode := info.Mode
+		if mode == "" {
+			mode = tools.PlanModeDiagnosis
+		}
 		if _, err := db.CreateSubtask(ctx, database.CreateSubtaskParams{
-			Status:      database.SubtaskStatusCreated,
-			TaskID:      taskID,
-			Title:       info.Title,
-			Description: info.Description,
-			PlanMode:    tools.PlanModeDiagnosis,
+			Status:       database.SubtaskStatusCreated,
+			TaskID:       taskID,
+			Title:        info.Title,
+			Description:  info.Description,
+			PlanMode:     mode,
+			AssignedRole: role,
 		}); err != nil {
 			return fmt.Errorf("failed to create subtask %q for task %d: %w", info.Title, taskID, err)
 		}

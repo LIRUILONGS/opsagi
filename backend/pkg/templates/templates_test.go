@@ -281,6 +281,10 @@ func TestTemplates_RenderPrompt_CommanderStatesWhatItMayChangePerMode(t *testing
 			values[variable] = "x"
 		}
 		values["WritesEnabled"] = writes
+		values["OpsProbesEnabled"] = true
+		values["PromQueryEnabled"] = false
+		values["K8sGetEnabled"] = false
+		values["TraceEnabled"] = false
 		values["ApplyToolName"] = "<apply>"
 		values["AskUserEnabled"] = ask
 		values["Unattended"] = unattended
@@ -334,6 +338,10 @@ func TestTemplates_RenderPrompt_RefinerPlansAWriteOnlyWhenOneIsWaiting(t *testin
 			values[variable] = "x"
 		}
 		values["WritesEnabled"] = writes
+		values["OpsProbesEnabled"] = true
+		values["PromQueryEnabled"] = false
+		values["K8sGetEnabled"] = false
+		values["TraceEnabled"] = false
 		values["ApplyToolName"] = "<apply>"
 		values["N"] = 3
 
@@ -357,4 +365,390 @@ func TestTemplates_RenderPrompt_RefinerPlansAWriteOnlyWhenOneIsWaiting(t *testin
 		assert.Contains(t, rendered, "审批编号")
 		assert.Contains(t, rendered, "变更结论")
 	})
+}
+
+// A plan without a commander closure ends in a pile of evidence and no
+// diagnosis or optimization result. The generator and refiner are the only
+// places that can keep that step in the plan.
+func TestTemplates_RenderPrompt_PlansKeepACommanderClosure(t *testing.T) {
+	prompts, err := GetDefaultPrompts()
+	require.NoError(t, err)
+
+	values := func(promptType PromptType) map[string]any {
+		params := make(map[string]any, len(PromptVariables[promptType]))
+		for _, variable := range PromptVariables[promptType] {
+			params[variable] = "x"
+		}
+		params["N"] = 5
+		params["OpsProbesEnabled"] = true
+		params["PromQueryEnabled"] = true
+		params["K8sGetEnabled"] = true
+		params["TraceEnabled"] = true
+		params["WritesEnabled"] = false
+
+		return params
+	}
+
+	t.Run("the generator ends every non-empty plan with a commander closure", func(t *testing.T) {
+		rendered, err := RenderPrompt(string(PromptTypeGenerator), prompts.AgentsPrompts.Generator.System.Template, values(PromptTypeGenerator))
+		require.NoError(t, err)
+
+		for _, want := range []string{
+			"非空计划的最后一条必须是 `assigned_to=commander` 的收口子任务",
+			"`optimization_result`",
+			"每一条的 `mode` 必须全部写成 `optimization`",
+		} {
+			assert.Contains(t, rendered, want)
+		}
+	})
+
+	t.Run("the refiner keeps or restores the commander closure", func(t *testing.T) {
+		rendered, err := RenderPrompt(string(PromptTypeRefiner), prompts.AgentsPrompts.Refiner.System.Template, values(PromptTypeRefiner))
+		require.NoError(t, err)
+
+		for _, want := range []string{
+			"commander 收口必须保留在计划最后",
+			"不得 `remove`",
+			"必须 `add` 一条 `assigned_to=commander` 的收口子任务",
+			"`optimization_result`",
+			"`reorder`",
+			"`after_id`",
+		} {
+			assert.Contains(t, rendered, want)
+		}
+	})
+}
+
+// Commander-only tools such as ops_sandbox were described in the planner
+// prompts as if analysts could run them. That forced auto-reassignment or
+// dropped evidence steps. The prompts must keep them with commander.
+func TestTemplates_RenderPrompt_CommanderOnlyToolsStayWithCommander(t *testing.T) {
+	prompts, err := GetDefaultPrompts()
+	require.NoError(t, err)
+
+	commanderTools := []string{
+		"ops_sandbox", "ops_trace", "ops_baseline", "ops_diff", "ops_watch",
+	}
+	planValues := map[string]any{
+		"Task":              map[string]any{"Input": "主机 CPU 抖动"},
+		"Tasks":             []any{},
+		"Subtasks":          []any{},
+		"PlannedSubtasks":   []any{},
+		"CompletedSubtasks": []any{},
+		"ExecutionState":    "",
+		"ExecutionLogs":     "",
+		"OpsProbesEnabled":  true,
+		"PromQueryEnabled":  false,
+		"K8sGetEnabled":     false,
+		"TraceEnabled":      true,
+		"WritesEnabled":     false,
+	}
+	systemValues := func(promptType PromptType) map[string]any {
+		values := make(map[string]any, len(PromptVariables[promptType]))
+		for _, variable := range PromptVariables[promptType] {
+			values[variable] = "x"
+		}
+		values["WritesEnabled"] = false
+		values["OpsProbesEnabled"] = true
+		values["PromQueryEnabled"] = false
+		values["K8sGetEnabled"] = false
+		values["TraceEnabled"] = true
+		values["N"] = 5
+
+		return values
+	}
+
+	tests := []struct {
+		name        string
+		promptName  string
+		template    string
+		values      map[string]any
+		wantPhrases []string
+	}{
+		{
+			name:       "generator human prompt",
+			promptName: string(PromptTypeSubtasksGenerator),
+			template:   prompts.AgentsPrompts.Generator.Human.Template,
+			values:     planValues,
+			wantPhrases: []string{
+				"commander-only", "不得派给任何分析师", "assigned_to=commander", "合并进",
+			},
+		},
+		{
+			name:       "refiner human prompt",
+			promptName: string(PromptTypeSubtasksRefiner),
+			template:   prompts.AgentsPrompts.Refiner.Human.Template,
+			values:     planValues,
+			wantPhrases: []string{
+				"commander-only", "不得派给任何分析师", "assigned_to=commander", "合并进",
+			},
+		},
+		{
+			name:       "generator system prompt",
+			promptName: string(PromptTypeGenerator),
+			template:   prompts.AgentsPrompts.Generator.System.Template,
+			values:     systemValues(PromptTypeGenerator),
+			wantPhrases: []string{
+				"commander-only", "不能派给分析师", "assigned_to=commander", "ops_sandbox",
+			},
+		},
+		{
+			name:       "refiner system prompt",
+			promptName: string(PromptTypeRefiner),
+			template:   prompts.AgentsPrompts.Refiner.System.Template,
+			values:     systemValues(PromptTypeRefiner),
+			wantPhrases: []string{
+				"commander-only", "只能由 `assigned_to=commander` 使用", "不要新增第二条 commander",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := RenderPrompt(tc.promptName, tc.template, tc.values)
+			require.NoError(t, err)
+
+			for _, toolName := range commanderTools {
+				assert.Contains(t, rendered, toolName, "the prompt must name %s as commander-only", toolName)
+			}
+			for _, phrase := range tc.wantPhrases {
+				assert.Contains(t, rendered, phrase)
+			}
+		})
+	}
+}
+
+// The commander fabricated base-1/base-2 when the task had no baseline sample.
+// The prompt must make "missing baseline" a valid answer and forbid invented ids.
+func TestTemplates_RenderPrompt_CommanderAnchorsOpsDiffToRealSamples(t *testing.T) {
+	prompts, err := GetDefaultPrompts()
+	require.NoError(t, err)
+
+	values := make(map[string]any, len(PromptVariables[PromptTypeCommander]))
+	for _, variable := range PromptVariables[PromptTypeCommander] {
+		values[variable] = "x"
+	}
+	values["WritesEnabled"] = false
+	values["OpsProbesEnabled"] = true
+	values["PromQueryEnabled"] = false
+	values["K8sGetEnabled"] = false
+	values["TraceEnabled"] = false
+	values["AskUserEnabled"] = false
+	values["Unattended"] = false
+	values["OptimizationMode"] = false
+
+	rendered, err := RenderPrompt(string(PromptTypeCommander), prompts.AgentsPrompts.Commander.System.Template, values)
+	require.NoError(t, err)
+
+	for _, want := range []string{
+		"ops_diff 的 before / after 只能使用本 flow 的 ops_baseline 实际返回的采样编号",
+		"没有采样就写「缺基线」",
+		"不得编造 base-1 / base-2 这类编号",
+	} {
+		assert.Contains(t, rendered, want)
+	}
+}
+
+func commanderAvailabilityValues(ops, prom, k8s, trace, writes bool) map[string]any {
+	values := make(map[string]any, len(PromptVariables[PromptTypeCommander]))
+	for _, variable := range PromptVariables[PromptTypeCommander] {
+		values[variable] = "x"
+	}
+	values["OpsProbesEnabled"] = ops
+	values["PromQueryEnabled"] = prom
+	values["K8sGetEnabled"] = k8s
+	values["TraceEnabled"] = trace
+	values["WritesEnabled"] = writes
+	values["AskUserEnabled"] = false
+	values["Unattended"] = false
+	values["OptimizationMode"] = false
+	values["ApplyToolName"] = "ops_apply"
+	values["TraceToolName"] = "ops_trace"
+	values["WatchToolName"] = "ops_watch"
+	values["SandboxToolName"] = "ops_sandbox"
+	values["AskToolName"] = "ask_user"
+	values["ExecutionContext"] = ""
+	values["Lang"] = "zh"
+
+	return values
+}
+
+// The executor trims absent probes before the model sees the tool list. The
+// commander prompt must not advertise the trimmed names and spend turns on
+// calls that can only fail.
+func TestTemplates_RenderPrompt_CommanderShowsOnlyConfiguredProbes(t *testing.T) {
+	prompts, err := GetDefaultPrompts()
+	require.NoError(t, err)
+	commander := prompts.AgentsPrompts.Commander.System.Template
+
+	render := func(t *testing.T, ops, prom, k8s, trace, writes bool) string {
+		t.Helper()
+
+		rendered, err := RenderPrompt(
+			string(PromptTypeCommander), commander,
+			commanderAvailabilityValues(ops, prom, k8s, trace, writes),
+		)
+		require.NoError(t, err)
+
+		return rendered
+	}
+
+	allProbes := []string{
+		"ops_containers", "ops_logs", "ops_system", "ops_baseline", "ops_diff",
+		"ops_exec", "ops_sandbox", "ops_watch", "ops_trace", "ops_apply",
+		"prom_query", "k8s_get",
+	}
+
+	t.Run("an unconfigured flow lists no unavailable probe", func(t *testing.T) {
+		rendered := render(t, false, false, false, false, false)
+
+		for _, hidden := range allProbes {
+			assert.NotContains(t, rendered, hidden)
+		}
+		assert.Contains(t, rendered, "缺口")
+	})
+
+	t.Run("a fully configured flow lists every probe", func(t *testing.T) {
+		rendered := render(t, true, true, true, true, true)
+
+		for _, shown := range allProbes {
+			assert.Contains(t, rendered, shown)
+		}
+	})
+
+	t.Run("bypass probes do not depend on host probes", func(t *testing.T) {
+		promOnly := render(t, false, true, false, false, false)
+		assert.Contains(t, promOnly, "prom_query")
+		assert.NotContains(t, promOnly, "k8s_get")
+		assert.NotContains(t, promOnly, "ops_containers")
+		assert.NotContains(t, promOnly, "ops_sandbox")
+		assert.NotContains(t, promOnly, "ops_trace")
+		assert.NotContains(t, promOnly, "ops_apply")
+
+		k8sOnly := render(t, false, false, true, false, false)
+		assert.Contains(t, k8sOnly, "k8s_get")
+		assert.NotContains(t, k8sOnly, "prom_query")
+		assert.NotContains(t, k8sOnly, "ops_logs")
+	})
+
+	t.Run("trace is listed only when kernel tracing is enabled", func(t *testing.T) {
+		withoutTrace := render(t, true, false, false, false, false)
+		assert.Contains(t, withoutTrace, "ops_containers")
+		assert.Contains(t, withoutTrace, "ops_sandbox")
+		assert.NotContains(t, withoutTrace, "ops_trace")
+		assert.Contains(t, withoutTrace, "没开内核追踪")
+		assert.NotContains(t, withoutTrace, "ops_apply")
+
+		withTrace := render(t, true, false, false, true, false)
+		assert.Contains(t, withTrace, "ops_trace")
+	})
+}
+
+func plannerTemplateValues(promptType PromptType) map[string]any {
+	values := make(map[string]any, len(PromptVariables[promptType]))
+	for _, variable := range PromptVariables[promptType] {
+		values[variable] = "x"
+	}
+	values["Task"] = map[string]any{"Input": "主机 CPU 抖动"}
+	values["Tasks"] = []any{}
+	values["Subtasks"] = []any{}
+	values["PlannedSubtasks"] = []any{}
+	values["CompletedSubtasks"] = []any{}
+	values["ExecutionState"] = ""
+	values["ExecutionLogs"] = ""
+	values["N"] = 5
+	values["Lang"] = "zh"
+	values["SubtaskListToolName"] = "subtask_list"
+	values["SubtaskPatchToolName"] = "subtask_patch"
+	values["ApplyToolName"] = "ops_apply"
+	values["ToolPlaceholder"] = ""
+
+	return values
+}
+
+// Planners choose which roles and commander-only tools to use. Their prompts
+// must branch on the same availability the executor uses, not invite work that
+// can never run.
+func TestTemplates_RenderPrompt_PlannerGuidesOnlyConfiguredTools(t *testing.T) {
+	prompts, err := GetDefaultPrompts()
+	require.NoError(t, err)
+
+	planPrompts := []struct {
+		name       string
+		promptType PromptType
+		promptName string
+		template   string
+	}{
+		{"generator system", PromptTypeGenerator, string(PromptTypeGenerator), prompts.AgentsPrompts.Generator.System.Template},
+		{"generator human", PromptTypeSubtasksGenerator, string(PromptTypeSubtasksGenerator), prompts.AgentsPrompts.Generator.Human.Template},
+		{"refiner system", PromptTypeRefiner, string(PromptTypeRefiner), prompts.AgentsPrompts.Refiner.System.Template},
+		{"refiner human", PromptTypeSubtasksRefiner, string(PromptTypeSubtasksRefiner), prompts.AgentsPrompts.Refiner.Human.Template},
+	}
+	optionalTools := []string{
+		"prom_query", "k8s_get", "ops_trace", "ops_apply",
+		"ops_sandbox", "ops_baseline", "ops_diff", "ops_watch",
+	}
+
+	for _, tc := range planPrompts {
+		t.Run(tc.name, func(t *testing.T) {
+			disabled := plannerTemplateValues(tc.promptType)
+			for _, key := range []string{"OpsProbesEnabled", "PromQueryEnabled", "K8sGetEnabled", "TraceEnabled", "WritesEnabled"} {
+				disabled[key] = false
+			}
+			rendered, err := RenderPrompt(tc.promptName, tc.template, disabled)
+			require.NoError(t, err)
+			for _, hidden := range optionalTools {
+				assert.NotContains(t, rendered, hidden)
+			}
+			assert.Contains(t, rendered, "未配置")
+			assert.Contains(t, rendered, "缺口")
+
+			enabled := plannerTemplateValues(tc.promptType)
+			for _, key := range []string{"OpsProbesEnabled", "PromQueryEnabled", "K8sGetEnabled", "TraceEnabled", "WritesEnabled"} {
+				enabled[key] = true
+			}
+			rendered, err = RenderPrompt(tc.promptName, tc.template, enabled)
+			require.NoError(t, err)
+			for _, shown := range []string{"prom_query", "k8s_get", "ops_trace", "ops_apply", "ops_sandbox", "ops_baseline"} {
+				assert.Contains(t, rendered, shown)
+			}
+		})
+	}
+}
+
+func TestTemplates_RenderPrompt_AnalystsDeferToTheirActualToolList(t *testing.T) {
+	prompts, err := GetDefaultPrompts()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		template string
+		guarded  []string
+	}{
+		{"triage", prompts.AgentsPrompts.Triage.System.Template, []string{"k8s_get"}},
+		{"log_analyst", prompts.AgentsPrompts.LogAnalyst.System.Template, []string{"ops_logs", "k8s_get"}},
+		{"metrics_analyst", prompts.AgentsPrompts.MetricsAnalyst.System.Template, []string{"prom_query", "k8s_get"}},
+		{"change_analyst", prompts.AgentsPrompts.ChangeAnalyst.System.Template, []string{"k8s_get"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := RenderPrompt(tc.name, tc.template, map[string]any{"Lang": "zh"})
+			require.NoError(t, err)
+			assert.Contains(t, rendered, "只调用你工具表中实际存在的工具")
+			assert.Contains(t, rendered, "一律不要调用")
+
+			for _, line := range strings.Split(rendered, "\n") {
+				for _, probe := range tc.guarded {
+					if !strings.Contains(line, probe) {
+						continue
+					}
+					assert.Contains(t, line, "工具表", "line naming %s must defer to the registered tool list", probe)
+					assert.True(t,
+						strings.Contains(line, "不要调用") || strings.Contains(line, "不要写进"),
+						"line naming %s must explicitly disable an absent tool: %s", probe, line)
+				}
+			}
+		})
+	}
 }

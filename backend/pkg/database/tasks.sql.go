@@ -313,6 +313,35 @@ func (q *Queries) UpdateTaskResult(ctx context.Context, arg UpdateTaskResultPara
 	return i, err
 }
 
+const updateTaskResultIfEmpty = `-- name: UpdateTaskResultIfEmpty :one
+UPDATE tasks
+SET result = $1
+WHERE id = $2 AND (result IS NULL OR btrim(result) = '')
+RETURNING id, status, title, input, result, flow_id, created_at, updated_at, waiting_reason
+`
+
+type UpdateTaskResultIfEmptyParams struct {
+	Result string `json:"result"`
+	ID     int64  `json:"id"`
+}
+
+func (q *Queries) UpdateTaskResultIfEmpty(ctx context.Context, arg UpdateTaskResultIfEmptyParams) (Task, error) {
+	row := q.db.QueryRowContext(ctx, updateTaskResultIfEmpty, arg.Result, arg.ID)
+	var i Task
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.Title,
+		&i.Input,
+		&i.Result,
+		&i.FlowID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WaitingReason,
+	)
+	return i, err
+}
+
 const updateTaskStatus = `-- name: UpdateTaskStatus :one
 UPDATE tasks
 SET status = $1, waiting_reason = $2

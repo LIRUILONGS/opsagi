@@ -63,7 +63,7 @@ type SubtaskInfo struct {
 	// record keeps them apart from the prose, so a later reader can group work by
 	// specialist and check a finding against what the plan promised to look for.
 	Mode           string `json:"mode" jsonschema:"required,type=string" jsonschema_description:"这条子任务属于哪条链路：diagnosis=故障定位，optimization=性能优化。它决定执行者最后用哪个出口收尾，必须选一个，不能留空。"`
-	AssignedTo     string `json:"assigned_to,omitempty" jsonschema:"title=Assigned specialist" jsonschema_description:"建议由谁执行：commander / triage / log_analyst / metrics_analyst / change_analyst。留空表示交给主 agent 自己判断。"`
+	AssignedTo     string `json:"assigned_to" jsonschema:"required,title=Assigned specialist" jsonschema_description:"必填。按证据面指定执行者：commander / triage / log_analyst / metrics_analyst / change_analyst。日志归 log_analyst，指标归 metrics_analyst，变更归 change_analyst，影响面归 triage，跨证据综合归 commander。"`
 	ExpectedSignal string `json:"expected_signal,omitempty" jsonschema:"title=Expected signal" jsonschema_description:"如果假设成立，具体应看到什么：一条日志模板、一个指标形态、一个容器状态。写不出期望信号的假设不要提交。"`
 }
 
@@ -131,11 +131,12 @@ type SubtaskPatch struct {
 
 type TaskResult struct {
 	// Success is a pointer so an omitted field is distinguishable from false.
-	// It decides whether the task is recorded as finished or failed, and a model
-	// that leaves it out must be asked again rather than have a failure assumed.
-	Success *Bool  `json:"success" jsonschema:"title=Execution result,type=boolean" jsonschema_description:"True if the task was executed successfully and its objective was reached"`
-	Result  string `json:"result" jsonschema:"required,title=Task result description" jsonschema_description:"Engagement-log closing entry — fully detailed write-up of the task/subtask outcome (what was achieved or why it failed). Written in the engagement language declared by your system prompt."`
-	Message string `json:"message" jsonschema:"required,title=Task result message" jsonschema_description:"Engagement-log closing summary — a concise 1-2 sentence recap of the outcome and the path taken to reach the goal. Written in the engagement language declared by your system prompt."`
+	// For report_result it describes delivery of the closing report, not the
+	// diagnostic confidence or whether remediation succeeded. A model that
+	// leaves it out must be asked again rather than have an outcome assumed.
+	Success *Bool  `json:"success" jsonschema:"title=Report delivery status,type=boolean" jsonschema_description:"True when the closing report has been delivered in full and the task can be wrapped up. This is report delivery status, NOT diagnostic confidence or whether a proposed fix was verified or executed. If the root cause is unverified, evidence is incomplete, or remediation was not executed, still set success=true and state that gap in result and message; never encode unverified as success=false. Use false only when no usable closing report can be delivered."`
+	Result  string `json:"result" jsonschema:"required,title=Task result description" jsonschema_description:"Engagement-log closing entry — the complete report text the operator will read, including conclusion, evidence, impact, and any unverified or failure semantics. Written in the engagement language declared by your system prompt."`
+	Message string `json:"message" jsonschema:"required,title=Task result message" jsonschema_description:"Engagement-log closing summary — a concise 1-2 sentence recap of the delivered report and its diagnostic/unverified outcome. Written in the engagement language declared by your system prompt."`
 }
 
 const (
@@ -373,12 +374,12 @@ type PatchFlowSubtasksAction struct {
 
 // ValidateSubtaskPatch validates the operations in a SubtaskPatch
 // Validate reports an omitted success flag. Decoding cannot: a missing JSON
-// field leaves the zero value and returns no error, which would record finished
-// work as failed. The message names the field so the tool-call fixer can ask
+// field leaves the zero value and returns no error, losing the explicit
+// delivery outcome. The message names the field so the tool-call fixer can ask
 // for it again.
 func (tr TaskResult) Validate() error {
 	if tr.Success == nil {
-		return fmt.Errorf("success is required: state explicitly whether the objective was reached")
+		return fmt.Errorf("success is required: state explicitly whether the closing report was delivered")
 	}
 
 	return nil
@@ -397,16 +398,79 @@ func (d Done) Validate() error {
 // description cannot drop the signal the plan will be judged against.
 func (i SubtaskInfo) PlanDescription(lang string) string {
 	l := PlanLabelsFor(lang)
+	description, existingSignal, existingOwner := splitTrailingPlanHints(i.Description, l)
 
-	lines := []string{i.Description}
-	if i.ExpectedSignal != "" {
-		lines = append(lines, l.ExpectedSignal+l.Sep+i.ExpectedSignal)
+	expectedSignal := strings.TrimSpace(i.ExpectedSignal)
+	if expectedSignal == "" {
+		expectedSignal = existingSignal
 	}
-	if i.AssignedTo != "" {
-		lines = append(lines, l.AssignedTo+l.Sep+i.AssignedTo)
+	assignedTo := strings.TrimSpace(i.AssignedTo)
+	if assignedTo == "" {
+		assignedTo = existingOwner
+	}
+
+	lines := make([]string, 0, 3)
+	if description != "" {
+		lines = append(lines, description)
+	}
+	if expectedSignal != "" {
+		lines = append(lines, l.ExpectedSignal+l.Sep+expectedSignal)
+	}
+	if assignedTo != "" {
+		lines = append(lines, l.AssignedTo+l.Sep+assignedTo)
 	}
 
 	return strings.Join(lines, "\n\n")
+}
+
+// splitTrailingPlanHints removes the hint blocks that PlanDescription appends.
+// Refiner prompts receive persisted descriptions and models echo them back when
+// modifying an entry; without this, every refinement round appended another
+// signal/owner block and the description grew without bound.
+func splitTrailingPlanHints(description string, l planLabels) (string, string, string) {
+	body := strings.TrimRight(description, " \t\r\n")
+	var signal, owner string
+
+	for {
+		idx := strings.LastIndex(body, "\n\n")
+		if idx < 0 {
+			break
+		}
+		prefix, value, ok := matchPlanHintBlock(strings.TrimSpace(body[idx+2:]), l)
+		if !ok {
+			break
+		}
+		if prefix == l.ExpectedSignal+l.Sep && signal == "" {
+			signal = value
+		}
+		if prefix == l.AssignedTo+l.Sep && owner == "" {
+			owner = value
+		}
+		body = strings.TrimRight(body[:idx], " \t\r\n")
+	}
+
+	if prefix, value, ok := matchPlanHintBlock(strings.TrimSpace(body), l); ok {
+		if prefix == l.ExpectedSignal+l.Sep && signal == "" {
+			signal = value
+		}
+		if prefix == l.AssignedTo+l.Sep && owner == "" {
+			owner = value
+		}
+		body = ""
+	}
+
+	return body, signal, owner
+}
+
+func matchPlanHintBlock(block string, l planLabels) (string, string, bool) {
+	prefixes := []string{l.ExpectedSignal + l.Sep, l.AssignedTo + l.Sep}
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(block, prefix) {
+			return prefix, strings.TrimSpace(strings.TrimPrefix(block, prefix)), true
+		}
+	}
+
+	return "", "", false
 }
 
 // AnalystQuestion is the payload of every delegation: the commander says what
@@ -444,6 +508,12 @@ var aiopsSpecialists = func() map[string]struct{} {
 // that column existed.
 const planModePrefix = "【目标类型："
 
+// AutoReassignNotePrefix marks a description that was rewritten by
+// autoReassignSubtask. Plan normalization uses it to distinguish a real
+// commander closing subtask from an analyst task that merely fell back to the
+// commander toolset.
+const AutoReassignNotePrefix = "已自动改派："
+
 // evidenceTools names the tool that reads each data source a plan can cite. A
 // subtask delegated to a specialist whose table does not hold that tool cannot
 // be carried out: the analyst reads what it does have, finds nothing there, and
@@ -464,22 +534,309 @@ var evidenceTools = []struct {
 	{OpsTraceToolName, []string{"ops_trace"}},
 }
 
+var (
+	chineseInstructionVerbs = []string{"使用", "调用", "执行", "运行", "查询", "采集", "读取"}
+	englishInstructionVerbs = []string{"use", "run", "call", "invoke", "execute", "query", "collect", "read"}
+
+	evidenceClauseNegations = []string{
+		"不要", "不得", "不能", "不应", "不可", "禁止", "避免", "请勿", "切勿", "勿用",
+		"无需", "不用", "不必", "不需要", "无须", "排除", "而非", "而不是", "不是", "除外",
+		"不使用", "不调用", "不执行", "不运行", "不查询", "不采集", "不读取",
+		"do not", "don't", "must not", "cannot", "never", "avoid", "exclude", "excluding",
+		"without", "not use", "not required", "not needed", "instead of", "rather than", "no need",
+		"仅作背景", "仅供背景", "只作背景", "仅作为背景", "只作为背景", "仅供参考", "仅作参考",
+		"background only", "for reference only",
+	}
+	evidenceClauseDelegations = []string{
+		"转由", "改由", "交给", "交由", "转交", "移交给", "建议由", "建议交给", "其他角色",
+		"delegate", "hand off", "assign to", "assigning to",
+	}
+	evidenceClauseBranches = []string{
+		"否则", "若未", "未命中", "不成立", "失败时", "otherwise", "on failure", "if not",
+	}
+	evidenceClauseContextPrefixes = []string{
+		"背景", "证据", "现象", "参考", "例如", "假设", "如果", "若", "可能", "预期", "期望",
+		"background", "evidence", "for example", "e.g.", "hypothesis", "if ", "when ",
+		"may ", "might ", "should ", "because", "since",
+	}
+	structuredToolFields = []string{
+		"required_tools", "required tools", "required tool", "required_tool",
+		"必须使用的工具", "需要使用的工具", "执行工具", "所需工具", "工具列表", "工具",
+		"tools", "tool",
+	}
+	roleMentionAliases = []struct {
+		alias string
+		role  string
+	}{
+		{"commander", CommanderRoleName},
+		{"指挥官", CommanderRoleName},
+		{"triage", TriageToolName},
+		{"分流", TriageToolName},
+		{"log_analyst", LogAnalystToolName},
+		{"日志分析员", LogAnalystToolName},
+		{"metrics_analyst", MetricsAnalystToolName},
+		{"指标分析员", MetricsAnalystToolName},
+		{"change_analyst", ChangeAnalystToolName},
+		{"变更分析员", ChangeAnalystToolName},
+	}
+)
+
 // evidenceToolsNamedIn returns the evidence tools a subtask text asks for, in
-// catalogue order. A role mismatch is about the whole set: moving a subtask to
-// a role that can read one of its tools but not another just moves the failure.
+// catalogue order. Only explicit execution instructions or structured
+// required-tools fields count: mentioning a tool as background evidence, an
+// exclusion, or another role's suggestion is not a requirement for this owner.
+// A role mismatch is about the whole set: moving a subtask to a role that can
+// read one of its tools but not another just moves the failure.
 func evidenceToolsNamedIn(info SubtaskInfo) []string {
-	text := strings.ToLower(info.Description + "\n" + info.ExpectedSignal)
-	var tools []string
+	found := make(map[string]struct{})
+	for _, tool := range structuredEvidenceTools(info.Description) {
+		found[tool] = struct{}{}
+	}
+	for _, tool := range instructedEvidenceTools(info.Description, info.AssignedTo) {
+		found[tool] = struct{}{}
+	}
+
+	tools := make([]string, 0, len(found))
+	for _, entry := range evidenceTools {
+		if _, ok := found[entry.tool]; ok {
+			tools = append(tools, entry.tool)
+		}
+	}
+
+	return tools
+}
+
+func structuredEvidenceTools(text string) []string {
+	var found []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" || strings.HasPrefix(line, AutoReassignNotePrefix) {
+			continue
+		}
+		for _, segment := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '；' }) {
+			rhs, ok := structuredToolFieldValue(segment)
+			if !ok {
+				continue
+			}
+			if containsAnyPhrase(strings.ToLower(rhs), evidenceClauseNegations) {
+				continue
+			}
+			found = append(found, toolsNamedInText(rhs)...)
+		}
+	}
+
+	return found
+}
+
+func structuredToolFieldValue(segment string) (string, bool) {
+	text := strings.ReplaceAll(strings.ReplaceAll(strings.TrimLeft(strings.TrimSpace(segment), "-*• \t"), "`", ""), "**", "")
+	text = strings.ToLower(strings.TrimSpace(text))
+	for _, field := range structuredToolFields {
+		if !strings.HasPrefix(text, field) {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(text, field))
+		sepLen := 0
+		switch {
+		case strings.HasPrefix(rest, "："):
+			sepLen = len("：")
+		case strings.HasPrefix(rest, ":"), strings.HasPrefix(rest, "="):
+			sepLen = 1
+		default:
+			continue
+		}
+		rhs := strings.TrimSpace(rest[sepLen:])
+		if rhs != "" {
+			return rhs, true
+		}
+	}
+
+	return "", false
+}
+
+func instructedEvidenceTools(text, assignedTo string) []string {
+	var found []string
+	for _, clause := range splitInstructionClauses(text) {
+		low := strings.ToLower(strings.TrimSpace(clause))
+		if low == "" || strings.HasPrefix(low, AutoReassignNotePrefix) {
+			continue
+		}
+		if containsAnyPhrase(low, evidenceClauseNegations) ||
+			containsAnyPhrase(low, evidenceClauseDelegations) ||
+			containsAnyPhrase(low, evidenceClauseBranches) {
+			continue
+		}
+		verbIdx := instructionVerbIndex(low)
+		if verbIdx < 0 {
+			continue
+		}
+		if startsWithAnyPhrase(low[:verbIdx], evidenceClauseContextPrefixes) {
+			continue
+		}
+		if otherRoleMentionedBefore(low, assignedTo, verbIdx) {
+			continue
+		}
+		// The tool mention must follow the instruction verb: "检查 ops_exec
+		// 调用记录" cites a tool, while "使用 ops_exec 查询" asks to run it.
+		found = append(found, toolsNamedInText(low[verbIdx:])...)
+	}
+
+	return found
+}
+
+func splitInstructionClauses(text string) []string {
+	clauses := make([]string, 0, 4)
+	var current strings.Builder
+	flush := func() {
+		if clause := strings.TrimSpace(current.String()); clause != "" {
+			clauses = append(clauses, clause)
+		}
+		current.Reset()
+	}
+
+	for i, r := range text {
+		delimiter := false
+		switch r {
+		case '\n', '\r', ',', '，', ';', '；', '。', '！', '!', '？', '?':
+			delimiter = true
+		case '.':
+			rest := text[i+1:]
+			if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n' || rest[0] == '\r' {
+				prefix := strings.ToLower(strings.TrimSpace(current.String()))
+				delimiter = !strings.HasSuffix(prefix, "e.g") && !strings.HasSuffix(prefix, "i.e")
+			}
+		}
+		if delimiter {
+			flush()
+			continue
+		}
+		current.WriteRune(r)
+	}
+	flush()
+
+	return clauses
+}
+
+func instructionVerbIndex(text string) int {
+	best := -1
+	setBest := func(index int) {
+		if index >= 0 && (best < 0 || index < best) {
+			best = index
+		}
+	}
+	for _, verb := range chineseInstructionVerbs {
+		setBest(strings.Index(text, verb))
+	}
+	for _, verb := range englishInstructionVerbs {
+		setBest(indexToolMarker(text, verb))
+	}
+	for offset := 0; offset < len(text); {
+		index := strings.Index(text[offset:], "用")
+		if index < 0 {
+			break
+		}
+		index += offset
+		allowed := true
+		if index > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(text[:index])
+			allowed = !strings.ContainsRune("可作利费重借通不无勿禁别常专复套应启试", prev)
+		}
+		if allowed {
+			next, _ := utf8.DecodeRuneInString(text[index+len("用"):])
+			allowed = !strings.ContainsRune("于来途法量品户时处", next)
+		}
+		if allowed {
+			setBest(index)
+		}
+		offset = index + len("用")
+	}
+
+	return best
+}
+
+func otherRoleMentionedBefore(text, assignedTo string, verbIdx int) bool {
+	for _, mention := range roleMentionAliases {
+		if mention.role == assignedTo {
+			continue
+		}
+		index := indexToolMarker(text, mention.alias)
+		if index >= 0 && index < verbIdx {
+			return true
+		}
+	}
+
+	return false
+}
+
+func toolsNamedInText(text string) []string {
+	low := strings.ToLower(text)
+	var found []string
 	for _, entry := range evidenceTools {
 		for _, marker := range entry.markers {
-			if strings.Contains(text, marker) {
-				tools = append(tools, entry.tool)
+			if indexToolMarker(low, marker) >= 0 {
+				found = append(found, entry.tool)
 				break
 			}
 		}
 	}
 
-	return tools
+	return found
+}
+
+func indexToolMarker(text, marker string) int {
+	for offset := 0; offset <= len(text)-len(marker); {
+		index := strings.Index(text[offset:], marker)
+		if index < 0 {
+			return -1
+		}
+		index += offset
+		if hasASCIIWordBoundaries(text, index, index+len(marker)) {
+			return index
+		}
+		offset = index + 1
+	}
+
+	return -1
+}
+
+func hasASCIIWordBoundaries(text string, start, end int) bool {
+	if start > 0 && isASCIIWordByte(text[start-1]) {
+		return false
+	}
+	if end < len(text) && isASCIIWordByte(text[end]) {
+		return false
+	}
+
+	return true
+}
+
+func isASCIIWordByte(value byte) bool {
+	return value == '_' ||
+		(value >= 'a' && value <= 'z') ||
+		(value >= 'A' && value <= 'Z') ||
+		(value >= '0' && value <= '9')
+}
+
+func containsAnyPhrase(text string, phrases []string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func startsWithAnyPhrase(text string, phrases []string) bool {
+	text = strings.TrimSpace(text)
+	text = strings.TrimLeft(text, "-*•>#`\"' \t\r\n（(")
+	for _, phrase := range phrases {
+		if strings.HasPrefix(text, phrase) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func roleCanRunAll(role string, tools []string) bool {
@@ -495,8 +852,9 @@ func roleCanRunAll(role string, tools []string) bool {
 
 // missingEvidenceTool reports the first evidence tool a delegated subtask needs
 // and its assigned role cannot use, together with roles that cover the whole
-// set. The candidate order is the role's declared fallback order first, then
-// the other analysts, then commander, so reassignment prefers a specialist.
+// set. Specialists are considered first; commander is only a candidate when no
+// analyst covers every required tool. Partial coverage never reassigns a task
+// to a role that would still lack one of its tools.
 func missingEvidenceTool(info SubtaskInfo) (tool string, canDo []string, ok bool) {
 	if info.AssignedTo == "" || info.AssignedTo == CommanderRoleName {
 		return "", nil, false
@@ -517,22 +875,26 @@ func missingEvidenceTool(info SubtaskInfo) (tool string, canDo []string, ok bool
 		return "", nil, false
 	}
 
-	candidates := append([]string(nil), RoleFallbacks(info.AssignedTo)...)
-	candidates = append(candidates, TriageToolName, LogAnalystToolName, MetricsAnalystToolName, ChangeAnalystToolName, CommanderRoleName)
-	for _, role := range candidates {
-		if role == info.AssignedTo || slices.Contains(canDo, role) {
-			continue
+	candidates := make([]string, 0, 4)
+	addCandidate := func(role string) {
+		if role == "" || role == info.AssignedTo || role == CommanderRoleName || slices.Contains(candidates, role) {
+			return
 		}
+		candidates = append(candidates, role)
+	}
+	for _, role := range RoleFallbacks(info.AssignedTo) {
+		addCandidate(role)
+	}
+	for _, role := range []string{TriageToolName, LogAnalystToolName, MetricsAnalystToolName, ChangeAnalystToolName} {
+		addCandidate(role)
+	}
+	for _, role := range candidates {
 		if roleCanRunAll(role, required) {
 			canDo = append(canDo, role)
 		}
 	}
-	if len(canDo) == 0 {
-		for _, role := range candidates {
-			if role != info.AssignedTo && slices.Contains(RoleToolset(role), missing[0]) && !slices.Contains(canDo, role) {
-				canDo = append(canDo, role)
-			}
-		}
+	if len(canDo) == 0 && roleCanRunAll(CommanderRoleName, required) {
+		canDo = append(canDo, CommanderRoleName)
 	}
 
 	return missing[0], canDo, true
@@ -563,7 +925,7 @@ func autoReassignSubtask(info *SubtaskInfo) bool {
 	previous := info.AssignedTo
 	info.AssignedTo = canDo[0]
 	info.Description = strings.TrimSpace(info.Description) + "\n\n" +
-		fmt.Sprintf("已自动改派：%s 的工具表里没有 %s，改由 %s 执行（fallback_roles）。", previous, tool, info.AssignedTo)
+		AutoReassignNotePrefix + fmt.Sprintf("%s 的工具表里没有 %s，改由 %s 执行（角色能力矩阵）。", previous, tool, info.AssignedTo)
 
 	return true
 }
@@ -610,22 +972,41 @@ func validateSubtaskInfo(info *SubtaskInfo, where string, requireMode bool) erro
 	if info.Description == "" {
 		return fmt.Errorf("%s: 缺少 description", where)
 	}
-	if info.AssignedTo != "" {
-		if err := validateAssignedRole(info.AssignedTo, where); err != nil {
-			return err
-		}
-		autoReassignSubtask(info)
+	info.AssignedTo = strings.TrimSpace(info.AssignedTo)
+	if err := requireAssignedRole(info.AssignedTo, where); err != nil {
+		return err
 	}
+	autoReassignSubtask(info)
 	return nil
 }
 
+// requireAssignedRole enforces the planner contract: every subtask must name
+// an executor that exists in the role matrix. An empty value is not "let the
+// system decide" -- the controller fills it with commander, which is exactly
+// the silent collapse into an all-commander chain this check prevents.
+func requireAssignedRole(value, where string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fmt.Errorf(
+			"%s: 缺少 assigned_to：必须显式指定执行者（%s），不能留空或依赖默认 commander",
+			where, strings.Join(RoleNames(), " / "),
+		)
+	}
+
+	return validateAssignedRole(value, where)
+}
+
+// validateAssignedRole accepts an empty value for patch operations that only
+// modify other fields; an omitted assigned_to there means "keep the current
+// owner".
 func validateAssignedRole(value, where string) error {
+	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil
 	}
 	if _, ok := aiopsSpecialists[value]; !ok {
 		return fmt.Errorf(
-			"%s: assigned_to=%q 不是可用的执行者，只能是 %s，或留空",
+			"%s: assigned_to=%q 不是可用的执行者，只能是 %s",
 			where, value, strings.Join(RoleNames(), " / "),
 		)
 	}
@@ -682,6 +1063,7 @@ func (sp SubtaskPatch) Validate() error {
 			if op.ID == nil {
 				return fmt.Errorf("operation %d: modify requires id", i)
 			}
+			op.AssignedTo = strings.TrimSpace(op.AssignedTo)
 			if op.Title == "" && op.Description == "" && op.Mode == "" && op.AssignedTo == "" && op.ExpectedSignal == "" {
 				return fmt.Errorf("operation %d: modify requires at least one of title, description, mode, assigned_to or expected_signal", i)
 			}
@@ -806,6 +1188,20 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
+	// Models routinely quote numeric ids ("id":"42"). JSON keeps that distinct
+	// from 42, so the struct decoder rejects the whole list. Coercing only the
+	// two id fields preserves every other validation rule; it is still a number
+	// after this pass, or the original error is returned.
+	if coerced, changed := coerceSubtaskOperationIDs(data); changed {
+		if err := json.Unmarshal(coerced, &direct); err == nil {
+			*o = direct
+			repairSubtaskOperationText(*o)
+			normalizeSubtaskOperationRoles(*o)
+
+			return nil
+		}
+	}
+
 	if err := unwrapStringEncodedList(data, "operations", directErr, (*[]SubtaskOperation)(o)); err != nil {
 		return err
 	}
@@ -813,6 +1209,51 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 	normalizeSubtaskOperationRoles(*o)
 
 	return nil
+}
+
+// coerceSubtaskOperationIDs turns a quoted decimal id into the JSON number the
+// schema declares. It touches nothing else: a non-numeric string, a float, a
+// null or an already numeric id is left exactly as the model sent it.
+func coerceSubtaskOperationIDs(data []byte) ([]byte, bool) {
+	var raw []map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return data, false
+	}
+
+	changed := false
+	for _, item := range raw {
+		for _, key := range []string{"id", "after_id"} {
+			value, ok := item[key]
+			if !ok {
+				continue
+			}
+			var text string
+			if err := json.Unmarshal(value, &text); err != nil {
+				continue
+			}
+			text = strings.TrimSpace(text)
+			text = strings.Trim(text, "'\"")
+			text = strings.TrimSpace(text)
+			text = strings.TrimRight(text, ",，")
+			text = strings.TrimSpace(text)
+			number, err := strconv.ParseInt(text, 10, 64)
+			if err != nil {
+				continue
+			}
+			item[key] = json.RawMessage(strconv.FormatInt(number, 10))
+			changed = true
+		}
+	}
+	if !changed {
+		return data, false
+	}
+
+	coerced, err := json.Marshal(raw)
+	if err != nil {
+		return data, false
+	}
+
+	return coerced, true
 }
 
 // repairSubtaskInfoText fixes a second encoding layer that is valid JSON but

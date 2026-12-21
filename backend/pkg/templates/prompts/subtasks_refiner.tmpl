@@ -1,8 +1,10 @@
 <refinement_context>
   <instruction>
-  下面这条告警已经有若干假设跑完了。读它们的结论，修订剩下的计划：删除已被覆盖的、修正方向不对的、补上结论打开的新方向。
+  下面这条告警已经有若干假设跑完了。读它们的结论，修订剩下的计划：删除已被覆盖的、调整先后顺序、修正方向不对的、补上结论打开的新方向。
   整体目标仍然是这条告警的根因，不是"把清单跑完"。
-  如果已完成的结果写着"分辨率不够"（只有秒级快照、看不到系统调用或锁竞争、抓不到短命进程），先补一条"换一档取证"的子任务——用 ops_sandbox 装更细的工具再采——再继续原来的方向。
+  {{if .OpsProbesEnabled}}如果已完成的结果写着"分辨率不够"（只有秒级快照、看不到系统调用或锁竞争、抓不到短命进程），需要换一档取证时要注意：`ops_sandbox`、{{if .TraceEnabled}}`ops_trace`、{{end}}`ops_baseline`、`ops_diff`、`ops_watch`{{if .WritesEnabled}}、`ops_apply`{{end}} 属于 commander-only 工具，不得派给任何分析师。把这类取证要求合并进计划最后一条 `assigned_to=commander` 的收口子任务，由 commander 执行后再收口，不要额外新增第二条 commander 收口，也不要为此给分析师新建子任务。{{else}}本 flow 没有配置主机探测工具，不要规划主机取证或写操作；把缺失的主机证据写进 result，只基于已配置的旁路工具或已有上下文修订计划。{{end}}
+  {{if .PromQueryEnabled}}需要指标面时，可把查询要求交给 `metrics_analyst`（`prom_query` 已配置）。{{else}}本 flow 未配置指标查询工具，不要规划依赖指标查询的子任务，缺指标证据时写为缺口。{{end}}
+  {{if .K8sGetEnabled}}需要集群面时，可交给持有 `k8s_get` 的分析师。{{else}}本 flow 未配置集群查询工具，不要规划依赖集群查询的子任务，缺集群证据时写为缺口。{{end}}
   </instruction>
 
   <alert>

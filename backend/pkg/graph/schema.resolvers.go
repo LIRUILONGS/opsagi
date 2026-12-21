@@ -34,7 +34,7 @@ import (
 )
 
 // CreateFlow is the resolver for the createFlow field.
-func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64) (*model.Flow, error) {
+func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string, input string, flowType *model.FlowType, capabilityMode *model.CapabilityMode, mode *model.FlowMode, allowModeDowngrade *bool, resourceIds []int64, alertContext map[string]interface{}) (*model.Flow, error) {
 	uid, _, err := validatePermission(ctx, "flows.create")
 	if err != nil {
 		return nil, err
@@ -79,8 +79,15 @@ func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string,
 	if allowModeDowngrade != nil {
 		allowDowngrade = *allowModeDowngrade
 	}
+	var alertContextJSON json.RawMessage
+	if alertContext != nil {
+		alertContextJSON, err = json.Marshal(alertContext)
+		if err != nil {
+			return nil, fmt.Errorf("invalid alert context: %w", err)
+		}
+	}
 
-	flowID, err := r.Controller.CreateFlowWithMode(
+	flowID, err := r.Controller.CreateFlowWithAlertContext(
 		ctx,
 		uid,
 		input,
@@ -88,6 +95,7 @@ func (r *mutationResolver) CreateFlow(ctx context.Context, modelProvider string,
 		convertCapabilityMode(capabilityMode),
 		convertFlowMode(mode),
 		allowDowngrade,
+		alertContextJSON,
 		prvname,
 		prvtype,
 		dbResources,

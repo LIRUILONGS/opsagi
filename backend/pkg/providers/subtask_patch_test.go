@@ -28,6 +28,7 @@ func subtaskPatchPlan(ids ...int64) []database.Subtask {
 	for _, id := range ids {
 		planned = append(planned, database.Subtask{
 			ID: id, Title: fmt.Sprintf("Task %d", id), Description: fmt.Sprintf("Description %d", id),
+			PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
 		})
 	}
 
@@ -38,11 +39,15 @@ func subtaskPatchPlan(ids ...int64) []database.Subtask {
 func subtaskPatchKept(id int64) tools.SubtaskInfoPatch {
 	return tools.SubtaskInfoPatch{ID: id, SubtaskInfo: tools.SubtaskInfo{
 		Title: fmt.Sprintf("Task %d", id), Description: fmt.Sprintf("Description %d", id),
+		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
 	}}
 }
 
 func subtaskPatchInfo(id int64, title, description string) tools.SubtaskInfoPatch {
-	return tools.SubtaskInfoPatch{ID: id, SubtaskInfo: tools.SubtaskInfo{Title: title, Description: description}}
+	return tools.SubtaskInfoPatch{ID: id, SubtaskInfo: tools.SubtaskInfo{
+		Title: title, Description: description,
+		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+	}}
 }
 
 // Removals and modifies apply before adds and reorders; a new subtask has no ID yet.
@@ -109,7 +114,10 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 		{
 			name:    "an add without an anchor goes first",
 			planned: subtaskPatchPlan(1, 2),
-			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpAdd, Title: "New Task", Description: "New Description"}},
+			ops: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpAdd, Title: "New Task", Description: "New Description",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+			}},
 			want: []tools.SubtaskInfoPatch{
 				subtaskPatchInfo(0, "New Task", "New Description"), subtaskPatchKept(1), subtaskPatchKept(2),
 			},
@@ -118,7 +126,10 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			name:    "an add after a subtask goes right after it",
 			planned: subtaskPatchPlan(1, 2, 3),
 			ops: []tools.SubtaskOperation{
-				{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(1), Title: "New Task", Description: "New Description"},
+				{
+					Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(1), Title: "New Task", Description: "New Description",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
 			},
 			want: []tools.SubtaskInfoPatch{
 				subtaskPatchKept(1), subtaskPatchInfo(0, "New Task", "New Description"), subtaskPatchKept(2), subtaskPatchKept(3),
@@ -127,15 +138,24 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 		{
 			name:    "an add to an empty plan is the whole plan",
 			planned: subtaskPatchPlan(),
-			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpAdd, Title: "New Task", Description: "Description"}},
-			want:    []tools.SubtaskInfoPatch{subtaskPatchInfo(0, "New Task", "Description")},
+			ops: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpAdd, Title: "New Task", Description: "Description",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+			}},
+			want: []tools.SubtaskInfoPatch{subtaskPatchInfo(0, "New Task", "Description")},
 		},
 		{
 			name:    "adds are placed in the order they come",
 			planned: subtaskPatchPlan(1),
 			ops: []tools.SubtaskOperation{
-				{Op: tools.SubtaskOpAdd, Title: "Task A", Description: "Desc A"},
-				{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(1), Title: "Task B", Description: "Desc B"},
+				{
+					Op: tools.SubtaskOpAdd, Title: "Task A", Description: "Desc A",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
+				{
+					Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(1), Title: "Task B", Description: "Desc B",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
 			},
 			want: []tools.SubtaskInfoPatch{
 				subtaskPatchInfo(0, "Task A", "Desc A"), subtaskPatchKept(1), subtaskPatchInfo(0, "Task B", "Desc B"),
@@ -146,7 +166,10 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			planned: subtaskPatchPlan(1, 2, 3),
 			ops: []tools.SubtaskOperation{
 				{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(2)},
-				{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(2), Title: "New", Description: "D"},
+				{
+					Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(2), Title: "New", Description: "D",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
 			},
 			want: []tools.SubtaskInfoPatch{subtaskPatchKept(1), subtaskPatchKept(3), subtaskPatchInfo(0, "New", "D")},
 		},
@@ -155,6 +178,21 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			planned: subtaskPatchPlan(1, 2, 3),
 			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(3)}},
 			want:    []tools.SubtaskInfoPatch{subtaskPatchKept(3), subtaskPatchKept(1), subtaskPatchKept(2)},
+		},
+		{
+			name:    "a reorder after itself keeps the subtask in place",
+			planned: subtaskPatchPlan(1, 2, 3),
+			ops:     []tools.SubtaskOperation{{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(2), AfterID: subtaskPatchID(2)}},
+			want:    []tools.SubtaskInfoPatch{subtaskPatchKept(1), subtaskPatchKept(2), subtaskPatchKept(3)},
+		},
+		{
+			name:    "a reorder whose anchor was removed keeps its position",
+			planned: subtaskPatchPlan(1, 2, 3),
+			ops: []tools.SubtaskOperation{
+				{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(2)},
+				{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(3), AfterID: subtaskPatchID(2)},
+			},
+			want: []tools.SubtaskInfoPatch{subtaskPatchKept(1), subtaskPatchKept(3)},
 		},
 		{
 			name:    "a reorder after a subtask moves it right after that one",
@@ -201,7 +239,10 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			ops: []tools.SubtaskOperation{
 				{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(1)},
 				{Op: tools.SubtaskOpModify, ID: subtaskPatchID(3), Title: "Modified Task 3"},
-				{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(3), Title: "New", Description: "D"},
+				{
+					Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(3), Title: "New", Description: "D",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
 				{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(2), AfterID: subtaskPatchID(3)},
 			},
 			want: []tools.SubtaskInfoPatch{
@@ -222,9 +263,18 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 				{Op: tools.SubtaskOpAdd, Title: "New Task"},
 				{Op: tools.SubtaskOpReorder},
 				{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(99)},
-				{Op: tools.SubtaskOpModify, ID: subtaskPatchID(99), Title: "From Unknown", Description: "D1"},
-				{Op: tools.SubtaskOpModify, Title: "From Missing", Description: "D2"},
-				{Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(999), Title: "After Unknown", Description: "D3"},
+				{
+					Op: tools.SubtaskOpModify, ID: subtaskPatchID(99), Title: "From Unknown", Description: "D1",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
+				{
+					Op: tools.SubtaskOpModify, Title: "From Missing", Description: "D2",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
+				{
+					Op: tools.SubtaskOpAdd, AfterID: subtaskPatchID(999), Title: "After Unknown", Description: "D3",
+					Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				},
 			},
 			want: []tools.SubtaskInfoPatch{
 				subtaskPatchInfo(0, "After Unknown", "D3"),
@@ -286,6 +336,8 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 						ID:          subtaskPatchID(1855),
 						Title:       "New Task",
 						Description: "New Description",
+						Mode:        tools.PlanModeDiagnosis,
+						AssignedTo:  tools.TriageToolName,
 					},
 				},
 				Message: "Trying to modify non-existent task",
@@ -297,6 +349,8 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 						ID:          nil,
 						Title:       "New Task",
 						Description: "New Description",
+						Mode:        tools.PlanModeDiagnosis,
+						AssignedTo:  tools.TriageToolName,
 					},
 				},
 				Message: "Trying to modify non-existent task",
@@ -375,6 +429,23 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 			},
 		},
 		{
+			name: "a reorder to an unknown anchor is dropped",
+			planned: []database.Subtask{
+				{ID: 1846, Title: "Task 1", Description: "Desc 1"},
+				{ID: 1847, Title: "Task 2", Description: "Desc 2"},
+			},
+			patch: tools.SubtaskPatch{
+				Operations: []tools.SubtaskOperation{
+					{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(1846), AfterID: subtaskPatchID(9999)},
+				},
+				Message: "Reorder to unknown anchor",
+			},
+			expected: tools.SubtaskPatch{
+				Operations: []tools.SubtaskOperation{},
+				Message:    "Reorder to unknown anchor",
+			},
+		},
+		{
 			name: "an add without a title is dropped",
 			planned: []database.Subtask{
 				{ID: 1846, Title: "Task 1", Description: "Desc 1"},
@@ -446,6 +517,8 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 						AfterID:     subtaskPatchID(9999),
 						Title:       "New Task",
 						Description: "New Desc",
+						Mode:        tools.PlanModeDiagnosis,
+						AssignedTo:  tools.ChangeAnalystToolName,
 					},
 				},
 				Message: "Add with invalid afterID",
@@ -457,6 +530,8 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 						AfterID:     nil,
 						Title:       "New Task",
 						Description: "New Desc",
+						Mode:        tools.PlanModeDiagnosis,
+						AssignedTo:  tools.ChangeAnalystToolName,
 					},
 				},
 				Message: "Add with invalid afterID",
@@ -474,9 +549,15 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 					{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(1846)},
 					{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(9999)},
 					{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1847), Title: "Updated"},
-					{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1855), Title: "New Task", Description: "New Desc"},
+					{
+						Op: tools.SubtaskOpModify, ID: subtaskPatchID(1855), Title: "New Task", Description: "New Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.TriageToolName,
+					},
 					{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1856), Title: "No Desc"},
-					{Op: tools.SubtaskOpAdd, Title: "Added Task", Description: "Added Desc"},
+					{
+						Op: tools.SubtaskOpAdd, Title: "Added Task", Description: "Added Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.MetricsAnalystToolName,
+					},
 					{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(9998)},
 				},
 				Message: "Complex scenario",
@@ -485,8 +566,14 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 				Operations: []tools.SubtaskOperation{
 					{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(1846)},
 					{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1847), Title: "Updated"},
-					{Op: tools.SubtaskOpAdd, ID: nil, Title: "New Task", Description: "New Desc"},
-					{Op: tools.SubtaskOpAdd, ID: nil, Title: "Added Task", Description: "Added Desc"},
+					{
+						Op: tools.SubtaskOpAdd, ID: nil, Title: "New Task", Description: "New Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.TriageToolName,
+					},
+					{
+						Op: tools.SubtaskOpAdd, ID: nil, Title: "Added Task", Description: "Added Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.MetricsAnalystToolName,
+					},
 				},
 				Message: "Complex scenario",
 			},
@@ -498,7 +585,10 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 			},
 			patch: tools.SubtaskPatch{
 				Operations: []tools.SubtaskOperation{
-					{Op: tools.SubtaskOpModify, ID: nil, Title: "Title", Description: "Desc"},
+					{
+						Op: tools.SubtaskOpModify, ID: nil, Title: "Title", Description: "Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+					},
 					{Op: tools.SubtaskOpRemove, ID: nil},
 					{Op: tools.SubtaskOpReorder, ID: nil},
 				},
@@ -506,7 +596,10 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 			},
 			expected: tools.SubtaskPatch{
 				Operations: []tools.SubtaskOperation{
-					{Op: tools.SubtaskOpAdd, ID: nil, Title: "Title", Description: "Desc"},
+					{
+						Op: tools.SubtaskOpAdd, ID: nil, Title: "Title", Description: "Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+					},
 				},
 				Message: "Nil IDs",
 			},
@@ -518,7 +611,10 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 			},
 			patch: tools.SubtaskPatch{
 				Operations: []tools.SubtaskOperation{
-					{Op: tools.SubtaskOpModify, ID: subtaskPatchID(0), Title: "Title", Description: "Desc"},
+					{
+						Op: tools.SubtaskOpModify, ID: subtaskPatchID(0), Title: "Title", Description: "Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+					},
 					{Op: tools.SubtaskOpRemove, ID: subtaskPatchID(0)},
 					{Op: tools.SubtaskOpReorder, ID: subtaskPatchID(0)},
 				},
@@ -526,7 +622,10 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 			},
 			expected: tools.SubtaskPatch{
 				Operations: []tools.SubtaskOperation{
-					{Op: tools.SubtaskOpAdd, ID: nil, Title: "Title", Description: "Desc"},
+					{
+						Op: tools.SubtaskOpAdd, ID: nil, Title: "Title", Description: "Desc",
+						Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+					},
 				},
 				Message: "Zero IDs",
 			},
@@ -535,7 +634,201 @@ func TestSubtaskPatch_FixSubtaskPatch_RepairsWhatTheModelGotWrong(t *testing.T) 
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, fixSubtaskPatch(tt.planned, tt.patch))
+			got, err := fixSubtaskPatch(tt.planned, tt.patch)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestSubtaskPatch_RejectsEveryFinalAddWithoutValidAssignedTo(t *testing.T) {
+	tests := []struct {
+		name    string
+		planned []database.Subtask
+		op      tools.SubtaskOperation
+		wantErr []string
+	}{
+		{
+			name:    "a modify of an unknown id cannot become an add without an owner",
+			planned: subtaskPatchPlan(1),
+			op: tools.SubtaskOperation{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(99),
+				Title: "New", Description: "Desc",
+			},
+			wantErr: []string{"operation 0", "转换为 add", "assigned_to"},
+		},
+		{
+			name:    "a modify without an id cannot become an add without an owner",
+			planned: subtaskPatchPlan(1),
+			op: tools.SubtaskOperation{
+				Op:    tools.SubtaskOpModify,
+				Title: "New", Description: "Desc",
+			},
+			wantErr: []string{"operation 0", "转换为 add", "assigned_to"},
+		},
+		{
+			name:    "a modify converted to add rejects an unknown owner",
+			planned: subtaskPatchPlan(1),
+			op: tools.SubtaskOperation{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(99),
+				Title: "New", Description: "Desc", AssignedTo: "wizard",
+			},
+			wantErr: []string{"operation 0", "assigned_to", "不是可用的执行者"},
+		},
+		{
+			name:    "a direct add without an owner is refused",
+			planned: subtaskPatchPlan(1),
+			op: tools.SubtaskOperation{
+				Op:    tools.SubtaskOpAdd,
+				Title: "New", Description: "Desc",
+			},
+			wantErr: []string{"operation 0", "add", "assigned_to"},
+		},
+		{
+			name:    "a direct add with an unknown owner is refused",
+			planned: subtaskPatchPlan(1),
+			op: tools.SubtaskOperation{
+				Op:    tools.SubtaskOpAdd,
+				Title: "New", Description: "Desc", AssignedTo: "wizard",
+			},
+			wantErr: []string{"operation 0", "assigned_to", "不是可用的执行者"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := applySubtaskOperations(
+				tt.planned,
+				tools.SubtaskPatch{Operations: []tools.SubtaskOperation{tt.op}},
+				subtaskPatchLogger(),
+			)
+			require.Error(t, err)
+			for _, want := range tt.wantErr {
+				assert.Contains(t, err.Error(), want)
+			}
+			assert.Nil(t, got, "an invalid patch must not return a partial plan")
+		})
+	}
+}
+
+func TestSubtaskPatch_ModifyKeepsOrExplicitlyChangesTheOwner(t *testing.T) {
+	planned := []database.Subtask{
+		{ID: 1, Title: "logs", Description: "log evidence", PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName},
+		{ID: 2, Title: "metrics", Description: "metric evidence", PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.MetricsAnalystToolName},
+	}
+	patch := tools.SubtaskPatch{
+		Operations: []tools.SubtaskOperation{
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Title: "narrow logs"},
+			{Op: tools.SubtaskOpModify, ID: subtaskPatchID(2), AssignedTo: tools.ChangeAnalystToolName},
+		},
+		Message: "keep one owner and change another",
+	}
+
+	got, err := applySubtaskOperations(planned, patch, subtaskPatchLogger())
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, tools.LogAnalystToolName, got[0].AssignedTo, "omitting assigned_to on modify keeps the existing owner")
+	assert.Equal(t, tools.ChangeAnalystToolName, got[1].AssignedTo, "an explicit valid assigned_to changes the owner")
+}
+
+func TestSubtaskPatch_AllowsASecondCommanderForFinalNormalization(t *testing.T) {
+	planned := []database.Subtask{
+		{ID: 1, Title: "logs", Description: "log evidence", PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName},
+		{ID: 2, Title: "closer", Description: "summarize", PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.CommanderRoleName},
+	}
+
+	for _, tc := range []struct {
+		name            string
+		op              tools.SubtaskOperation
+		wantTitle       string
+		wantDescription string
+	}{
+		{
+			name: "refiner add creates a second commander",
+			op: tools.SubtaskOperation{
+				Op: tools.SubtaskOpAdd, Title: "another closer", Description: "duplicate closure",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+			},
+			wantTitle:       "another closer",
+			wantDescription: "duplicate closure",
+		},
+		{
+			name: "refiner unknown modify converted to add creates a second commander",
+			op: tools.SubtaskOperation{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(99),
+				Title: "another closer", Description: "duplicate closure",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+			},
+			wantTitle:       "another closer",
+			wantDescription: "duplicate closure",
+		},
+		{
+			name: "refiner modify promotes an analyst to a second commander",
+			op: tools.SubtaskOperation{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(1),
+				AssignedTo: tools.CommanderRoleName,
+			},
+			wantTitle:       "logs",
+			wantDescription: "log evidence",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := applySubtaskOperations(
+				planned,
+				tools.SubtaskPatch{Operations: []tools.SubtaskOperation{tc.op}},
+				subtaskPatchLogger(),
+			)
+			require.NoError(t, err)
+
+			commanders := 0
+			foundCreatedCommander := false
+			for _, subtask := range got {
+				if subtask.AssignedTo == tools.CommanderRoleName {
+					commanders++
+				}
+				if subtask.Title == tc.wantTitle && subtask.Description == tc.wantDescription {
+					foundCreatedCommander = true
+				}
+			}
+			assert.Equal(t, 2, commanders,
+				"duplicate commanders must survive patching so final normalization can merge them")
+			assert.True(t, foundCreatedCommander,
+				"the refiner-created commander content must be preserved")
+		})
+	}
+}
+
+func TestSubtaskPatch_DuplicateCommanderStillValidatesAssignedTo(t *testing.T) {
+	planned := subtaskPatchPlan(1)
+	patch := tools.SubtaskPatch{Operations: []tools.SubtaskOperation{
+		{
+			Op: tools.SubtaskOpAdd, Title: "closer", Description: "summarize",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+		},
+		{
+			Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), AssignedTo: "wizard",
+		},
+	}}
+
+	got, err := applySubtaskOperations(planned, patch, subtaskPatchLogger())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "assigned_to")
+	assert.Contains(t, err.Error(), "不是可用的执行者")
+	assert.Nil(t, got)
+}
+
+func TestSubtaskPatch_RejectsAPlanContainingAnInvalidOwner(t *testing.T) {
+	for _, role := range []string{"", "wizard"} {
+		t.Run("role="+role, func(t *testing.T) {
+			planned := []database.Subtask{{
+				ID: 1, Title: "bad owner", Description: "desc",
+				PlanMode: tools.PlanModeDiagnosis, AssignedRole: role,
+			}}
+
+			got, err := applySubtaskOperations(planned, tools.SubtaskPatch{Operations: tools.SubtaskOperations{}}, subtaskPatchLogger())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "assigned_to")
+			assert.Nil(t, got)
 		})
 	}
 }
@@ -547,7 +840,13 @@ func TestSubtaskPatch_ConvertSubtaskInfoPatch_DropsOnlyTheIDs(t *testing.T) {
 	})
 
 	assert.Equal(t, []tools.SubtaskInfo{
-		{Title: "Scan ports", Description: "Scan target ports"},
-		{Title: "Check for SQL injection", Description: "Test web forms for SQL injection"},
+		{
+			Title: "Scan ports", Description: "Scan target ports",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		},
+		{
+			Title: "Check for SQL injection", Description: "Test web forms for SQL injection",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		},
 	}, got)
 }

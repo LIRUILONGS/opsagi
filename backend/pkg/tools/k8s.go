@@ -66,14 +66,6 @@ func (k *k8sTools) UnavailableReason() string { return k.reason }
 
 func k8sClientFromConfig(cfg *config.Config) (*http.Client, string, string) {
 	path := strings.TrimSpace(cfg.K8sKubeconfig)
-	if path == "" && strings.TrimSpace(cfg.K8sAPIURL) == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			candidate := filepath.Join(home, ".kube", "config")
-			if _, err := os.Stat(candidate); err == nil {
-				path = candidate
-			}
-		}
-	}
 
 	transport := &http.Transport{}
 

@@ -53,6 +53,8 @@ type Container struct {
 	State        string            `json:"state"`
 	RestartCount int               `json:"restart_count"`
 	ExitCode     int               `json:"exit_code"`
+	LogDriver    string            `json:"log_driver,omitempty"`
+	LogPath      string            `json:"log_path,omitempty"`
 	StateError   string            `json:"state_error,omitempty"`
 	Labels       map[string]string `json:"labels,omitempty"`
 }
@@ -379,9 +381,9 @@ func parseCPULine(line string) cpuSample {
 }
 
 // ParseContainers reads the inspect format used by Containers:
-// "name|restarts|state|exit|image|labels|state_error". The labels and state
-// error fields are optional so older formats and tests without them keep
-// parsing; a six-field row is still read as the legacy state_error shape.
+// "name|restarts|state|exit|image|labels|state_error|log_driver|log_path".
+// The last four fields are optional so older formats and tests without them
+// keep parsing; a six-field row is still read as the legacy state_error shape.
 func ParseContainers(s string) []Container {
 	containers := make([]Container, 0, 16)
 	for _, line := range strings.Split(s, "\n") {
@@ -389,7 +391,7 @@ func ParseContainers(s string) []Container {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 7)
+		parts := strings.SplitN(line, "|", 9)
 		if len(parts) < 5 {
 			continue
 		}
@@ -407,6 +409,14 @@ func ParseContainers(s string) []Container {
 		if len(parts) == 7 {
 			container.Labels = parseContainerLabels(parts[5])
 			container.StateError = parseStateError(parts[6])
+		}
+		if len(parts) >= 8 {
+			container.Labels = parseContainerLabels(parts[5])
+			container.StateError = parseStateError(parts[6])
+			container.LogDriver = strings.TrimSpace(parts[7])
+		}
+		if len(parts) >= 9 {
+			container.LogPath = strings.TrimSpace(parts[8])
 		}
 		containers = append(containers, container)
 	}

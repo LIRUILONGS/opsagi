@@ -90,7 +90,12 @@ func (stc *subtaskController) GenerateSubtasks(ctx context.Context) error {
 		plan = []tools.SubtaskInfo{{
 			Title:       stc.taskCtx.TaskTitle,
 			Description: stc.taskCtx.TaskInput,
+			Mode:        tools.PlanModeDiagnosis,
+			AssignedTo:  tools.CommanderRoleName,
 		}}
+	}
+	if err := validatePlannedSubtasks(plan); err != nil {
+		return fmt.Errorf("invalid subtask plan for task %d: %w", stc.taskCtx.TaskID, err)
 	}
 
 	// TODO: change it to insert subtasks in transaction
@@ -104,20 +109,47 @@ func (stc *subtaskController) GenerateSubtasks(ctx context.Context) error {
 }
 
 func (stc *subtaskController) createPlannedSubtask(ctx context.Context, info tools.SubtaskInfo) error {
+	role, err := tools.RequireRole(info.AssignedTo)
+	if err != nil {
+		return fmt.Errorf("subtask %q: assigned_to 不合法: %w", info.Title, err)
+	}
 	mode := info.Mode
 	if mode == "" {
 		mode = tools.PlanModeDiagnosis
 	}
 
-	_, err := stc.taskCtx.DB.CreateSubtask(ctx, database.CreateSubtaskParams{
-		Status:      database.SubtaskStatusCreated,
-		TaskID:      stc.taskCtx.TaskID,
-		Title:       info.Title,
-		Description: info.PlanDescription(stc.taskCtx.Provider.Language()),
-		PlanMode:    mode,
+	_, err = stc.taskCtx.DB.CreateSubtask(ctx, database.CreateSubtaskParams{
+		Status:       database.SubtaskStatusCreated,
+		TaskID:       stc.taskCtx.TaskID,
+		Title:        info.Title,
+		Description:  info.PlanDescription(stc.taskCtx.Provider.Language()),
+		PlanMode:     mode,
+		AssignedRole: role,
 	})
 
 	return err
+}
+
+// validatePlannedSubtasks enforces the persisted-role contract before any row
+// is deleted or inserted. At most one commander closing subtask is allowed per
+// task; a failed historical commander is not in the active plan and does not
+// consume this slot.
+func validatePlannedSubtasks(plan []tools.SubtaskInfo) error {
+	commanders := 0
+	for i := range plan {
+		role, err := tools.RequireRole(plan[i].AssignedTo)
+		if err != nil {
+			return fmt.Errorf("第 %d 条子任务 %q: assigned_to 不合法: %w", i+1, plan[i].Title, err)
+		}
+		if role == tools.CommanderRoleName {
+			commanders++
+		}
+	}
+	if commanders > 1 {
+		return fmt.Errorf("计划包含 %d 条 commander 子任务：同一任务只允许一条 commander 收口", commanders)
+	}
+
+	return nil
 }
 
 func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
@@ -151,12 +183,25 @@ func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
 	if plan == nil {
 		return nil
 	}
+	if err := validatePlannedSubtasks(plan); err != nil {
+		return fmt.Errorf("invalid refined subtask plan for task %d: %w", stc.taskCtx.TaskID, err)
+	}
 
+	created := make([]database.Subtask, 0, len(subtasks))
 	subtaskIDs := make([]int64, 0, len(subtasks))
 	for _, subtask := range subtasks {
 		if subtask.Status == database.SubtaskStatusCreated {
+			created = append(created, subtask)
 			subtaskIDs = append(subtaskIDs, subtask.ID)
 		}
+	}
+
+	// Re-planning rewrites every remaining row because their IDs encode the
+	// execution order. An unchanged plan therefore must not churn IDs or rewrite
+	// descriptions, which would otherwise append the persisted signal/owner hints
+	// again after every completed subtask.
+	if refinedPlanMatchesExisting(plan, created, stc.taskCtx.Provider.Language()) {
+		return nil
 	}
 
 	err = stc.taskCtx.DB.DeleteSubtasks(ctx, subtaskIDs)
@@ -173,6 +218,31 @@ func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func refinedPlanMatchesExisting(plan []tools.SubtaskInfo, existing []database.Subtask, lang string) bool {
+	if len(plan) != len(existing) {
+		return false
+	}
+
+	for i, info := range plan {
+		role, err := tools.RequireRole(info.AssignedTo)
+		if err != nil {
+			return false
+		}
+		mode := info.Mode
+		if mode == "" {
+			mode = tools.PlanModeDiagnosis
+		}
+		if existing[i].Title != info.Title ||
+			existing[i].Description != info.PlanDescription(lang) ||
+			existing[i].PlanMode != mode ||
+			existing[i].AssignedRole != role {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (stc *subtaskController) PopSubtasks(ctx context.Context, updater TaskUpdater, limit int) ([]SubtaskWorker, error) {
@@ -196,8 +266,16 @@ func (stc *subtaskController) PopSubtasks(ctx context.Context, updater TaskUpdat
 			continue
 		}
 
-		st, err := NewSubtaskWorker(ctx, stc.taskCtx, stdb.ID, stdb.Title, stdb.Description, updater)
+		st, err := NewSubtaskWorker(ctx, stc.taskCtx, stdb, updater)
 		if err != nil {
+			// The claims were recorded before the workers existed. Release
+			// every row claimed by this batch, not only the one that failed:
+			// workers created earlier in the loop were never returned to the
+			// caller, and a retained claim hides them from the next attempt.
+			// Their rows would then stay created until the run gives up.
+			for _, claimedSubtask := range claimed {
+				delete(stc.claimed, claimedSubtask.ID)
+			}
 			return nil, fmt.Errorf("failed to create subtask worker: %w", err)
 		}
 
@@ -273,5 +351,6 @@ func (stc *subtaskController) InvalidateSubtasks(subtaskIDs []int64) {
 
 	for _, id := range subtaskIDs {
 		delete(stc.subtasks, id)
+		delete(stc.claimed, id)
 	}
 }

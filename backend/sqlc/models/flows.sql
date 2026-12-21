@@ -28,10 +28,10 @@ WHERE f.id = $1 AND f.user_id = $2 AND f.deleted_at IS NULL;
 
 -- name: CreateFlow :one
 INSERT INTO flows (
-  title, status, model, model_provider_name, model_provider_type, language, tool_call_id_template, user_id, flow_type, capability_mode, requested_mode, effective_mode, mode_reason
+  title, status, model, model_provider_name, model_provider_type, language, tool_call_id_template, user_id, flow_type, capability_mode, requested_mode, effective_mode, mode_reason, alert_context
 )
 VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 )
 RETURNING *;
 

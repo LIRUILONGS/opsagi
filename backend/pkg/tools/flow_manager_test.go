@@ -1384,7 +1384,7 @@ func TestFlowManager_PatchFlowSubtasksTool_AppliesOnlyWhatTheFlowStateAllows(t *
 	t.Parallel()
 	ctx := context.Background()
 
-	validOp := SubtaskOperation{Op: SubtaskOpAdd, Title: "new sub", Description: "do thing"}
+	validOp := SubtaskOperation{Op: SubtaskOpAdd, Title: "new sub", Description: "do thing", AssignedTo: "triage"}
 	invalidOp := SubtaskOperation{Op: SubtaskOpRemove}
 
 	tests := []struct {

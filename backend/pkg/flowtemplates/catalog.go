@@ -41,7 +41,7 @@ var shipped = []Preset{
 2. ops_containers 看同一时间窗的重启次数与退出码，排除"重启即高峰"。
 3. ops_exec 的 top_cpu 与 load 各取一次，确认吃 CPU 的进程名；需要看排队情况时用 psi。
 4. ops_logs 取时间窗内的错误日志原文，找出与 CPU 上升同时出现的报错或重试。
-5. 需要趋势时用 prom_query 取窗口内的序列，不要拿两次孤立快照下结论。
+5. 需要趋势时，仅在已配置 Prometheus（prom_query 可用）时用 prom_query 取窗口内的序列；未配置则跳过并写明缺指标序列证据，不要调用 prom_query，不要拿两次孤立快照下结论。
 
 交付一份诊断：根因、至少两条独立来源的证据（每条写清工具名、时间与原文片段）、影响面、建议动作与回滚方式。只读，不要改线上状态。
 `,
@@ -60,8 +60,8 @@ var shipped = []Preset{
 取证顺序：
 1. ops_logs 取起始时间前后各十分钟的错误日志，按状态码与接口分组，找出第一条例外原文。
 2. ops_exec 的 listen_ports 与 established 各一次，确认端口仍在监听、连接是否堆积。
-3. prom_query 取错误率与延迟序列，确认错误率拐点与延迟拐点是不是同一时刻。
-4. 服务在 K8s 里且本实例配了集群时，用 k8s_get 看 pods 与 events：就绪探针失败、镜像拉取失败、OOMKilled 的写法各不相同。
+3. 仅在已配置 Prometheus（prom_query 可用）时用 prom_query 取错误率与延迟序列，确认错误率拐点与延迟拐点是不是同一时刻；未配置则跳过并写明缺指标证据，不要调用 prom_query。
+4. 仅在服务位于 K8s 且本 flow 已配置集群（k8s_get 可用）时用 k8s_get 看 pods 与 events：就绪探针失败、镜像拉取失败、OOMKilled 的写法各不相同；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
 5. 经过网关或反向代理时，用 ops_logs 读代理日志，区分"上游拒绝"与"代理自身报错"。
 
 交付：第一个失败请求的时间与原文、共同特征（接口 / 参数 / 实例）、影响面、建议动作与回滚方式。只读。
@@ -79,7 +79,7 @@ var shipped = []Preset{
 
 做法：
 1. ops_logs 逐实例读日志，记录第一条错误的时间戳与原文；多个实例逐一对齐，不要只看一个。
-2. prom_query 取同一时间窗的延迟、错误率、QPS 序列，看斜率，不要用端点差代替趋势。
+2. 仅在已配置 Prometheus（prom_query 可用）时用 prom_query 取同一时间窗的延迟、错误率、QPS 序列，看斜率，不要用端点差代替趋势；未配置则跳过并写明缺指标证据，不要调用 prom_query。
 3. ops_exec 的 docker_stats 对齐容器级 CPU 与内存，排除资源竞争。
 4. 把两侧的时刻排成一条时间线，每个点标注取证工具与时间戳。
 
@@ -118,7 +118,7 @@ var shipped = []Preset{
 
 做法：
 1. ops_exec 的 unit_activated_at 或 docker_inspect 取实际启动时刻，用真实生效时间，不用流水线时间。
-2. prom_query 取变更前后的关键指标序列，标出第一个偏离基线的点。
+2. 仅在已配置 Prometheus（prom_query 可用）时用 prom_query 取变更前后的关键指标序列，标出第一个偏离基线的点；未配置则跳过并写明缺指标证据，不要调用 prom_query。
 3. ops_logs 取变更后的第一批错误日志原文，看报错是否指向新版本代码或配置。
 4. ops_exec 的 image_history 或 package_history 确认镜像与依赖的版本变化。
 5. 若变更前采过基线，用 ops_diff 对照得出结论；没有基线就写明缺的是哪一次采样。
@@ -157,9 +157,9 @@ var shipped = []Preset{
 - 流量水平：<QPS>
 
 做法：
-1. prom_query 取 P99、P50、QPS 与错误率序列，先判断是整体变慢还是长尾变长。
+1. 仅在已配置 Prometheus（prom_query 可用）时用 prom_query 取 P99、P50、QPS 与错误率序列，先判断是整体变慢还是长尾变长；未配置则跳过并写明缺指标证据，不要调用 prom_query，改用其他已配置工具。
 2. ops_system 与 ops_exec 的 top_cpu、top_mem、psi 各一次，分清 CPU、内存还是 IO 压力。
-3. 本实例开了内核追踪时用 ops_trace 的 runqlat 或 offcputime，看时间花在排队还是阻塞；没开就写明分辨率受限。
+3. 仅当本 flow 已配置目标主机且开启内核追踪（ops_trace 可用）时用 ops_trace 的 runqlat 或 offcputime，看时间花在排队还是阻塞；未开启或未配置则跳过，不要调用 ops_trace，并写明分辨率受限。
 4. ops_exec 的 established 与 pg_stat_activity（数据库在目标主机时）确认连接池是否打满。
 5. 改进前后各采一次基线，用 ops_diff 给出差值结论，不要凭感觉说"变快了"。
 
@@ -180,7 +180,7 @@ var shipped = []Preset{
 1. ops_exec 的 disk_usage、inode_usage、memory 各取一次，记录使用率与绝对量。
 2. 相隔至少十分钟采两次（ops_watch 可连续采样）估算增长速度，据此推算耗尽时间，并写明假设。
 3. ops_logs 与 ops_exec 的 kernel_log 查写满、只读挂载、OOM 杀进程的痕迹。
-4. prom_query 取文件系统与内存序列，验证估算方向与实测一致。
+4. 仅在已配置 Prometheus（prom_query 可用）时用 prom_query 取文件系统与内存序列，验证估算方向与实测一致；未配置则跳过并写明缺指标证据，不要调用 prom_query。
 
 交付：当前水位、增长速率、预计耗尽时间（附假设）、先行处置与扩容建议。只读。
 `,
@@ -189,6 +189,7 @@ var shipped = []Preset{
 		Domain: DomainKubernetes,
 		Title:  "Pod 反复重启（CrashLoopBackOff）根因",
 		Text: `诊断 Pod 反复重启的根因，区分调度、镜像、探针与应用自身四类原因。
+本模板依赖已配置集群（k8s_get 可用）；本 flow 未配置集群时无法直接读取集群状态，请跳过 k8s_get 并写明缺集群证据，改查可用的主机线索。
 
 已知：
 - 集群与命名空间：<...>
@@ -196,11 +197,11 @@ var shipped = []Preset{
 - 重启次数与时间窗：<...>
 
 做法：
-1. k8s_get 取 pods，看 waiting 原因、上一次终止的退出码与重启次数。
-2. k8s_get 取 events 并按时间排序，找出调度失败、拉镜像失败、探针失败的第一条原因。
+1. 仅在已配置集群（k8s_get 可用）时用 k8s_get 取 pods，看 waiting 原因、上一次终止的退出码与重启次数；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
+2. 仅在已配置集群（k8s_get 可用）时用 k8s_get 取 events 并按时间排序，找出调度失败、拉镜像失败、探针失败的第一条原因；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
 3. 退出码 137 通常是被杀或 OOM，退出码 1 通常是启动配置错误；用 ops_exec 的 docker_inspect 交叉确认资源限制与 OOMKilled。
 4. Pod 能起但马上退出时，读容器日志首尾各一百行，定位第一条致命错误。
-5. 怀疑与节点相关时，k8s_get 看 nodes 的资源与状态，确认是否集中在一个节点。
+5. 仅在已配置集群（k8s_get 可用）时用 k8s_get 看 nodes 的资源与状态，确认是否集中在一个节点；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
 
 交付：根因类别与证据、涉及的工作负载、修复建议与验证方式（重启后看哪些指标）。只读，不改任何资源。
 `,
@@ -209,6 +210,7 @@ var shipped = []Preset{
 		Domain: DomainKubernetes,
 		Title:  "Pod 一直 Pending：调度不上去的原因",
 		Text: `定位 Pod 一直 Pending 的原因，给出能落地的调度修复建议。
+本模板依赖已配置集群（k8s_get 可用）；本 flow 未配置集群时无法直接读取集群状态，请跳过 k8s_get 并写明缺集群证据，改查可用的主机线索。
 
 已知：
 - 集群与命名空间：<...>
@@ -216,9 +218,9 @@ var shipped = []Preset{
 - 持续时间：<...>
 
 做法：
-1. k8s_get 的 events 找 FailedScheduling 原文，区分资源不足、亲和性冲突、污点与存储未就绪。
-2. k8s_get 的 nodes 对比可分配与已分配资源，量化缺口（差多少 CPU / 内存）。
-3. 存储类与 PVC 状态 k8s_get 不直接给，用 events 里的卷名与失败信息定位，并写明取证工具。
+1. 仅在已配置集群（k8s_get 可用）时用 k8s_get 的 events 找 FailedScheduling 原文，区分资源不足、亲和性冲突、污点与存储未就绪；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
+2. 仅在已配置集群（k8s_get 可用）时用 k8s_get 的 nodes 对比可分配与已分配资源，量化缺口（差多少 CPU / 内存）；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
+3. 仅在已配置集群（k8s_get 可用）时核对存储类与 PVC 状态：k8s_get 不直接给，用 events 里的卷名与失败信息定位，并写明取证工具；未配置则跳过并写明缺集群证据，不要调用 k8s_get。
 4. 需要节点侧证据时用 ops_system 与 ops_exec 的 disk_usage，排除磁盘或 inode 触发的污点。
 
 交付：阻塞原因与证据原文、缺口量化、建议（扩容 / 调整 requests / 改亲和性）与回滚方式。只读。
@@ -258,7 +260,7 @@ var shipped = []Preset{
 1. ops_exec 的 established 与 listen_ports 确认连接数与端口状态，排除连接风暴。
 2. ops_system 与 docker_stats 看宿主与容器的 CPU、内存、网络是否在同一时刻抖动。
 3. ops_logs 取中间件日志，找超时、拒绝连接、慢操作、主从切换的原文。
-4. ops_trace 的 tcpconnlat 或 biolatency 确认是网络往返还是落盘导致的延迟。
+4. 仅当本 flow 已配置目标主机且开启内核追踪（ops_trace 可用）时用 ops_trace 的 tcpconnlat 或 biolatency 确认是网络往返还是落盘导致的延迟；未开启或未配置则跳过，不要调用 ops_trace，并写明分辨率受限。
 5. 消费类中间件再核对消费组积压的增长曲线，判断是生产变快还是消费变慢。
 
 交付：毛刺的时间点与证据、根因类别、影响面、处置建议与回滚方式。只读。

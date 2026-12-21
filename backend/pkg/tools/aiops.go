@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"opsagi/pkg/opsremote"
 )
 
 // The exit schemas of the AIOps roles.
@@ -31,12 +33,16 @@ var evidenceSources = []string{"host", "containers", "logs", "metrics", "changes
 // correction round without making the evidence less true.
 var evidenceSourceAliases = map[string]string{
 	"host":           "host",
+	"exec":           "host",
 	"ops_system":     "host",
 	"ops_exec":       "host",
 	"ops_sandbox":    "host",
+	"sandbox":        "host",
 	"ops_trace":      "host",
 	"containers":     "containers",
 	"ops_containers": "containers",
+	"docker_inspect": "containers",
+	"docker_stats":   "containers",
 	"logs":           "logs",
 	"ops_logs":       "logs",
 	"metrics":        "metrics",
@@ -46,6 +52,7 @@ var evidenceSourceAliases = map[string]string{
 	"prom_query":     "metrics",
 	"changes":        "changes",
 	"fact":           "changes",
+	"facts":          "changes",
 	"k8s":            "k8s",
 	"k8s_get":        "k8s",
 	"kubectl":        "k8s",
@@ -84,7 +91,10 @@ func evidenceSourceSchemaValuesForRole(role string) []string {
 		"ops_system":     OpsSystemToolName,
 		"ops_exec":       OpsExecToolName,
 		"ops_sandbox":    OpsSandboxToolName,
+		"sandbox":        OpsSandboxToolName,
 		"ops_containers": OpsContainersToolName,
+		"docker_inspect": OpsExecToolName,
+		"docker_stats":   OpsExecToolName,
 		"ops_logs":       OpsLogsToolName,
 		"ops_baseline":   OpsBaselineToolName,
 		"ops_diff":       OpsDiffToolName,
@@ -173,7 +183,7 @@ var evidenceToolIDs = func() map[string]struct{} {
 
 type EvidenceItem struct {
 	Source    string `json:"source" jsonschema:"required,type=string" jsonschema_description:"证据来自哪一路：host=主机快照，containers=容器状态与重启次数，logs=容器或系统日志，metrics=指标，changes=发布与配置变更，k8s=集群对象"`
-	Query     string `json:"query" jsonschema:"required" jsonschema_description:"你实际调用的工具及其参数，必须以工具 id 开头（例如 ops_logs source=opslab-broken lines=200 或 ops_exec command=pg_locks container=opslab-db database=lockdb），别人靠它复现这条证据；题目已给出的事实写成 fact:<id>，这种证据不可复现"`
+	Query     string `json:"query" jsonschema:"required" jsonschema_description:"你实际调用的工具及其参数，必须以工具 id 开头（例如 ops_logs source=opslab-broken lines=200 或 ops_exec command=pg_locks container=opslab-db database=lockdb），别人靠它复现这条证据；题目已给出的事实写成 fact:<数字ID>（只允许纯数字），这种证据不可复现"`
 	Timestamp string `json:"timestamp" jsonschema:"required" jsonschema_description:"证据对应的时刻（RFC3339，或与告警同一时区的 HH:MM:SS），必须与告警时间对齐"`
 	Excerpt   string `json:"excerpt" jsonschema:"required" jsonschema_description:"工具返回的原文片段，可截断到 500 字以内；不要转述、不要改写、不要补全"`
 }
@@ -203,9 +213,33 @@ func (items *EvidenceItems) UnmarshalJSON(data []byte) error {
 		}
 		parsed = []EvidenceItem{single}
 	}
+	for i := range parsed {
+		parsed[i].Query = normalizeEvidenceQuery(parsed[i].Query)
+	}
 	*items = EvidenceItems(parsed)
 
 	return nil
+}
+
+// normalizeEvidenceQuery accepts the shorthand models actually write for a
+// read-only ops_exec command ("docker_stats target=..." or "file_read
+// path=...") and names the tool it belongs to. The command catalogue is the
+// same closed set the tool executes, so a name that is in it is reproducible
+// evidence; leaving it unprefixed made a valid conclusion fail the exit
+// validator after the model had already spent its chain budget.
+func normalizeEvidenceQuery(query string) string {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return query
+	}
+	head := strings.ToLower(strings.TrimSuffix(strings.Fields(trimmed)[0], ":"))
+	if head == "ops_exec" {
+		return trimmed
+	}
+	if _, ok := opsremote.Lookup(head); ok {
+		return "ops_exec command=" + trimmed
+	}
+	return trimmed
 }
 
 // IsFactQuery reports whether a query cites a fact supplied by the task rather
@@ -250,6 +284,8 @@ func (r *DiagnosisRecommendation) UnmarshalJSON(data []byte) error {
 type Diagnosis struct {
 	RootCause      string                  `json:"root_cause" jsonschema:"required" jsonschema_description:"一句话根因：哪个组件、什么机制失效；不要复述现象，也不要写「可能是」"`
 	Evidence       EvidenceItems           `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少两条能靠 query 复现的证据；结论里的每一句判断都要能追到其中一条"`
+	TargetEvidence EvidenceItems           `json:"target_evidence,omitempty" jsonschema:"type=array" jsonschema_description:"针对告警目标容器/进程的原始工具证据；有告警目标绑定时必填，不能引用同宿主其他容器的输出"`
+	NoiseExclusion string                  `json:"noise_exclusion,omitempty" jsonschema_description:"噪声排除说明：看到的同宿主干扰信号 → 与目标的对照 → 为什么排除；有告警目标绑定时必填"`
 	Confidence     *float64                `json:"confidence" jsonschema:"type=number" jsonschema_description:"0 到 1 之间的置信度，诚实填写；0.4 分但写清还缺什么证据，比 0.9 分却是错的更有用"`
 	BlastRadius    string                  `json:"blast_radius" jsonschema:"required" jsonschema_description:"影响谁、多大范围、从哪一刻开始"`
 	Recommendation DiagnosisRecommendation `json:"recommendation" jsonschema:"required" jsonschema_description:"给人看的处置建议，不是你要执行的动作"`
@@ -276,6 +312,107 @@ type OptimizationResult struct {
 	Evidence   EvidenceItems `json:"evidence" jsonschema:"required,type=array" jsonschema_description:"至少两条能靠 query 复现的证据：基线一条、结论一条"`
 	Confidence *float64      `json:"confidence" jsonschema:"type=number" jsonschema_description:"0 到 1 之间的置信度，按基线与复测的可信度给，不要按改动的自信程度给"`
 	Message    string        `json:"message,omitempty" jsonschema_description:"一句话交代这次优化的结论走向，写入性能记录"`
+}
+
+// UnmarshalJSON accepts the shapes a model actually emits for the optional
+// measurement fields. Models routinely answer an empty string for a number
+// field when verdict=unverified, or append a unit to a numeric string such as
+// "140ms". Both mean "no measurement", not a schema error: failing the whole
+// exit over them turns an honest unverified conclusion into a failed chain.
+func (o *OptimizationResult) UnmarshalJSON(data []byte) error {
+	type optimizationResultAlias OptimizationResult
+	aux := struct {
+		*optimizationResultAlias
+		MeasuredValue json.RawMessage `json:"measured_value"`
+		TargetMet     json.RawMessage `json:"target_met"`
+	}{optimizationResultAlias: (*optimizationResultAlias)(o)}
+
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+
+	measured, err := parseOptionalMeasurement(aux.MeasuredValue)
+	if err != nil {
+		return fmt.Errorf("measured_value %w", err)
+	}
+	o.MeasuredValue = measured
+
+	targetMet, err := parseOptionalBool(aux.TargetMet)
+	if err != nil {
+		return fmt.Errorf("target_met %w", err)
+	}
+	o.TargetMet = targetMet
+
+	// verdict=unverified means "no re-measurement was possible". A model that
+	// also fills observed_gain usually copied its expected gain into the wrong
+	// field; keeping it would make Validate reject an otherwise correct exit
+	// after the chain had no turns left to correct it. Normalize the optional
+	// measurement fields away, which is what the schema says unverified means.
+	if strings.EqualFold(strings.TrimSpace(o.Verdict), "unverified") {
+		o.ObservedGain = ""
+		o.MeasuredAgainst = ""
+		o.MeasuredValue = nil
+		o.TargetMet = nil
+	}
+
+	return nil
+}
+
+// measurementNumber accepts a JSON number or a numeric string. The leading
+// number is enough for values the model writes as "140ms" or "200 MB"; the
+// schema already requires the unit to match the goal, so the unit itself is
+// not part of the arithmetic.
+var measurementNumber = regexp.MustCompile(`[-+]?[0-9]+(?:\.[0-9]+)?`)
+
+func parseOptionalMeasurement(raw json.RawMessage) (*float64, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return nil, nil
+	}
+
+	if strings.HasPrefix(text, `"`) {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, fmt.Errorf("必须是数字或数字字符串: %w", err)
+		}
+		text = strings.TrimSpace(value)
+		if text == "" || strings.EqualFold(text, "null") {
+			return nil, nil
+		}
+	}
+
+	if value, err := strconv.ParseFloat(text, 64); err == nil {
+		return &value, nil
+	}
+	if match := measurementNumber.FindString(text); match != "" {
+		if value, err := strconv.ParseFloat(match, 64); err == nil {
+			return &value, nil
+		}
+	}
+
+	return nil, fmt.Errorf("必须是数字或数字字符串，收到 %q", text)
+}
+
+func parseOptionalBool(raw json.RawMessage) (*Bool, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+
+	text := strings.TrimSpace(strings.ToLower(string(raw)))
+	if text == "" || text == "null" || text == `""` {
+		return nil, nil
+	}
+
+	var value Bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+
+	return &value, nil
 }
 
 type TriageResult struct {
@@ -312,7 +449,11 @@ type ChangeFinding struct {
 }
 
 func (d Diagnosis) Validate() error {
-	if strings.TrimSpace(d.RootCause) == "" {
+	rootCause := strings.TrimSpace(d.RootCause)
+	if rootCause == "" && len(d.Evidence) == 0 {
+		return Refuse("diagnosis 参数为空：这条报错本身就是一次工具调用失败，不要针对这个报错写诊断，也不要把报错内容当成 evidence。请直接重新提交真实诊断：复用本 subtask 已成功执行的工具调用作为证据（例如 ops_containers 的容器状态、ops_logs source=<容器名> lines=200 的日志原文），只改本次调用。")
+	}
+	if rootCause == "" {
 		return fmt.Errorf("root_cause 为空：写清是哪个组件、什么机制失效，而不是复述现象")
 	}
 	if err := validateEvidence(d.Evidence, 2); err != nil {
@@ -320,6 +461,14 @@ func (d Diagnosis) Validate() error {
 	}
 	if err := validateCitedToolNames(d.Evidence); err != nil {
 		return err
+	}
+	if len(d.TargetEvidence) > 0 {
+		if err := validateEvidence(d.TargetEvidence, 1); err != nil {
+			return fmt.Errorf("target_evidence: %w", err)
+		}
+		if err := validateCitedToolNames(d.TargetEvidence); err != nil {
+			return fmt.Errorf("target_evidence: %w", err)
+		}
 	}
 	if d.Confidence == nil {
 		return fmt.Errorf("confidence 缺失：填 0 到 1 之间的数值；不确定就写低分并说明还缺什么证据")
@@ -341,6 +490,24 @@ func (d Diagnosis) Validate() error {
 	}
 	if d.NeedsHuman == nil {
 		return fmt.Errorf("needs_human 缺失：除非结论完整且建议动作是「无需动作」，否则填 true")
+	}
+
+	return nil
+}
+
+// ValidateTargetBinding applies the incident-ticket contract: a diagnosis for
+// a bound target must say which target evidence it used and why host noise was
+// excluded. A diagnosis without that is capped at low confidence and cannot
+// feed an automatic ticket.
+func (d Diagnosis) ValidateTargetBinding(required bool) error {
+	if !required {
+		return nil
+	}
+	if len(d.TargetEvidence) == 0 {
+		return fmt.Errorf("target_evidence 缺失：引用目标容器/进程的真实工具结果；目标不可达时用 ops_containers 证明目标不存在，并说明未用其他容器替代")
+	}
+	if strings.TrimSpace(d.NoiseExclusion) == "" {
+		return fmt.Errorf("noise_exclusion 缺失：写清看到的同宿主干扰信号、与目标的对照、为什么排除")
 	}
 
 	return nil
@@ -402,6 +569,13 @@ func validateFindingBody(role string, allowed []string, result string, evidence 
 	}
 	if guard, err := NewRoleGuard(findingRoleName(role)); err == nil {
 		for i, item := range evidence {
+			// fact:<id> is a reference to a fact the task already supplied,
+			// not a claim that this role gathered change evidence. The source
+			// normalizer maps it to "changes", which is outside several role
+			// allow-lists and used to reject otherwise valid findings.
+			if item.IsFactQuery() {
+				continue
+			}
 			if !guard.AllowsEvidenceSource(item.Source) {
 				return fmt.Errorf(
 					"evidence[%d].source=%q 不在 %s 允许的来源里：%s。只改这一条，同一次调用里的其余字段原样保留",
@@ -588,18 +762,120 @@ func validateEvidence(evidence []EvidenceItem, want int) error {
 		if strings.TrimSpace(item.Query) == "" {
 			return fmt.Errorf("evidence[%d].query 为空：写你实际调用的工具和参数；只改这一条，同一次调用里的其余字段原样保留", i)
 		}
-		if item.IsFactQuery() && factQueryID(item.Query) == "" {
-			return fmt.Errorf("evidence[%d].query=%q 缺少事实 id：fact:<id> 里的 <id> 不能为空；只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Query))
+		if item.IsFactQuery() {
+			id := factQueryID(item.Query)
+			if id == "" {
+				return Refuse("evidence[%d].query=%q 缺少事实 id：fact:<id> 里的 <id> 必须是纯数字（题目或子任务记录里的真实编号）；只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Query))
+			}
+			if !isNumericFactID(id) {
+				return Refuse("evidence[%d].query=%q 不是可引用的事实：fact:<id> 里的 <id> 必须是纯数字（题目或子任务记录里的真实编号）。工具报错、handler error、你自己的失败信息不是事实，不能写成 fact；请改为引用你已成功执行的工具调用（例如 ops_containers、ops_logs source=<容器名> lines=200），只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Query))
+			}
 		}
 		if strings.TrimSpace(item.Timestamp) == "" {
 			return fmt.Errorf("evidence[%d].timestamp 为空：写证据对应的时刻，与告警时间对齐；只改这一条，同一次调用里的其余字段原样保留", i)
+		}
+		if isPlaceholderEvidenceTimestamp(item.Timestamp) {
+			return fmt.Errorf("evidence[%d].timestamp=%q 是零值或模板占位时间：请写工具实际返回或与告警对齐的证据时刻；无法精确到秒时写 HH:MM:SS 或采集时间窗，不要编造 1970/0001/2025-01-01 占位时间。只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Timestamp))
 		}
 		if strings.TrimSpace(item.Excerpt) == "" {
 			return fmt.Errorf("evidence[%d].excerpt 为空：贴工具返回的原文片段，不要转述；只改这一条，同一次调用里的其余字段原样保留", i)
 		}
 	}
+	if EvidenceItems(evidence).HasOnlyFactQueries() {
+		return Refuse("evidence 全部是 fact:<id> 补充事实：如果你要汇总已有子任务证据，请用 subtask_list 后引用真实数字 fact id；否则直接引用你已成功执行的工具调用（例如 ops_logs source=<容器名> lines=200、ops_containers）。fact:<id> 只能作为补充，不能替代工具取证；只改这一条，同一次调用里的其余字段原样保留")
+	}
 
 	return nil
+}
+
+func isPlaceholderEvidenceTimestamp(timestamp string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(timestamp))
+	for _, prefix := range []string{"1970-01-01", "0001-01-01", "2025-01-01"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ValidateEvidenceAgainstExecutedTools rejects evidence whose leading tool id
+// was never called in this flow. Only the leading tool id is checked so a
+// legitimate query can still mention another tool name or path in its free
+// text. An explicit unavailability note (for example "prom_query 不可用") is
+// allowed because it reports a missing capability rather than fabricated data.
+func ValidateEvidenceAgainstExecutedTools(evidence []EvidenceItem, executedTools map[string]bool) error {
+	for i, item := range evidence {
+		if item.IsFactQuery() {
+			continue
+		}
+		tool := leadingEvidenceTool(item.Query)
+		if tool == "" || executedTools[tool] {
+			continue
+		}
+		if evidenceQueryAdmitsUnavailable(item.Query) {
+			continue
+		}
+
+		executed := sortedExecutedTools(executedTools)
+		available := "无"
+		if len(executed) > 0 {
+			available = strings.Join(executed, " / ")
+		}
+		return fmt.Errorf(
+			"evidence[%d].query 引用了本 flow 从未调用过的工具 %s（原文：%s）：evidence 只能引用本 flow 实际执行过的工具输出（本 flow 调用过：%s）。如果 %s 确实不可用，请在 query 中明确写明不可用/未配置，或改成引用实际调用过的工具。只改这一条，同一次调用里的其余字段原样保留",
+			i, tool, quoteField(item.Query), quoteField(available), tool,
+		)
+	}
+
+	return nil
+}
+
+func leadingEvidenceTool(query string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(query))
+	if trimmed == "" || strings.HasPrefix(trimmed, "fact:") || citedRole(trimmed) {
+		return ""
+	}
+	trimmed = strings.TrimLeft(trimmed, "`\"'“”‘’([{（【:：")
+	if trimmed == "" {
+		return ""
+	}
+	first := trimmed
+	if idx := strings.IndexAny(first, " \t\r\n"); idx >= 0 {
+		first = first[:idx]
+	}
+	first = strings.TrimRight(first, "`\"'”’)]}）】:：,，;；")
+	if _, ok := evidenceToolIDs[first]; ok {
+		return first
+	}
+
+	return ""
+}
+
+func evidenceQueryAdmitsUnavailable(query string) bool {
+	lower := strings.ToLower(query)
+	for _, marker := range []string{
+		"不可用", "未提供", "未配置", "未启用", "无法调用", "无法使用", "不存在", "没有提供",
+		"unavailable", "not available", "not configured", "not provided", "not enabled", "disabled", "does not exist",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func sortedExecutedTools(executedTools map[string]bool) []string {
+	names := make([]string, 0, len(executedTools))
+	for name, used := range executedTools {
+		if used && strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+
+	return names
 }
 
 func factQueryID(query string) string {
@@ -609,6 +885,23 @@ func factQueryID(query string) string {
 	}
 
 	return strings.TrimSpace(trimmed[len("fact:"):])
+}
+
+// isNumericFactID keeps fact references to the IDs tasks actually hand out.
+// A model that treats its own handler error as a fact ("fact:diagnosis-empty-args")
+// is fabricating evidence; the refusal above tells it to cite a real tool result.
+func isNumericFactID(id string) bool {
+	if id == "" {
+		return false
+	}
+
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
 }
 
 var riskLevels = []string{"low", "medium", "high", "unknown"}
@@ -730,6 +1023,9 @@ func (o OptimizationResult) Validate() error {
 		return fmt.Errorf("rollback 为空：写清怎么改回去；无需回滚也要写「无需回滚」")
 	}
 	if err := validateEvidence(o.Evidence, 2); err != nil {
+		return err
+	}
+	if err := validateCitedToolNames(o.Evidence); err != nil {
 		return err
 	}
 	if o.Confidence == nil {
@@ -965,10 +1261,9 @@ func validateObservedGain(verdict, observed string) error {
 	measured := strings.TrimSpace(observed) != ""
 
 	if verdict == "unverified" {
-		// A model sometimes labels the conclusion unverified while still
-		// providing the numbers it saw. Refusing the whole exit spent another
-		// correction round and often ended in no answer at all; keep the
-		// unverified verdict and treat observed_gain as a supplementary note.
+		if measured {
+			return fmt.Errorf("verdict=unverified 但 observed_gain 非空：unverified 表示没有复测，observed_gain 必须留空；确实复测过就按结果改判 improved、no_measurable_effect 或 degraded")
+		}
 		return nil
 	}
 

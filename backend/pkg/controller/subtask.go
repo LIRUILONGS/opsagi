@@ -12,6 +12,7 @@ import (
 	"opsagi/pkg/database"
 	obs "opsagi/pkg/observability"
 	"opsagi/pkg/providers"
+	"opsagi/pkg/tools"
 
 	"github.com/sirupsen/logrus"
 )
@@ -54,26 +55,30 @@ type subtaskWorker struct {
 func NewSubtaskWorker(
 	ctx context.Context,
 	taskCtx *TaskContext,
-	id int64,
-	title,
-	description string,
+	subtask database.Subtask,
 	updater TaskUpdater,
 ) (SubtaskWorker, error) {
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "controller.NewSubtaskWorker")
 	defer span.End()
 
-	msgChainID, err := taskCtx.Provider.PrepareAgentChain(ctx, taskCtx.TaskID, id)
+	role, err := normalizeAssignedRole(ctx, subtask.AssignedRole)
 	if err != nil {
-		return nil, fmt.Errorf("failed to prepare primary agent chain for subtask %d: %w", id, err)
+		return nil, fmt.Errorf("subtask %d: %w", subtask.ID, err)
+	}
+
+	msgChainID, err := taskCtx.Provider.PrepareAgentChain(ctx, taskCtx.TaskID, subtask.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare primary agent chain for subtask %d: %w", subtask.ID, err)
 	}
 
 	return &subtaskWorker{
 		mx: &sync.RWMutex{},
 		subtaskCtx: &SubtaskContext{
 			MsgChainID:         msgChainID,
-			SubtaskID:          id,
-			SubtaskTitle:       title,
-			SubtaskDescription: description,
+			SubtaskID:          subtask.ID,
+			SubtaskTitle:       subtask.Title,
+			SubtaskDescription: subtask.Description,
+			AssignedRole:       role,
 			TaskContext:        *taskCtx,
 		},
 		updater:   updater,
@@ -91,6 +96,11 @@ func LoadSubtaskWorker(
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "controller.LoadSubtaskWorker")
 	defer span.End()
 
+	role, err := normalizeAssignedRole(ctx, subtask.AssignedRole)
+	if err != nil {
+		return nil, fmt.Errorf("subtask %d: %w", subtask.ID, err)
+	}
+
 	var completed, waiting bool
 	switch subtask.Status {
 	case database.SubtaskStatusFinished, database.SubtaskStatusFailed:
@@ -98,23 +108,26 @@ func LoadSubtaskWorker(
 	case database.SubtaskStatusWaiting:
 		waiting = true
 	case database.SubtaskStatusRunning:
-		var err error
 		// if subtask is running, it means that it was not finished by previous run
 		// so we need to set it to created and continue from the beginning
-		subtask, err = taskCtx.DB.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
+		updated, updateErr := taskCtx.DB.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
 			Status: database.SubtaskStatusCreated,
 			ID:     subtask.ID,
 		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to update subtask %d status to created: %w", subtask.ID, err)
+		if updateErr != nil {
+			return nil, fmt.Errorf("failed to update subtask %d status to created: %w", subtask.ID, updateErr)
 		}
+		subtask = updated
 	case database.SubtaskStatusCreated:
 		return nil, fmt.Errorf("subtask %d has created yet: %w", subtask.ID, ErrNothingToLoad)
 	default:
 		return nil, fmt.Errorf("unexpected subtask status: %s", subtask.Status)
 	}
 
-	msgChains, err := taskCtx.DB.GetSubtaskPrimaryMsgChains(ctx, database.Int64ToNullInt64(&subtask.ID))
+	msgChains, err := taskCtx.DB.GetSubtaskTypeMsgChains(ctx, database.GetSubtaskTypeMsgChainsParams{
+		SubtaskID: database.Int64ToNullInt64(&subtask.ID),
+		Type:      database.MsgchainType(role),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get subtask primary msg chains for subtask %d: %w", subtask.ID, err)
 	}
@@ -130,12 +143,27 @@ func LoadSubtaskWorker(
 			SubtaskID:          subtask.ID,
 			SubtaskTitle:       subtask.Title,
 			SubtaskDescription: subtask.Description,
+			AssignedRole:       role,
 			TaskContext:        *taskCtx,
 		},
 		updater:   updater,
 		completed: completed,
 		waiting:   waiting,
 	}, nil
+}
+
+// normalizeAssignedRole rejects a missing or unknown persisted owner. The
+// migration backfilled historical rows to commander, so silently defaulting a
+// blank row here would only hide corruption and create a second commander.
+func normalizeAssignedRole(ctx context.Context, role string) (string, error) {
+	canonical, err := tools.RequireRole(role)
+	if err != nil {
+		logrus.WithContext(ctx).WithError(err).WithField("assigned_role", role).
+			Error("invalid subtask role")
+		return "", err
+	}
+
+	return canonical, nil
 }
 
 func (stw *subtaskWorker) GetMsgChainID() int64 {
@@ -179,6 +207,13 @@ func (stw *subtaskWorker) terminalResult() (string, bool) {
 	stw.mx.RLock()
 	defer stw.mx.RUnlock()
 
+	// Analyst and triage exit tools close one investigation step, not the
+	// task. Only the commander's diagnosis / optimization result is a task
+	// conclusion, and even that waits for the remaining plan in task.Run.
+	if !strings.EqualFold(strings.TrimSpace(stw.subtaskCtx.AssignedRole), tools.CommanderRoleName) {
+		return "", false
+	}
+
 	return stw.terminalReport, stw.terminalDone
 }
 
@@ -193,6 +228,161 @@ func (stw *subtaskWorker) markTerminalDone(result string) {
 	stw.waitingSince = time.Time{}
 }
 
+// terminalSubtaskStatus reports whether status is a final state for a subtask.
+func terminalSubtaskStatus(status database.SubtaskStatus) bool {
+	return status == database.SubtaskStatusFinished || status == database.SubtaskStatusFailed
+}
+
+// terminalSubtaskFallback keeps the terminal-result invariant when a caller
+// closes a subtask without a path-specific explanation.
+func terminalSubtaskFallback(subtaskID int64, status database.SubtaskStatus) string {
+	switch status {
+	case database.SubtaskStatusFinished:
+		return fmt.Sprintf(
+			"Subtask %d finished without a written result. Its evidence remains in the agent message chain.",
+			subtaskID,
+		)
+	case database.SubtaskStatusFailed:
+		return fmt.Sprintf(
+			"Subtask %d failed without a written result. Its evidence remains in the agent message chain.",
+			subtaskID,
+		)
+	default:
+		return fmt.Sprintf(
+			"Subtask %d was closed as %s without a written result. Its evidence remains in the agent message chain.",
+			subtaskID, status,
+		)
+	}
+}
+
+// ensureSubtaskTerminalResult writes a reason only when the subtask has no
+// result yet. An existing result is never overwritten. A read failure stops the
+// close instead of risking replacing text the row may already hold.
+func ensureSubtaskTerminalResult(
+	ctx context.Context,
+	subtask SubtaskWorker,
+	status database.SubtaskStatus,
+	fallback string,
+) error {
+	if !terminalSubtaskStatus(status) {
+		return nil
+	}
+
+	result, err := subtask.GetResult(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+
+		return fmt.Errorf("failed to read result of subtask %d before closing it: %w", subtask.GetSubtaskID(), err)
+	}
+	if strings.TrimSpace(result) != "" {
+		return nil
+	}
+
+	if strings.TrimSpace(fallback) == "" {
+		fallback = terminalSubtaskFallback(subtask.GetSubtaskID(), status)
+	}
+	if err := subtask.SetResult(ctx, database.SanitizeUTF8(fallback)); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+
+		return fmt.Errorf("failed to record a result for subtask %d before closing it: %w", subtask.GetSubtaskID(), err)
+	}
+
+	return nil
+}
+
+// closeStoredSubtask applies the terminal-result invariant to direct database
+// close paths (flow finalization and watchdog reconciliation), which do not go
+// through subtaskWorker.SetStatus. The result write always precedes the status
+// write so a partial failure can be retried without losing the conclusion.
+func closeStoredSubtask(
+	ctx context.Context,
+	db database.Querier,
+	subtask database.Subtask,
+	status database.SubtaskStatus,
+	missingResult string,
+) (database.Subtask, error) {
+	if !terminalSubtaskStatus(status) {
+		return database.Subtask{}, fmt.Errorf(
+			"cannot close subtask %d with non-terminal status %s", subtask.ID, status,
+		)
+	}
+
+	// The caller's subtask is a snapshot taken before any closure work began.
+	// A sibling or the agent itself may have written a result in the meantime,
+	// so decide from the current row rather than overwriting a conclusion with a
+	// fallback. A missing row means another path already removed the subtask and
+	// there is nothing left to close.
+	latest, err := db.GetSubtask(ctx, subtask.ID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return database.Subtask{}, nil
+		}
+
+		return database.Subtask{}, fmt.Errorf("failed to read subtask %d before closing it: %w", subtask.ID, err)
+	}
+
+	if strings.TrimSpace(latest.Result) == "" {
+		if strings.TrimSpace(missingResult) == "" {
+			missingResult = terminalSubtaskFallback(latest.ID, status)
+		}
+
+		// The conditional UPDATE only fills an empty result. A concurrent
+		// writer can win between the read above and this write; sql.ErrNoRows
+		// then means the stored row already has a real result, which must be
+		// reloaded and preserved rather than overwritten by a fallback.
+		for attempt := 0; ; attempt++ {
+			updated, updateErr := db.UpdateSubtaskResultIfEmpty(ctx, database.UpdateSubtaskResultIfEmptyParams{
+				Result: database.SanitizeUTF8(missingResult),
+				ID:     latest.ID,
+			})
+			if updateErr == nil {
+				latest = updated
+				break
+			}
+			if !errors.Is(updateErr, sql.ErrNoRows) {
+				return database.Subtask{}, fmt.Errorf("failed to record a result for subtask %d: %w", latest.ID, updateErr)
+			}
+
+			latest, err = db.GetSubtask(ctx, subtask.ID)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return database.Subtask{}, nil
+				}
+				return database.Subtask{}, fmt.Errorf("failed to reread subtask %d after a concurrent result write: %w", subtask.ID, err)
+			}
+			if strings.TrimSpace(latest.Result) != "" {
+				break
+			}
+			if attempt >= 1 {
+				return database.Subtask{}, fmt.Errorf("failed to record a result for subtask %d after concurrent empty updates", subtask.ID)
+			}
+		}
+	}
+
+	// The row may have reached a terminal state between the caller's list and
+	// this read. Re-writing the same status is unnecessary and would only bump
+	// updated_at; the result backfill above still applies to legacy empty rows.
+	if terminalSubtaskStatus(latest.Status) {
+		return latest, nil
+	}
+
+	updated, err := db.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
+		Status: status,
+		ID:     latest.ID,
+	})
+	if err != nil {
+		return database.Subtask{}, fmt.Errorf(
+			"failed to update subtask %d status to %s: %w", latest.ID, status, err,
+		)
+	}
+
+	return updated, nil
+}
+
 // finishFromCommittedExit reads back the exit result and confirms the finished
 // status. The provider commits both in one statement, so a chain that errors
 // while unwinding after that commit must not replace the conclusion with a
@@ -203,19 +393,15 @@ func (stw *subtaskWorker) finishFromCommittedExit(ctx context.Context) (string, 
 	defer cancel()
 
 	result, err := stw.GetResult(doneCtx)
-	if err != nil || strings.TrimSpace(result) == "" {
-		if err != nil {
-			logrus.WithError(err).WithField("subtask_id", subtaskID).
-				Warn("failed to read the terminal subtask result")
-		}
-
-		result = fmt.Sprintf(
-			"Subtask %d finished without a written result. Its evidence remains in the agent message chain.",
-			subtaskID,
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf(
+			"failed to read the result of subtask %d after its exit tool committed it: %w", subtaskID, err,
 		)
-		if setErr := stw.SetResult(doneCtx, result); setErr != nil {
-			logrus.WithError(setErr).WithField("subtask_id", subtaskID).
-				Error("failed to record a fallback result for a terminal subtask")
+	}
+	if strings.TrimSpace(result) == "" {
+		result = terminalSubtaskFallback(subtaskID, database.SubtaskStatusFinished)
+		if setErr := stw.SetResult(doneCtx, database.SanitizeUTF8(result)); setErr != nil && !errors.Is(setErr, sql.ErrNoRows) {
+			return "", fmt.Errorf("failed to record a fallback result for subtask %d: %w", subtaskID, setErr)
 		}
 	}
 
@@ -270,6 +456,16 @@ func (stw *subtaskWorker) SetStatus(ctx context.Context, status database.Subtask
 			}).Debug("a sibling subtask tried to reopen its task; ignored")
 
 			return nil
+		}
+	}
+
+	// A terminal subtask without a result is indistinguishable from one that
+	// produced nothing. Enforce the invariant immediately before the status
+	// write so every path through SetStatus preserves an existing result and
+	// writes a fallback when one is missing.
+	if terminalSubtaskStatus(status) {
+		if err := ensureSubtaskTerminalResult(ctx, stw, status, ""); err != nil {
+			return err
 		}
 	}
 
@@ -453,12 +649,14 @@ func (stw *subtaskWorker) Run(ctx context.Context) error {
 		status := subtaskStatusAfterChainError(err)
 		if status == database.SubtaskStatusFailed {
 			// The result is the only place the operator reads why the chain broke.
-			// Succeeding at the status write while failing this one leaves a failed
-			// subtask whose reason is blank, so the failure of this write is worth
-			// a line even though nothing else can be done about it.
-			if setErr := stw.SetResult(writeCtx, "运行失败："+err.Error()); setErr != nil {
+			// Write it first: a failed subtask with an empty result hides the cause,
+			// and an existing result must not be overwritten.
+			if setErr := ensureSubtaskTerminalResult(writeCtx, stw, status, "运行失败："+err.Error()); setErr != nil {
 				logrus.WithError(setErr).WithField("subtask_id", subtaskID).
 					Error("failed to record why the subtask chain failed")
+				stw.handleInterrupting(setErr)
+
+				return fmt.Errorf("failed to perform agent chain for subtask %d: %w", subtaskID, errors.Join(err, setErr))
 			}
 		}
 		if errStatus := stw.SetStatus(writeCtx, status); errStatus != nil {
@@ -480,6 +678,18 @@ func (stw *subtaskWorker) Run(ctx context.Context) error {
 			return fmt.Errorf("failed to finish subtask %d: %w", subtaskID, err)
 		}
 	case providers.PerformResultError:
+		if err := ensureSubtaskTerminalResult(
+			ctx,
+			stw,
+			database.SubtaskStatusFailed,
+			fmt.Sprintf(
+				"Subtask %d failed because the agent chain ended without producing a result. Its evidence remains in the agent message chain.",
+				subtaskID,
+			),
+		); err != nil {
+			stw.handleInterrupting(err)
+			return fmt.Errorf("failed to record why subtask %d failed: %w", subtaskID, err)
+		}
 		if err := stw.SetStatus(ctx, database.SubtaskStatusFailed); err != nil {
 			stw.handleInterrupting(err)
 			return fmt.Errorf("failed to set subtask %d status to failed: %w", subtaskID, err)
@@ -529,6 +739,18 @@ func (stw *subtaskWorker) handleInterrupting(err error) {
 func (stw *subtaskWorker) Finish(ctx context.Context) error {
 	if stw.IsCompleted() {
 		return fmt.Errorf("subtask has already completed")
+	}
+
+	if err := ensureSubtaskTerminalResult(
+		ctx,
+		stw,
+		database.SubtaskStatusFinished,
+		fmt.Sprintf(
+			"Subtask %d was closed without a result because it had not completed when its task finished. Its evidence remains in the agent message chain.",
+			stw.subtaskCtx.SubtaskID,
+		),
+	); err != nil {
+		return err
 	}
 
 	if err := stw.SetStatus(ctx, database.SubtaskStatusFinished); err != nil {

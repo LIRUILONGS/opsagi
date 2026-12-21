@@ -208,6 +208,20 @@ func TestParseContainers_ReadsLabelsBeforeStateError(t *testing.T) {
 	assert.Equal(t, "boom", containers[1].StateError)
 }
 
+func TestParseContainers_ReadsLogDriverAndPath(t *testing.T) {
+	t.Parallel()
+
+	const output = `/sre-lab-f081-l9|0|running|0|busybox:latest|{"sre-lab":"1"}|null|none|
+/legacy|0|exited|1|img:latest|"boom"
+`
+	containers := ParseContainers(output)
+	require.Len(t, containers, 2)
+	assert.Equal(t, "none", containers[0].LogDriver)
+	assert.Empty(t, containers[0].LogPath)
+	assert.Empty(t, containers[1].LogDriver)
+	assert.Equal(t, "boom", containers[1].StateError)
+}
+
 func TestSplitSections_SeparatesMarkerBlocks(t *testing.T) {
 	const output = `###opsagi:host
 lab-host

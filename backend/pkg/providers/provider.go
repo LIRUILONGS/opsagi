@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"opsagi/pkg/cast"
 	"opsagi/pkg/config"
@@ -37,12 +39,21 @@ const TasksNumberLimit = 5
 
 const (
 	msgGeneratorSizeLimit = 150 * 1024 // 150 KB
-	msgRefinerSizeLimit   = 100 * 1024 // 100 KB
 	msgReporterSizeLimit  = 100 * 1024 // 100 KB
 	msgSummarizerLimit    = 32 * 1024  // 32 KB
 )
 
 const textTruncateMessage = "\n\n[...truncated]"
+
+const maxTaskTitleModelCallBudget = 2 * time.Minute
+
+const maxRefinerModelCallBudget = 2 * time.Minute
+
+// ErrTaskTitleBudget marks a task-title model call cut by its own wall-clock
+// budget. It deliberately does not wrap context.DeadlineExceeded: the
+// controller treats a deadline as an operator pause, while this internal budget
+// is a failure that must not leave an unattended flow waiting.
+var ErrTaskTitleBudget = errors.New("task title model call budget exhausted")
 
 type PerformResult int
 
@@ -165,6 +176,47 @@ type flowProvider struct {
 // unattended reports whether nobody is watching this instance.
 func (fp *flowProvider) unattended() bool {
 	return fp.cfg != nil && fp.cfg.Unattended
+}
+
+func (fp *flowProvider) templateProbeAvailability() tools.ProbeAvailability {
+	if fp == nil {
+		return tools.ProbeAvailability{}
+	}
+
+	var executor tools.FlowToolsExecutor
+	if fp.mx != nil {
+		fp.mx.RLock()
+		executor = fp.executor
+		fp.mx.RUnlock()
+	} else {
+		executor = fp.executor
+	}
+	if executor == nil {
+		return tools.ProbeAvailability{}
+	}
+
+	return executor.ProbeAvailability()
+}
+
+func (fp *flowProvider) templateToolAvailability(ctx context.Context) map[string]any {
+	availability := fp.templateProbeAvailability()
+	writesEnabled := availability.Ops && fp.capabilityEnforcingSafe(ctx)
+
+	return map[string]any{
+		"OpsProbesEnabled": availability.Ops,
+		"PromQueryEnabled": availability.Prometheus,
+		"K8sGetEnabled":    availability.Kubernetes,
+		"TraceEnabled":     availability.Ops && availability.Trace,
+		"WritesEnabled":    writesEnabled,
+	}
+}
+
+func (fp *flowProvider) capabilityEnforcingSafe(ctx context.Context) bool {
+	if fp == nil || fp.db == nil {
+		return false
+	}
+
+	return fp.capabilityEnforcing(ctx)
 }
 
 // askGateAction says what the ask tool does here: hand the chain back to an
@@ -332,6 +384,10 @@ func (fp *flowProvider) GetTaskTitle(ctx context.Context, input string) (string,
 	)
 	ctx, _ = getterEvaluator.Observation(ctx)
 
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", wrapErrorEndEvaluatorSpan(ctx, getterEvaluator, "failed to get flow title", ctxErr)
+	}
+
 	titleTmpl, err := fp.prompter.RenderTemplate(templates.PromptTypeTaskDescriptor, map[string]any{
 		"Input":       input,
 		"Lang":        fp.language,
@@ -342,7 +398,20 @@ func (fp *flowProvider) GetTaskTitle(ctx context.Context, input string) (string,
 		return "", wrapErrorEndEvaluatorSpan(ctx, getterEvaluator, "failed to get flow title template", err)
 	}
 
-	title, err := fp.Call(ctx, pconfig.OptionsTypeSimple, titleTmpl)
+	budgetCtx, cancel := context.WithTimeout(ctx, maxTaskTitleModelCallBudget)
+	defer cancel()
+
+	title, err := fp.Call(budgetCtx, pconfig.OptionsTypeSimple, titleTmpl)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", wrapErrorEndEvaluatorSpan(ctx, getterEvaluator, "failed to get flow title", ctxErr)
+	}
+	if budgetCtx.Err() != nil {
+		budgetErr := fmt.Errorf(
+			"%w: task title model call deadline exceeded after %s",
+			ErrTaskTitleBudget, maxTaskTitleModelCallBudget,
+		)
+		return "", wrapErrorEndEvaluatorSpan(ctx, getterEvaluator, "failed to get flow title", budgetErr)
+	}
 	if err != nil {
 		return "", wrapErrorEndEvaluatorSpan(ctx, getterEvaluator, "failed to get flow title", err)
 	}
@@ -390,6 +459,11 @@ func (fp *flowProvider) GenerateSubtasks(ctx context.Context, taskID int64) ([]t
 			"UserFiles":               fp.userFilesListing(),
 		},
 	}
+	for _, values := range generatorContext {
+		for key, value := range fp.templateToolAvailability(ctx) {
+			values[key] = value
+		}
+	}
 
 	ctx, observation := obs.Observer.NewObservation(ctx)
 	generatorEvaluator := observation.Evaluator(
@@ -429,6 +503,7 @@ func (fp *flowProvider) GenerateSubtasks(ctx context.Context, taskID int64) ([]t
 	if err != nil {
 		return nil, wrapErrorEndEvaluatorSpan(ctx, generatorEvaluator, "failed to perform subtasks generator", err)
 	}
+	subtasks = fp.normalizePlan(ctx, subtasks, nil)
 
 	generatorEvaluator.End(
 		langfuse.WithEvaluatorStatus("success"),
@@ -467,7 +542,6 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 		"system": {
 			"SubtaskPatchToolName":    tools.SubtaskPatchToolName,
 			"ApplyToolName":           tools.OpsApplyToolName,
-			"WritesEnabled":           fp.capabilityEnforcing(ctx),
 			"SubtaskListToolName":     tools.SubtaskListToolName,
 			"TerminalToolName":        tools.TerminalToolName,
 			"FileToolName":            tools.FileToolName,
@@ -482,6 +556,11 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 			"ToolPlaceholder":         ToolPlaceholder,
 			"UserFiles":               fp.userFilesListing(),
 		},
+	}
+	for _, values := range refinerContext {
+		for key, value := range fp.templateToolAvailability(ctx) {
+			values[key] = value
+		}
 	}
 
 	ctx, observation := obs.Observer.NewObservation(ctx)
@@ -500,43 +579,29 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 		return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to get task subtasks refiner template (1)", err)
 	}
 
-	// TODO: here need to store it in the database and use it as a cache for next runs
-	if len(refinerTmpl) < msgRefinerSizeLimit {
-		summarizerHandler := fp.GetSummarizeResultHandler(&taskID, nil)
-		executionState, err := fp.getTaskPrimaryAgentChainSummary(ctx, taskID, summarizerHandler)
-		if err != nil {
-			return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to prepare execution state", err)
-		}
-
-		refinerContext["user"]["ExecutionState"] = executionState
-		refinerTmpl, err = fp.prompter.RenderTemplate(templates.PromptTypeSubtasksRefiner, refinerContext["user"])
-		if err != nil {
-			return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to get task subtasks refiner template (2)", err)
-		}
-
-		if len(refinerTmpl) < msgRefinerSizeLimit {
-			msgLogsSummary, err := fp.getTaskMsgLogsSummary(ctx, taskID, summarizerHandler)
-			if err != nil {
-				return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to get task msg logs summary", err)
-			}
-
-			refinerContext["user"]["ExecutionLogs"] = msgLogsSummary
-			refinerTmpl, err = fp.prompter.RenderTemplate(templates.PromptTypeSubtasksRefiner, refinerContext["user"])
-			if err != nil {
-				return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to get task subtasks refiner template (3)", err)
-			}
-		}
-	}
+	// Refinement runs after every finished subtask, so it must not spend
+	// another series of model calls summarizing the primary chain and the task
+	// logs. The completed results and planned list already carry the evidence
+	// the refiner revises; the old serial summaries added minutes per step and
+	// pushed healthy re-plans past the harness stall window.
 
 	systemRefinerTmpl, err := fp.prompter.RenderTemplate(templates.PromptTypeRefiner, refinerContext["system"])
 	if err != nil {
 		return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to get task system refiner template", err)
 	}
 
-	subtasks, err := fp.performSubtasksRefiner(ctx, taskID, subtasksInfo.Planned, systemRefinerTmpl, refinerTmpl, tasksInfo.Task.Input)
+	refineCtx, cancelRefine := context.WithTimeout(ctx, maxRefinerModelCallBudget)
+	defer cancelRefine()
+	subtasks, err := fp.performSubtasksRefiner(refineCtx, taskID, subtasksInfo.Planned, systemRefinerTmpl, refinerTmpl, tasksInfo.Task.Input)
+	refineErr := refineCtx.Err()
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(refineErr, context.DeadlineExceeded) {
+			return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to perform subtasks refiner",
+				fmt.Errorf("%w: refiner exceeded its %s wall-clock budget: %v", ErrAgentModelCall, maxRefinerModelCallBudget, err))
+		}
 		return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to perform subtasks refiner", err)
 	}
+	subtasks = fp.normalizePlan(ctx, subtasks, subtasksInfo.Completed)
 
 	refinerEvaluator.End(
 		langfuse.WithEvaluatorStatus("success"),
@@ -643,22 +708,28 @@ func (fp *flowProvider) PrepareAgentChain(ctx context.Context, taskID, subtaskID
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.PrepareAgentChain")
 	defer span.End()
 
-	msgChainType := database.MsgchainTypeCommander
+	subtask, err := fp.db.GetSubtask(ctx, subtaskID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get subtask: %w", err)
+	}
+	role, err := normalizeSubtaskRole(ctx, subtask.AssignedRole)
+	if err != nil {
+		return 0, fmt.Errorf("invalid assigned role for subtask %d: %w", subtaskID, err)
+	}
+	msgChainType, ok := subtaskRoleChainType(role)
+	if !ok {
+		return 0, fmt.Errorf("invalid assigned role for subtask %d: %q has no agent chain", subtaskID, role)
+	}
 	optAgentType := agentByChain[msgChainType]
 
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
 		"provider":   fp.Type(),
 		"agent":      optAgentType,
+		"role":       role,
 		"flow_id":    fp.flowID,
 		"task_id":    taskID,
 		"subtask_id": subtaskID,
 	})
-
-	subtask, err := fp.db.GetSubtask(ctx, subtaskID)
-	if err != nil {
-		logger.WithError(err).Error("failed to get subtask")
-		return 0, fmt.Errorf("failed to get subtask: %w", err)
-	}
 
 	executionContext, err := fp.prepareExecutionContext(ctx, taskID, subtaskID)
 	if err != nil {
@@ -675,39 +746,47 @@ func (fp *flowProvider) PrepareAgentChain(ctx context.Context, taskID, subtaskID
 		return 0, fmt.Errorf("failed to update subtask context: %w", err)
 	}
 
-	optimizationMode := fp.subtaskMode(ctx, subtask) == tools.PlanModeOptimization
-
-	systemAgentTmpl, err := fp.prompter.RenderTemplate(templates.PromptTypeCommander, map[string]any{
-		"DiagnosisToolName":      tools.DiagnosisToolName,
-		"AskToolName":            tools.AskUserToolName,
-		"AskUserEnabled":         fp.askUser,
-		"Unattended":             fp.unattended(),
-		"TriageToolName":         tools.TriageToolName,
-		"WatchToolName":          tools.OpsWatchToolName,
-		"SandboxToolName":        tools.OpsSandboxToolName,
-		"TraceToolName":          tools.OpsTraceToolName,
-		"TraceEnabled":           fp.cfg.OpsSandboxBPF,
-		"LogAnalystToolName":     tools.LogAnalystToolName,
-		"MetricsAnalystToolName": tools.MetricsAnalystToolName,
-		"ChangeAnalystToolName":  tools.ChangeAnalystToolName,
-		"OptimizationToolName":   tools.OptimizationResultToolName,
-		"OptimizationMode":       optimizationMode,
-		"ApplyToolName":          tools.OpsApplyToolName,
-		"WritesEnabled":          fp.capabilityEnforcing(ctx),
-		"ExecutionContext":       executionContext,
-		"Lang":                   fp.language,
-	})
+	var systemAgentTmpl string
+	if role == tools.CommanderRoleName {
+		optimizationMode := fp.subtaskMode(ctx, subtask) == tools.PlanModeOptimization
+		toolAvailability := fp.templateToolAvailability(ctx)
+		systemAgentTmpl, err = fp.prompter.RenderTemplate(templates.PromptTypeCommander, map[string]any{
+			"DiagnosisToolName":      tools.DiagnosisToolName,
+			"AskToolName":            tools.AskUserToolName,
+			"AskUserEnabled":         fp.askUser,
+			"Unattended":             fp.unattended(),
+			"TriageToolName":         tools.TriageToolName,
+			"WatchToolName":          tools.OpsWatchToolName,
+			"SandboxToolName":        tools.OpsSandboxToolName,
+			"TraceToolName":          tools.OpsTraceToolName,
+			"TraceEnabled":           toolAvailability["TraceEnabled"],
+			"OpsProbesEnabled":       toolAvailability["OpsProbesEnabled"],
+			"PromQueryEnabled":       toolAvailability["PromQueryEnabled"],
+			"K8sGetEnabled":          toolAvailability["K8sGetEnabled"],
+			"LogAnalystToolName":     tools.LogAnalystToolName,
+			"MetricsAnalystToolName": tools.MetricsAnalystToolName,
+			"ChangeAnalystToolName":  tools.ChangeAnalystToolName,
+			"OptimizationToolName":   tools.OptimizationResultToolName,
+			"OptimizationMode":       optimizationMode,
+			"ApplyToolName":          tools.OpsApplyToolName,
+			"WritesEnabled":          toolAvailability["WritesEnabled"],
+			"ExecutionContext":       executionContext,
+			"Lang":                   fp.language,
+		})
+	} else {
+		systemAgentTmpl, err = fp.renderAnalystSubtaskPrompt(role, subtask, executionContext)
+	}
 	if err != nil {
-		logger.WithError(err).Error("failed to get system prompt for commander template")
-		return 0, fmt.Errorf("failed to get system prompt for commander template: %w", err)
+		logger.WithError(err).Error("failed to get system prompt for subtask")
+		return 0, fmt.Errorf("failed to get system prompt for subtask: %w", err)
 	}
 
 	msgChainID, _, err := fp.restoreChain(
 		ctx, &taskID, &subtaskID, optAgentType, msgChainType, systemAgentTmpl, subtask.Description,
 	)
 	if err != nil {
-		logger.WithError(err).Error("failed to restore commander msg chain")
-		return 0, fmt.Errorf("failed to restore commander msg chain: %w", err)
+		logger.WithError(err).Error("failed to restore msg chain")
+		return 0, fmt.Errorf("failed to restore msg chain: %w", err)
 	}
 
 	return msgChainID, nil
@@ -717,12 +796,25 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 	ctx, span := obs.Observer.NewSpan(ctx, obs.SpanKindInternal, "providers.flowProvider.PerformAgentChain")
 	defer span.End()
 
+	subtask, err := fp.db.GetSubtask(ctx, subtaskID)
+	if err != nil {
+		return PerformResultError, fmt.Errorf("failed to get subtask: %w", err)
+	}
+	role, err := normalizeSubtaskRole(ctx, subtask.AssignedRole)
+	if err != nil {
+		return PerformResultError, fmt.Errorf("invalid assigned role for subtask %d: %w", subtaskID, err)
+	}
+	if role != tools.CommanderRoleName {
+		return fp.performAnalystSubtask(ctx, role, taskID, subtaskID, msgChainID, subtask)
+	}
+
 	msgChainType := database.MsgchainTypeCommander
 	optAgentType := agentByChain[msgChainType]
 
 	logger := logrus.WithContext(ctx).WithFields(logrus.Fields{
 		"provider":     fp.Type(),
 		"agent":        optAgentType,
+		"role":         role,
 		"flow_id":      fp.flowID,
 		"task_id":      taskID,
 		"subtask_id":   subtaskID,
@@ -739,12 +831,6 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 	if err := json.Unmarshal(msgChain.Chain, &chain); err != nil {
 		logger.WithError(err).Error("failed to unmarshal commander msg chain")
 		return PerformResultError, fmt.Errorf("failed to unmarshal commander msg chain %d: %w", msgChainID, err)
-	}
-
-	subtask, err := fp.db.GetSubtask(ctx, subtaskID)
-	if err != nil {
-		logger.WithError(err).Error("failed to get subtask")
-		return PerformResultError, fmt.Errorf("failed to get subtask: %w", err)
 	}
 
 	ctx, observation := obs.Observer.NewObservation(ctx)
@@ -808,6 +894,20 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 				loggerFunc.WithError(err).Warn("diagnosis is incomplete")
 				return "", fmt.Errorf("诊断不完整: %w", err)
 			}
+			if err := fp.validateEvidenceAgainstFlowToolUsage(ctx, diagnosis.Evidence); err != nil {
+				loggerFunc.WithError(err).Warn("diagnosis evidence does not match flow tool calls")
+				return "", fmt.Errorf("诊断证据不可复现: %w", err)
+			}
+			if len(diagnosis.TargetEvidence) > 0 {
+				if err := fp.validateEvidenceAgainstFlowToolUsage(ctx, diagnosis.TargetEvidence); err != nil {
+					loggerFunc.WithError(err).Warn("diagnosis target evidence does not match flow tool calls")
+					return "", fmt.Errorf("目标证据不可复现: %w", err)
+				}
+			}
+			if err := diagnosis.ValidateTargetBinding(fp.hasTargetScope(ctx)); err != nil {
+				loggerFunc.WithError(err).Warn("diagnosis is not bound to its incident target")
+				return "", fmt.Errorf("diagnosis is not bound to its incident target: %w", err)
+			}
 
 			report, err := diagnosis.Render(fp.language)
 			if err != nil {
@@ -826,6 +926,10 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 			if err := result.ValidateAgainst(fp.performanceGoal(ctx, subtask.TaskID)); err != nil {
 				loggerFunc.WithError(err).Warn("optimization result is incomplete")
 				return "", fmt.Errorf("优化结论不完整: %w", err)
+			}
+			if err := fp.validateEvidenceAgainstFlowToolUsage(ctx, result.Evidence); err != nil {
+				loggerFunc.WithError(err).Warn("optimization evidence does not match flow tool calls")
+				return "", fmt.Errorf("优化结论证据不可复现: %w", err)
 			}
 
 			report, err := result.Render(fp.language)
@@ -894,8 +998,12 @@ func (fp *flowProvider) PerformAgentChain(ctx context.Context, taskID, subtaskID
 	} {
 		handler, err := d.handler(ctx, &taskID, &subtaskID)
 		if err != nil {
-			logger.WithError(err).WithField("role", d.name).Warn("delegation handler is unavailable")
-			continue
+			// A missing specialist silently turns the commander into a
+			// commander-only chain: the prompt still names every analyst, but
+			// the tool is gone. Fail the chain setup instead of degrading it.
+			return PerformResultError, wrapErrorEndAgentSpan(
+				ctx, executorAgent, "failed to build delegation handler for "+d.name, err,
+			)
 		}
 		d.assign(handler)
 	}

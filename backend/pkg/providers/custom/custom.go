@@ -2,6 +2,7 @@ package custom
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -53,7 +54,10 @@ func DefaultProviderConfig(cfg *config.Config) (*pconfig.ProviderConfig, error) 
 
 type customProvider struct {
 	llm            *openai.LLM
+	fallbackLLM    *openai.LLM
 	model          string
+	fallbackModel  string
+	forcedModel    string
 	models         pconfig.ModelsConfig
 	providerName   provider.ProviderName
 	providerConfig *pconfig.ProviderConfig
@@ -124,9 +128,12 @@ func New(
 
 	opts := []openai.Option{
 		openai.WithToken(baseKey),
-		openai.WithModel(baseModel),
 		openai.WithBaseURL(baseURL),
-		openai.WithHTTPClient(httpClient),
+		// The SDK client governs a single model call, which may legitimately run
+		// longer than HTTP_CLIENT_TIMEOUT; see system.WithoutWholeRequestTimeout.
+		// The model catalogue below keeps the configured client so its listing
+		// stays bounded by HTTP_CLIENT_TIMEOUT.
+		openai.WithHTTPClient(system.WithoutWholeRequestTimeout(httpClient)),
 	}
 	if cfg.LLMServerPreserveReasoning {
 		opts = append(opts,
@@ -139,9 +146,19 @@ func New(
 		return nil, err
 	}
 	opts = append(opts, api.clientOptions()...)
-	client, err := openai.New(opts...)
+	client, err := openai.New(append(append([]openai.Option{}, opts...), openai.WithModel(baseModel))...)
 	if err != nil {
 		return nil, err
+	}
+
+	fallbackModel := strings.TrimSpace(cfg.LLMServerFallbackModel)
+	var fallbackClient *openai.LLM
+	if fallbackModel != "" && fallbackModel != strings.TrimSpace(baseModel) {
+		fallbackClient, err = openai.New(append(append([]openai.Option{}, opts...), openai.WithModel(fallbackModel))...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build fallback model %q for provider %q: %w",
+				fallbackModel, provider.ProviderCustom, err)
+		}
 	}
 
 	models := pconfig.ModelsConfig{}
@@ -162,7 +179,9 @@ func New(
 
 	return &customProvider{
 		llm:            client,
+		fallbackLLM:    fallbackClient,
 		model:          baseModel,
+		fallbackModel:  fallbackModel,
 		models:         models,
 		providerName:   providerName,
 		providerConfig: providerConfig,
@@ -195,6 +214,10 @@ func (p *customProvider) GetModels() pconfig.ModelsConfig {
 }
 
 func (p *customProvider) Model(opt pconfig.ProviderOptionsType) string {
+	if p.forcedModel != "" {
+		return p.forcedModel
+	}
+
 	model := p.model
 	opts := llms.CallOptions{Model: &model}
 	for _, option := range p.providerConfig.GetOptionsForType(opt) {
@@ -213,10 +236,12 @@ func (p *customProvider) Call(
 	opt pconfig.ProviderOptionsType,
 	prompt string,
 ) (string, error) {
-	return provider.WrapGenerateFromSinglePrompt(
-		ctx, p, opt, p.llm, prompt,
-		p.providerConfig.GetOptionsForType(opt)...,
-	)
+	return callWithFallback(ctx, p, opt, func(attempt *customProvider) (string, error) {
+		return provider.WrapGenerateFromSinglePrompt(
+			ctx, attempt, opt, attempt.llm, prompt,
+			attempt.providerConfig.GetOptionsForType(opt)...,
+		)
+	})
 }
 
 func (p *customProvider) CallEx(
@@ -225,12 +250,14 @@ func (p *customProvider) CallEx(
 	chain []llms.MessageContent,
 	streamCb streaming.Callback,
 ) (*llms.ContentResponse, error) {
-	return provider.WrapGenerateContent(
-		ctx, p, opt, p.llm.GenerateContent, chain,
-		append([]llms.CallOption{
-			llms.WithStreamingFunc(streamCb),
-		}, p.providerConfig.GetOptionsForType(opt)...)...,
-	)
+	return callWithFallback(ctx, p, opt, func(attempt *customProvider) (*llms.ContentResponse, error) {
+		return provider.WrapGenerateContent(
+			ctx, attempt, opt, attempt.llm.GenerateContent, chain,
+			append([]llms.CallOption{
+				llms.WithStreamingFunc(streamCb),
+			}, attempt.providerConfig.GetOptionsForType(opt)...)...,
+		)
+	})
 }
 
 func (p *customProvider) CallWithTools(
@@ -240,13 +267,15 @@ func (p *customProvider) CallWithTools(
 	tools []llms.Tool,
 	streamCb streaming.Callback,
 ) (*llms.ContentResponse, error) {
-	return provider.WrapGenerateContent(
-		ctx, p, opt, p.llm.GenerateContent, chain,
-		append([]llms.CallOption{
-			llms.WithTools(tools),
-			llms.WithStreamingFunc(streamCb),
-		}, p.providerConfig.GetOptionsForType(opt)...)...,
-	)
+	return callWithFallback(ctx, p, opt, func(attempt *customProvider) (*llms.ContentResponse, error) {
+		return provider.WrapGenerateContent(
+			ctx, attempt, opt, attempt.llm.GenerateContent, chain,
+			append([]llms.CallOption{
+				llms.WithTools(tools),
+				llms.WithStreamingFunc(streamCb),
+			}, attempt.providerConfig.GetOptionsForType(opt)...)...,
+		)
+	})
 }
 
 func (p *customProvider) CallWithExtraOptions(
@@ -257,14 +286,62 @@ func (p *customProvider) CallWithExtraOptions(
 	streamCb streaming.Callback,
 	extra ...llms.CallOption,
 ) (*llms.ContentResponse, error) {
-	options := []llms.CallOption{llms.WithStreamingFunc(streamCb)}
-	if len(tools) > 0 {
-		options = append(options, llms.WithTools(tools))
-	}
-	options = append(options, p.providerConfig.GetOptionsForType(opt)...)
-	options = append(options, extra...)
+	return callWithFallback(ctx, p, opt, func(attempt *customProvider) (*llms.ContentResponse, error) {
+		options := []llms.CallOption{llms.WithStreamingFunc(streamCb)}
+		if len(tools) > 0 {
+			options = append(options, llms.WithTools(tools))
+		}
+		options = append(options, attempt.providerConfig.GetOptionsForType(opt)...)
+		options = append(options, extra...)
 
-	return provider.WrapGenerateContent(ctx, p, opt, p.llm.GenerateContent, chain, options...)
+		return provider.WrapGenerateContent(ctx, attempt, opt, attempt.llm.GenerateContent, chain, options...)
+	})
+}
+
+// callWithFallback runs a call against the configured primary model and repeats
+// it once against the fallback model when the primary fails on its own. A
+// canceled or expired context is never a reason to spend another call.
+func callWithFallback[T any](
+	ctx context.Context,
+	p *customProvider,
+	opt pconfig.ProviderOptionsType,
+	call func(*customProvider) (T, error),
+) (T, error) {
+	result, err := call(p)
+	if !shouldFallback(ctx, err) || !p.shouldTryFallback(ctx, opt) {
+		return result, err
+	}
+
+	logrus.WithError(err).WithFields(logrus.Fields{
+		"provider":       p.providerName,
+		"model":          p.Model(opt),
+		"fallback_model": p.fallbackModel,
+	}).Warn("custom provider call failed; retrying with the fallback model")
+
+	return call(p.withModel(p.fallbackModel, p.fallbackLLM))
+}
+
+func (p *customProvider) shouldTryFallback(ctx context.Context, opt pconfig.ProviderOptionsType) bool {
+	if p.fallbackLLM == nil || p.fallbackModel == "" || p.Model(opt) == p.fallbackModel {
+		return false
+	}
+
+	return ctx.Err() == nil
+}
+
+func (p *customProvider) withModel(model string, client *openai.LLM) *customProvider {
+	attempt := *p
+	attempt.llm = client
+	attempt.forcedModel = model
+	return &attempt
+}
+
+func shouldFallback(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 func (p *customProvider) GetUsage(info map[string]any) pconfig.CallUsage {

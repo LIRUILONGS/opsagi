@@ -3,6 +3,7 @@ package custom
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"syscall"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"opsagi/pkg/config"
 	"opsagi/pkg/providers/pconfig"
@@ -23,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vxcontrol/langchaingo/llms"
+	"github.com/vxcontrol/langchaingo/llms/openai"
 )
 
 // customServer is an OpenAI-compatible endpoint listing its catalogue to a keyed GET /models and keeping the last chat request.
@@ -115,6 +119,54 @@ func TestCustom_BuildProviderConfig_DefaultsEveryAgentToTheServerModel(t *testin
 			}
 		})
 	}
+}
+
+// TestCustom_ModelCallsOutliveTheConfiguredHTTPClientTimeout covers the split
+// between the SDK client and the catalogue client: a single model call may
+// legitimately run longer than HTTP_CLIENT_TIMEOUT, while the model listing
+// must still be bounded by the configured client timeout.
+func TestCustom_ModelCallsOutliveTheConfiguredHTTPClientTimeout(t *testing.T) {
+	t.Parallel()
+
+	const (
+		httpClientTimeout = 1 * time.Second
+		responseDelay     = httpClientTimeout + 300*time.Millisecond
+	)
+
+	var chats, listings atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			listings.Add(1)
+			time.Sleep(responseDelay)
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"slow-model","object":"model"}]}`)
+			return
+		}
+
+		chats.Add(1)
+		time.Sleep(responseDelay)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"x","object":"chat.completion","choices":[{"index":0,`+
+			`"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := &config.Config{
+		LLMServerKey:      "k",
+		LLMServerURL:      server.URL,
+		LLMServerModel:    "slow-model",
+		HTTPClientTimeout: int(httpClientTimeout / time.Second),
+	}
+	providerConfig, err := DefaultProviderConfig(cfg)
+	require.NoError(t, err)
+
+	prov, err := New(cfg, provider.DefaultProviderNameCustom, providerConfig, nil)
+	require.NoError(t, err, "a catalogue slower than HTTP_CLIENT_TIMEOUT must warn, not fail, the provider")
+	assert.Empty(t, prov.GetModels(), "the catalogue listing must keep the configured HTTP client timeout")
+	assert.Equal(t, int32(1), listings.Load(), "the catalogue must have been requested")
+
+	_, err = prov.Call(context.Background(), pconfig.OptionsTypeSimple, "hi")
+	require.NoError(t, err, "a model call slower than HTTP_CLIENT_TIMEOUT must not be cut by http.Client.Timeout")
+	assert.Equal(t, int32(1), chats.Load())
 }
 
 type customAgent struct {
@@ -269,11 +321,11 @@ func TestCustom_New_WarnsWithTheGatewayAndTheCauseOnlyWhenTheListingFails(t *tes
 	t.Cleanup(func() { logrus.StandardLogger().ReplaceHooks(previous) })
 
 	tests := []struct {
-		name       string
-		gateway    func(t *testing.T) string
-		wantCause  error
-		wantText   string
-		wantModels pconfig.ModelsConfig
+		name         string
+		gateway      func(t *testing.T) string
+		wantContains string
+		wantText     string
+		wantModels   pconfig.ModelsConfig
 	}{
 		{
 			name: "a gateway that refuses the connection",
@@ -283,8 +335,9 @@ func TestCustom_New_WarnsWithTheGatewayAndTheCauseOnlyWhenTheListingFails(t *tes
 				require.NoError(t, listener.Close())
 				return "http://" + listener.Addr().String() + "/v1"
 			},
-			wantCause:  syscall.ECONNREFUSED,
-			wantModels: pconfig.ModelsConfig{},
+			// Unix reports "connection refused"; Windows reports "actively refused".
+			wantContains: "refused",
+			wantModels:   pconfig.ModelsConfig{},
 		},
 		{
 			name:       "a gateway that answers the listing with an error status",
@@ -320,7 +373,7 @@ func TestCustom_New_WarnsWithTheGatewayAndTheCauseOnlyWhenTheListingFails(t *tes
 					warnings = append(warnings, entry)
 				}
 			}
-			if tc.wantCause == nil && tc.wantText == "" {
+			if tc.wantContains == "" && tc.wantText == "" {
 				assert.Empty(t, warnings, "a listing that succeeds has nothing to warn about")
 				return
 			}
@@ -330,8 +383,8 @@ func TestCustom_New_WarnsWithTheGatewayAndTheCauseOnlyWhenTheListingFails(t *tes
 			assert.Equal(t, address, warnings[0].Data["url"])
 			cause, _ := warnings[0].Data[logrus.ErrorKey].(error)
 			require.Error(t, cause, "the warning carries no cause")
-			if tc.wantCause != nil {
-				assert.ErrorIs(t, cause, tc.wantCause)
+			if tc.wantContains != "" {
+				assert.ErrorContains(t, cause, tc.wantContains)
 			} else {
 				assert.EqualError(t, cause, tc.wantText)
 			}
@@ -535,4 +588,191 @@ func TestCustom_EveryCallPathPutsTheAgentsAdaptiveEffortOnTheWire(t *testing.T) 
 			assert.Equal(t, "xhigh", effort, "body=%v", server.body)
 		})
 	}
+}
+
+type fallbackProbe struct {
+	mu          sync.Mutex
+	models      []string
+	primary     string
+	failPrimary bool
+}
+
+func (p *fallbackProbe) recordedModels() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return append([]string(nil), p.models...)
+}
+
+func fallbackEndpoint(t *testing.T, primary string, failPrimary bool) (*fallbackProbe, string) {
+	t.Helper()
+
+	probe := &fallbackProbe{primary: primary, failPrimary: failPrimary}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"primary-model","object":"model"},`+
+				`{"id":"fallback-model","object":"model"}]}`)
+			return
+		}
+
+		var request struct {
+			Model string `json:"model"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &request)
+
+		probe.mu.Lock()
+		probe.models = append(probe.models, request.Model)
+		probe.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if probe.failPrimary && request.Model == probe.primary {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, `{"error":{"message":"upstream failed","type":"server_error"}}`)
+			return
+		}
+
+		fmt.Fprint(w, `{"id":"x","object":"chat.completion","choices":[{"index":0,`+
+			`"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	return probe, server.URL
+}
+
+func TestCustom_FallbackModelRetriesEveryCallPath(t *testing.T) {
+	t.Parallel()
+
+	chain := []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")}
+	paths := []struct {
+		name string
+		call func(provider.Provider) error
+	}{
+		{"a single prompt", func(prov provider.Provider) error {
+			_, err := prov.Call(context.Background(), pconfig.OptionsTypeSimple, "hi")
+			return err
+		}},
+		{"a chain", func(prov provider.Provider) error {
+			_, err := prov.CallEx(context.Background(), pconfig.OptionsTypeSimple, chain, nil)
+			return err
+		}},
+		{"a chain with tools", func(prov provider.Provider) error {
+			_, err := prov.CallWithTools(context.Background(), pconfig.OptionsTypeSimple, chain, nil, nil)
+			return err
+		}},
+		{"a chain with extra options", func(prov provider.Provider) error {
+			_, err := prov.CallWithExtraOptions(context.Background(), pconfig.OptionsTypeSimple, chain, nil, nil)
+			return err
+		}},
+	}
+
+	for _, path := range paths {
+		t.Run(path.name, func(t *testing.T) {
+			t.Parallel()
+
+			probe, address := fallbackEndpoint(t, "primary-model", true)
+			cfg := &config.Config{
+				LLMServerKey:           "k",
+				LLMServerURL:           address,
+				LLMServerModel:         "primary-model",
+				LLMServerFallbackModel: "fallback-model",
+			}
+			providerConfig, err := DefaultProviderConfig(cfg)
+			require.NoError(t, err)
+
+			prov, err := New(cfg, provider.DefaultProviderNameCustom, providerConfig, nil)
+			require.NoError(t, err)
+			assert.Equal(t, "primary-model", prov.Model(pconfig.OptionsTypeSimple),
+				"the fallback must not leak into flow metadata")
+			assert.Equal(t, "primary-model", prov.ModelWithPrefix(pconfig.OptionsTypeSimple),
+				"the fallback must not leak into prefixed flow metadata")
+
+			require.NoError(t, path.call(prov))
+			assert.Equal(t, []string{"primary-model", "fallback-model"}, probe.recordedModels())
+		})
+	}
+}
+
+func TestCustom_FallbackModelIsNotCalledWhenThePrimarySucceeds(t *testing.T) {
+	t.Parallel()
+
+	probe, address := fallbackEndpoint(t, "primary-model", false)
+	cfg := &config.Config{
+		LLMServerKey:           "k",
+		LLMServerURL:           address,
+		LLMServerModel:         "primary-model",
+		LLMServerFallbackModel: "fallback-model",
+	}
+	providerConfig, err := DefaultProviderConfig(cfg)
+	require.NoError(t, err)
+
+	prov, err := New(cfg, provider.DefaultProviderNameCustom, providerConfig, nil)
+	require.NoError(t, err)
+	_, err = prov.Call(context.Background(), pconfig.OptionsTypeSimple, "hi")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"primary-model"}, probe.recordedModels())
+}
+
+func TestCustom_FallbackModelIsOptionalAndMustDifferFromThePrimary(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		fallback string
+	}{
+		{"no fallback configured", ""},
+		{"fallback repeats the primary", "primary-model"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			probe, address := fallbackEndpoint(t, "primary-model", true)
+			cfg := &config.Config{
+				LLMServerKey:           "k",
+				LLMServerURL:           address,
+				LLMServerModel:         "primary-model",
+				LLMServerFallbackModel: tc.fallback,
+			}
+			providerConfig, err := DefaultProviderConfig(cfg)
+			require.NoError(t, err)
+
+			prov, err := New(cfg, provider.DefaultProviderNameCustom, providerConfig, nil)
+			require.NoError(t, err)
+			_, err = prov.Call(context.Background(), pconfig.OptionsTypeSimple, "hi")
+			require.Error(t, err, "without a distinct fallback the primary error must surface unchanged")
+			assert.Equal(t, []string{"primary-model"}, probe.recordedModels())
+		})
+	}
+}
+
+func TestCustom_CallWithFallback_SkipsTheFallbackWhenTheContextIsDone(t *testing.T) {
+	t.Parallel()
+
+	providerConfig, err := BuildProviderConfig(&config.Config{LLMServerModel: "primary-model"}, []byte("{}"))
+	require.NoError(t, err)
+
+	prov := &customProvider{
+		model:          "primary-model",
+		fallbackModel:  "fallback-model",
+		fallbackLLM:    &openai.LLM{},
+		providerConfig: providerConfig,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	calls := 0
+	_, err = callWithFallback(ctx, prov, pconfig.OptionsTypeSimple, func(*customProvider) (string, error) {
+		calls++
+		return "", context.Canceled
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, calls, "a canceled context must not buy a second model call")
+
+	assert.False(t, shouldFallback(context.Background(), context.DeadlineExceeded))
+	assert.False(t, shouldFallback(context.Background(), context.Canceled))
+	assert.True(t, shouldFallback(context.Background(), errors.New("upstream 500")))
 }

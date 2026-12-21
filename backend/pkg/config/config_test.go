@@ -134,7 +134,7 @@ func clearConfigEnv(t *testing.T) {
 		"SUMMARIZER_PRESERVE_LAST", "SUMMARIZER_USE_QA", "SUMMARIZER_SUM_MSG_HUMAN_IN_QA",
 		"SUMMARIZER_LAST_SEC_BYTES", "SUMMARIZER_MAX_BP_BYTES",
 		"SUMMARIZER_MAX_QA_SECTIONS", "SUMMARIZER_MAX_QA_BYTES", "SUMMARIZER_KEEP_QA_SECTIONS",
-		"LLM_SERVER_URL", "LLM_SERVER_KEY", "LLM_SERVER_MODEL", "LLM_SERVER_PROVIDER",
+		"LLM_SERVER_URL", "LLM_SERVER_KEY", "LLM_SERVER_MODEL", "LLM_SERVER_FALLBACK_MODEL", "LLM_SERVER_PROVIDER",
 		"LLM_SERVER_CONFIG_PATH", "LLM_SERVER_PRESERVE_REASONING",
 		"OLLAMA_SERVER_URL", "OLLAMA_SERVER_API_KEY", "OLLAMA_SERVER_MODEL",
 		"OLLAMA_SERVER_CONFIG_PATH", "OLLAMA_SERVER_PULL_MODELS_TIMEOUT",
@@ -166,6 +166,7 @@ func clearConfigEnv(t *testing.T) {
 		"OTEL_HOST", "LANGFUSE_BASE_URL", "LANGFUSE_PROJECT_ID", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY",
 		"GRAPHITI_ENABLED", "GRAPHITI_TIMEOUT", "GRAPHITI_URL",
 		"MAX_GENERAL_AGENT_TOOL_CALLS", "MAX_LIMITED_AGENT_TOOL_CALLS",
+		"OPSAGI_FLOW_AUTO_RESUME_ENABLED",
 	}
 	for _, v := range envVars {
 		t.Setenv(v, "")
@@ -207,6 +208,7 @@ func TestConfig_NewConfig_FillsDefaultsForAnEmptyEnvironment(t *testing.T) {
 	assert.Equal(t, "https://dashscope-us.aliyuncs.com/compatible-mode/v1", config.QwenServerURL)
 	assert.Equal(t, "2024-10-21", config.LLMServerAPIVersion)
 	assert.Empty(t, config.LLMServerAPIType, "a plain OpenAI-compatible endpoint is the default")
+	assert.Empty(t, config.LLMServerFallbackModel, "a fallback model must be opt-in")
 	assert.Equal(t, 600, config.OllamaServerPullModelsTimeout)
 	assert.Equal(t, false, config.OllamaServerPullModelsEnabled)
 	assert.Equal(t, false, config.OllamaServerLoadModelsEnabled)
@@ -232,6 +234,7 @@ func TestConfig_NewConfig_FillsDefaultsForAnEmptyEnvironment(t *testing.T) {
 
 	assert.Equal(t, 100, config.MaxGeneralAgentToolCalls)
 	assert.Equal(t, 20, config.MaxLimitedAgentToolCalls)
+	assert.False(t, config.FlowAutoResumeEnabled, "automatic flow replay must stay off unless an operator opts in")
 }
 
 func TestConfig_SandboxImage_PrefersTheNewNameAndKeepsTheOldOne(t *testing.T) {
@@ -263,15 +266,17 @@ func TestConfig_NewConfig_ReadsTheEnvironment(t *testing.T) {
 
 	t.Run("set values replace the defaults", func(t *testing.T) {
 		for name, value := range map[string]string{
-			"SERVER_PORT":                  "9090",
-			"SERVER_HOST":                  "127.0.0.1",
-			"DEBUG":                        "true",
-			"UNATTENDED":                   "true",
-			"STATIC_URL":                   "https://example.com/static",
-			"HTTP_CLIENT_TIMEOUT":          "300",
-			"TERMINAL_TOOL_TIMEOUT":        "900",
-			"MAX_GENERAL_AGENT_TOOL_CALLS": "150",
-			"MAX_LIMITED_AGENT_TOOL_CALLS": "30",
+			"SERVER_PORT":                     "9090",
+			"SERVER_HOST":                     "127.0.0.1",
+			"DEBUG":                           "true",
+			"UNATTENDED":                      "true",
+			"STATIC_URL":                      "https://example.com/static",
+			"HTTP_CLIENT_TIMEOUT":             "300",
+			"TERMINAL_TOOL_TIMEOUT":           "900",
+			"MAX_GENERAL_AGENT_TOOL_CALLS":    "150",
+			"MAX_LIMITED_AGENT_TOOL_CALLS":    "30",
+			"OPSAGI_FLOW_AUTO_RESUME_ENABLED": "true",
+			"LLM_SERVER_FALLBACK_MODEL":       "deepseek-v3",
 		} {
 			t.Setenv(name, value)
 		}
@@ -291,6 +296,8 @@ func TestConfig_NewConfig_ReadsTheEnvironment(t *testing.T) {
 		assert.Equal(t, 900, config.TerminalToolTimeout)
 		assert.Equal(t, 150, config.MaxGeneralAgentToolCalls)
 		assert.Equal(t, 30, config.MaxLimitedAgentToolCalls)
+		assert.True(t, config.FlowAutoResumeEnabled)
+		assert.Equal(t, "deepseek-v3", config.LLMServerFallbackModel)
 	})
 
 	t.Run("zero timeouts are kept rather than defaulted", func(t *testing.T) {

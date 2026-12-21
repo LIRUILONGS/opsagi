@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -35,6 +37,46 @@ func TestNewK8sTools_IsUnavailableWithoutAConfiguredCluster(t *testing.T) {
 
 	if !NewK8sTools(&config.Config{K8sAPIURL: "http://127.0.0.1:6444"}).IsAvailable() {
 		t.Fatal("an API URL is enough to offer the tool")
+	}
+}
+
+func TestNewK8sTools_IgnoresTheHostKubeconfig(t *testing.T) {
+	home := t.TempDir()
+	kubeDir := filepath.Join(home, ".kube")
+	if err := os.MkdirAll(kubeDir, 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	kubeconfig := filepath.Join(kubeDir, "config")
+	raw := []byte(`apiVersion: v1
+clusters:
+- cluster:
+    server: https://127.0.0.1:6443
+  name: default
+contexts:
+- context:
+    cluster: default
+    user: default
+  name: default
+current-context: default
+users:
+- name: default
+  user:
+    token: must-not-be-read
+`)
+	if err := os.WriteFile(kubeconfig, raw, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	if NewK8sTools(&config.Config{}).IsAvailable() {
+		t.Fatal("the host kubeconfig must never make the tool available without explicit configuration")
+	}
+
+	if !NewK8sTools(&config.Config{K8sKubeconfig: kubeconfig}).IsAvailable() {
+		t.Fatal("an explicitly configured kubeconfig must still be used")
 	}
 }
 

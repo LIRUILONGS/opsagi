@@ -81,6 +81,7 @@ var (
 		"container_image",
 		"image_history",
 		"pg_stat_activity",
+		"pg_settings",
 		"pg_stat_statements",
 		"pg_locks",
 		"pg_lock_wait_summary",
@@ -159,8 +160,8 @@ var (
 		},
 		"docker_inspect": {
 			ID:          "docker_inspect",
-			Description: "一个容器的运行状态：状态、退出码、State.Error、健康检查、OOMKilled、重启次数、启动与结束时刻、重启策略、entrypoint、端口映射、挂载（bind 的宿主机源路径与读写属性）",
-			Template:    `docker inspect %Container% --format '{"status":"{{.State.Status}}","running":{{.State.Running}},"exit_code":{{.State.ExitCode}},"error":{{json .State.Error}},"health":"{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}","oom_killed":{{.State.OOMKilled}},"restart_count":{{.RestartCount}},"started_at":"{{.State.StartedAt}}","finished_at":"{{.State.FinishedAt}}","restart_policy":"{{.HostConfig.RestartPolicy.Name}}","pid":{{.State.Pid}},"entrypoint":{{json .Config.Entrypoint}},"port_bindings":{{json .HostConfig.PortBindings}},"mounts":{{json .Mounts}}}' 2>&1`,
+			Description: "一个容器的运行状态：状态、退出码、State.Error、健康检查、OOMKilled、重启次数、启动与结束时刻、重启策略、entrypoint、端口映射、挂载（bind 的宿主机源路径与读写属性）、HostConfig.Links（--link 依赖关系）、网络模式、日志驱动与轮转配置（max-size / max-file）",
+			Template:    `docker inspect %Container% --format '{"status":"{{.State.Status}}","running":{{.State.Running}},"exit_code":{{.State.ExitCode}},"error":{{json .State.Error}},"health":"{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}","oom_killed":{{.State.OOMKilled}},"restart_count":{{.RestartCount}},"started_at":"{{.State.StartedAt}}","finished_at":"{{.State.FinishedAt}}","restart_policy":"{{.HostConfig.RestartPolicy.Name}}","pid":{{.State.Pid}},"entrypoint":{{json .Config.Entrypoint}},"port_bindings":{{json .HostConfig.PortBindings}},"mounts":{{json .Mounts}},"links":{{json .HostConfig.Links}},"network_mode":"{{.HostConfig.NetworkMode}}","log_driver":"{{.HostConfig.LogConfig.Type}}","log_opts":{{json .HostConfig.LogConfig.Config}}}' 2>&1`,
 			Params:      []Param{{Template: "Container", Kind: ParamName}},
 		},
 		"docker_stats": {
@@ -176,7 +177,7 @@ var (
 		},
 		"file_read": {
 			ID:          "file_read",
-			Description: "一个文本配置文件的前 N 行内容（默认 200 行，最多读取 128 KB；只读，路径限定在诊断目录，疑似密码或令牌的赋值会被遮蔽）",
+			Description: "一个宿主机文本配置文件的前 N 行内容（默认 200 行，最多读取 128 KB；只读，路径限定在宿主机诊断目录，疑似密码或令牌的赋值会被遮蔽；容器内配置请改用 pg_settings 等容器只读命令）",
 			Template:    `head -c 131072 %Path% 2>&1 | sed -n '1,%Lines%p' | sed -E 's/^([[:space:]]*[A-Za-z0-9_.-]*(PASSWORD|SECRET|TOKEN|PASSWD|PASS|API_KEY|APIKEY|PRIVATE_KEY)[A-Za-z0-9_.-]*[[:space:]]*=).*/\1***REDACTED***/'`,
 			Params: []Param{
 				{
@@ -228,6 +229,15 @@ var (
 			ID:          "pg_stat_activity",
 			Description: "Postgres 容器里此刻还在跑的查询：会话状态、已跑多久、等待事件与语句开头（需要库名）",
 			Template:    `docker exec %Container% psql -U postgres -d %Database% -Atc "select pid, state, round(extract(epoch from (now() - query_start))::numeric, 1) secs, coalesce(wait_event_type, '-') wait, left(translate(query, chr(10) || chr(13) || chr(9), '   '), 120) query from pg_stat_activity where state <> 'idle' order by query_start" 2>&1`,
+			Params: []Param{
+				{Template: "Container", Kind: ParamName},
+				{Template: "Database", Kind: ParamName},
+			},
+		},
+		"pg_settings": {
+			ID:          "pg_settings",
+			Description: "Postgres 容器的关键运行参数（shared_buffers、work_mem、max_connections、effective_cache_size、maintenance_work_mem、autovacuum、checkpoint/wal 相关），来自 pg_settings，只读（需要库名）",
+			Template:    `docker exec %Container% psql -U postgres -d %Database% -Atc "select name || '=' || setting || coalesce(' ' || unit, '') from pg_settings where name in ('shared_buffers','work_mem','max_connections','effective_cache_size','maintenance_work_mem','autovacuum','checkpoint_completion_target','wal_buffers','max_wal_size','min_wal_size','random_page_cost','effective_io_concurrency') order by name" 2>&1`,
 			Params: []Param{
 				{Template: "Container", Kind: ParamName},
 				{Template: "Database", Kind: ParamName},

@@ -42,6 +42,10 @@ type Config struct {
 	FlowApprovalChannelReady      bool   `env:"OPSAGI_APPROVAL_CHANNEL_READY" envDefault:"true"`
 	FlowOnCallReady               bool   `env:"OPSAGI_ONCALL_READY" envDefault:"true"`
 	FlowDefaultDeadlineMinutes    int    `env:"OPSAGI_FLOW_DEADLINE_MINUTES" envDefault:"30"`
+	// FlowAutoResumeEnabled lets the watchdog replay a failed flow without an
+	// operator. It is off by default: a replay can re-anchor an expired incident
+	// to whatever target is running now, so turning it on has to be deliberate.
+	FlowAutoResumeEnabled bool `env:"OPSAGI_FLOW_AUTO_RESUME_ENABLED" envDefault:"false"`
 
 	// TenantID namespaces every externally-visible artifact this instance creates
 	// (PostgreSQL schema, docker object names, Graphiti group ids, telemetry identity)
@@ -161,6 +165,7 @@ type Config struct {
 	LLMServerURL               string `env:"LLM_SERVER_URL"`
 	LLMServerKey               string `env:"LLM_SERVER_KEY"`
 	LLMServerModel             string `env:"LLM_SERVER_MODEL"`
+	LLMServerFallbackModel     string `env:"LLM_SERVER_FALLBACK_MODEL"`
 	LLMServerProvider          string `env:"LLM_SERVER_PROVIDER"`
 	LLMServerConfig            string `env:"LLM_SERVER_CONFIG_PATH"`
 	LLMServerPreserveReasoning bool   `env:"LLM_SERVER_PRESERVE_REASONING" envDefault:"false"`

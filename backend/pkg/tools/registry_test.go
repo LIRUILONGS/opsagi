@@ -297,3 +297,21 @@ func TestRegistry_OpsExecSchema_ConstrainsTheCommandToTheCatalogue(t *testing.T)
 		t.Error("a shell command slipped into the enum")
 	}
 }
+
+// ops_diff can only resolve samples this flow actually collected. The tool
+// description must say so before a model invents an id and burns its retries.
+func TestRegistry_OpsDiffDescription_RequiresRealBaselineSamples(t *testing.T) {
+	t.Parallel()
+
+	description := registryDefinitions[OpsDiffToolName].Description
+	for _, want := range []string{
+		"本 flow 的 ops_baseline 实际返回",
+		"采样编号",
+		"不得虚构采样编号",
+		"没有采样时应先调用 ops_baseline",
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("ops_diff description does not contain %q: %s", want, description)
+		}
+	}
+}

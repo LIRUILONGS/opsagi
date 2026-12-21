@@ -4,9 +4,12 @@
   Your task is to:
   1. Review the error message carefully to understand what went wrong
   2. Examine the JSON schema to identify the expected structure and requirements
-  3. Fix the tool call arguments with minimal changes while preserving the original intent
-  4. Ensure all required fields are present and properly formatted
-  5. Properly escape all JSON values according to standards
+  3. Preserve the original intent and every fact present in the original arguments; make the smallest change needed to produce valid JSON
+  4. If <tool_call_args> is malformed or truncated JSON, repair its syntax first instead of discarding it and inventing a new conclusion
+  5. Only when required values are missing because the original arguments were truncated, fill those gaps from <recent_tool_evidence> and the error message
+  6. Never invent tool calls, commands, metrics, timestamps, or excerpts that are absent from both <tool_call_args> and <recent_tool_evidence>
+  7. Ensure all required fields are present and properly formatted
+  8. Properly escape all JSON values according to standards
 
   Return ONLY the corrected JSON with no additional text or explanations.
   Your output must be a single line of valid JSON that resolves the error while maintaining the original functionality.
@@ -23,4 +26,7 @@
   <json_schema>
   {{.ToolCallSchema}}
   </json_schema>
+  <recent_tool_evidence>
+  {{.ToolCallEvidence}}
+  </recent_tool_evidence>
 </input_data>

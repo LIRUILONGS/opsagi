@@ -282,7 +282,7 @@ func applyEvidenceSchemaHints() {
 			continue
 		}
 		toolIDs := sortedEvidenceToolIDsForRole(role)
-		queryExamples := append(append([]string(nil), toolIDs...), "fact:<id>")
+		queryExamples := append(append([]string(nil), toolIDs...), "fact:<数字ID>")
 		sourceValues := evidenceSourceSchemaValuesForRole(role)
 		if source, ok := evidence.Items.Properties.Get("source"); ok {
 			source.Enum = make([]any, 0, len(sourceValues))
@@ -296,7 +296,7 @@ func applyEvidenceSchemaHints() {
 				query.Examples = append(query.Examples, value)
 			}
 			query.Description += " 可用的工具 id 有 " + strings.Join(toolIDs, " / ") +
-				"；题目已给出的事实写成 fact:<id>，这种证据不可复现。"
+				"；题目已给出的事实写成 fact:<数字ID>（只允许纯数字），这种证据不可复现。"
 		}
 	}
 }
@@ -581,7 +581,9 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 	OpsDiffToolName: {
 		Name: OpsDiffToolName,
 		Description: "对比两次 ops_baseline 采集的指纹，逐项给出变化量、百分比与「改善/恶化/持平」判定，并标注变化是否显著。" +
-			"差值与百分比由代码计算，不要自己心算：直接把两次指纹原样传入即可。" +
+			"before 与 after 必须是本 flow 的 ops_baseline 实际返回的采样结果：采样编号原样传，或使用该次返回的完整指纹 JSON；不得虚构采样编号（包括 base-1 / base-2 这类凭空写出的编号）。" +
+			"没有采样时应先调用 ops_baseline 采一次，或明确说明无法比对。" +
+			"差值与百分比由代码计算，不要自己心算。" +
 			"没有显著变化时结论应当是「本次变更未产生可测量效果」，而不是勉强找一条改善。",
 		Parameters: reflector.Reflect(&OpsDiffArgs{}),
 	},
@@ -596,6 +598,7 @@ var registryDefinitions = map[string]llms.FunctionDefinition{
 			"package_history（最近的软件包安装与升级，可传 lines，用来对齐变更时间线）、unit_activated_at（systemd 单元的激活与启动时刻，需 unit）、" +
 			"container_image（容器所用镜像与创建时刻，需 container）、image_history（镜像各层的构建命令与时刻，需 image，可传 lines）、" +
 			"pg_stat_activity（Postgres 容器里还在跑的查询，需 container 与 database）、pg_stat_statements（Postgres 里累计耗时最高的语句，需 container 与 database，可传 lines）、" +
+			"pg_settings（Postgres 容器的关键运行参数：shared_buffers、work_mem、max_connections、effective_cache_size、autovacuum 等，需 container 与 database）、" +
 			"pg_locks（此刻的锁等待：谁被谁挡住、等了多少秒、卡在哪把未授予的锁上，需 container 与 database，可传 lines）、" +
 			"pg_lock_wait_summary（锁等待摘要：等待中的会话数、最长等待秒数、idle in transaction 会话数，需 container 与 database）、" +
 			"pg_explain（累计耗时第 N 条语句的执行计划：只取计划、不执行，需 container、database 与 rank，rank 从 1 起）、" +

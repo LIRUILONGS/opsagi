@@ -21,6 +21,7 @@ import (
 	"opsagi/pkg/mode"
 	"opsagi/pkg/providers"
 	"opsagi/pkg/providers/provider"
+	"opsagi/pkg/tools"
 
 	"github.com/sirupsen/logrus"
 )
@@ -38,10 +39,11 @@ var (
 )
 
 const (
-	CodeFlowCapacityExceeded  = "FLOW_CAPACITY_EXCEEDED"
-	CodeFlowCapacityCheck     = "FLOW_CAPACITY_CHECK_FAILED"
-	CodeFlowReservationFailed = "FLOW_RESERVATION_FAILED"
-	CodeFlowIdempotency       = "FLOW_IDEMPOTENCY_CONFLICT"
+	CodeFlowCapacityExceeded    = "FLOW_CAPACITY_EXCEEDED"
+	CodeFlowCapacityCheck       = "FLOW_CAPACITY_CHECK_FAILED"
+	CodeFlowReservationFailed   = "FLOW_RESERVATION_FAILED"
+	CodeFlowIdempotency         = "FLOW_IDEMPOTENCY_CONFLICT"
+	CodeFlowInvalidAlertContext = "FLOW_INVALID_ALERT_CONTEXT"
 
 	defaultMaxActiveFlows = 100
 	flowIdempotencyTTL    = 24 * time.Hour
@@ -75,14 +77,15 @@ func newFlowCreateError(code, message string, cause error) *FlowCreateError {
 // FlowCapacityStats exposes the active-flow budget and the last refused create
 // so an operator can tell capacity pressure from a database fault.
 type FlowCapacityStats struct {
-	Active             int64
-	MaxActiveFlows     int
-	Reservations       int
+	Active         int64
+	MaxActiveFlows int
+	Reservations   int
 	// Resident is what the process actually holds in memory. A large gap against
 	// Active is what the watchdog's waiting TTL and terminal unload close.
 	Resident           int
 	CreateFailures     int64
 	CapacityRejections int64
+	CreatedReclaims    int64
 	LastFailureCode    string
 	LastFailureAt      time.Time
 }
@@ -123,6 +126,19 @@ type FlowController interface {
 		prvtype provider.ProviderType,
 		resources []database.UserResource,
 	) (int64, error)
+	CreateFlowWithAlertContext(
+		ctx context.Context,
+		userID int64,
+		input string,
+		flowType string,
+		capabilityMode string,
+		requestedMode string,
+		allowModeDowngrade bool,
+		alertContext json.RawMessage,
+		prvname provider.ProviderName,
+		prvtype provider.ProviderType,
+		resources []database.UserResource,
+	) (int64, error)
 	CreateAssistant(
 		ctx context.Context,
 		userID int64,
@@ -151,10 +167,49 @@ type FlowController interface {
 	) error
 }
 
-// flowPrepareTimeout bounds the background preparation of a new flow. It is
-// generous because it covers the provider's setup calls, and only exists so a
-// stuck provider cannot pin the goroutine forever.
-const flowPrepareTimeout = 30 * time.Minute
+const (
+	// defaultFlowPrepareTimeout bounds the background preparation of a new flow.
+	// It is generous because it covers the provider's setup calls, and only
+	// exists so a stuck provider cannot pin the goroutine forever. A normal
+	// build can spend 10-16 minutes starting its terminal container, so this
+	// must not be tightened to the created-flow lease.
+	defaultFlowPrepareTimeout = 30 * time.Minute
+	// defaultFlowCreatedLease is how long a created row may go without a task or
+	// a message log before the watchdog treats it as an orphan. It must stay
+	// above the observed 10-16 minute startup window; a live preparation is
+	// skipped by the watchdog, and only a row left behind by a dead process has
+	// no entry.
+	defaultFlowCreatedLease = 20 * time.Minute
+)
+
+// flowPrepareTimeout is configurable so an operator can bound preparation
+// without rebuilding the image. Invalid values fall back to the default.
+func flowPrepareTimeout() time.Duration {
+	return durationFromEnv("OPSAGI_FLOW_PREPARE_TIMEOUT", defaultFlowPrepareTimeout)
+}
+
+// flowCreatedLease is the created-flow orphan lease, configurable separately so
+// a deployment can keep a longer audit window without changing preparation.
+func flowCreatedLease() time.Duration {
+	return durationFromEnv("OPSAGI_FLOW_CREATED_LEASE", defaultFlowCreatedLease)
+}
+
+func durationFromEnv(name string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		logrus.WithFields(logrus.Fields{"name": name, "value": raw}).
+			Warn("invalid duration; using the default")
+
+		return fallback
+	}
+
+	return value
+}
 
 // reassignProviderTimeout bounds the provider reference sweep. It is generous
 // for two indexed UPDATEs and only exists so a stuck database cannot pin the
@@ -237,6 +292,7 @@ type flowController struct {
 	capacityReservations int
 	createFailures       atomic.Int64
 	capacityRejections   atomic.Int64
+	createdReclaims      atomic.Int64
 	failureMX            sync.Mutex
 	lastCreateFailure    flowCreateFailure
 
@@ -281,9 +337,14 @@ func NewFlowController(
 	return fc
 }
 
-// StartWatchdog replays flows that stopped on an upstream failure. It returns
-// once the loop has stopped, so a caller may run it in its own goroutine and
-// close it by cancelling ctx.
+// StartWatchdog runs the watchdog loop. Housekeeping always runs: created-flow
+// orphan reclamation, waiting-flow expiry, stale-running reclamation and
+// terminal reconciliation must not depend on the replay opt-in. Automatic
+// replay is gated separately in flowWatchdog.consider's resumeRetry branch by
+// FlowAutoResumeEnabled.
+//
+// It returns once the loop has stopped, so a caller may run it in its own
+// goroutine and close it by cancelling ctx.
 func (fc *flowController) StartWatchdog(ctx context.Context) {
 	fc.watchdog.Run(ctx)
 }
@@ -443,7 +504,7 @@ func (fc *flowController) LoadFlows(ctx context.Context) error {
 	}
 
 	for _, flow := range flows {
-		if flow.Status == database.FlowStatusFailed && !fc.failedFlowIsWorthLoading(ctx, flow) {
+		if !fc.shouldLoadFlow(ctx, flow) {
 			continue
 		}
 
@@ -461,6 +522,21 @@ func (fc *flowController) LoadFlows(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// shouldLoadFlow keeps failed flows out of memory when automatic replay is
+// disabled. Loading a failed flow prepares its sandbox eagerly; without the
+// opt-in watchdog it would be a resident worker and container that nothing can
+// ever feed, and every restart would recreate one per historical failure.
+func (fc *flowController) shouldLoadFlow(ctx context.Context, flow database.Flow) bool {
+	if flow.Status != database.FlowStatusFailed {
+		return true
+	}
+	if fc.cfg == nil || !fc.cfg.FlowAutoResumeEnabled {
+		return false
+	}
+
+	return fc.failedFlowIsWorthLoading(ctx, flow)
 }
 
 // failedFlowIsWorthLoading applies the watchdog's own verdict before a failed
@@ -511,6 +587,54 @@ func (fc *flowController) CreateFlowWithMode(
 	prvtype provider.ProviderType,
 	resources []database.UserResource,
 ) (int64, error) {
+	return fc.createFlowWithModeAndAlert(
+		ctx, userID, input, flowType, capabilityMode, requestedMode, allowModeDowngrade,
+		nil, prvname, prvtype, resources,
+	)
+}
+
+// CreateFlowWithAlertContext is the creation door for incident-driven flows.
+// The alert context is persisted with the flow so a replay keeps the same
+// target instead of rediscovering a host shared with other incidents.
+func (fc *flowController) CreateFlowWithAlertContext(
+	ctx context.Context,
+	userID int64,
+	input string,
+	flowType string,
+	capabilityMode string,
+	requestedMode string,
+	allowModeDowngrade bool,
+	alertContext json.RawMessage,
+	prvname provider.ProviderName,
+	prvtype provider.ProviderType,
+	resources []database.UserResource,
+) (int64, error) {
+	return fc.createFlowWithModeAndAlert(
+		ctx, userID, input, flowType, capabilityMode, requestedMode, allowModeDowngrade,
+		alertContext, prvname, prvtype, resources,
+	)
+}
+
+func (fc *flowController) createFlowWithModeAndAlert(
+	ctx context.Context,
+	userID int64,
+	input string,
+	flowType string,
+	capabilityMode string,
+	requestedMode string,
+	allowModeDowngrade bool,
+	alertContext json.RawMessage,
+	prvname provider.ProviderName,
+	prvtype provider.ProviderType,
+	resources []database.UserResource,
+) (int64, error) {
+	if _, err := tools.ParseAlertContext(alertContext); err != nil {
+		return 0, newFlowCreateError(
+			CodeFlowInvalidAlertContext,
+			fmt.Sprintf("invalid alert context: %v", err),
+			err,
+		)
+	}
 	if strings.TrimSpace(requestedMode) == "" {
 		requestedMode = fc.defaultFlowMode()
 	}
@@ -525,6 +649,7 @@ func (fc *flowController) CreateFlowWithMode(
 		prvname:            prvname,
 		prvtype:            prvtype,
 		resources:          resources,
+		alertContext:       alertContext,
 		flowWorkerCtx:      fc.flowWorkerCtx(),
 	}
 
@@ -699,6 +824,7 @@ func flowCreateFingerprint(fwc newFlowWorkerCtx) string {
 		CapabilityMode     string                  `json:"capability_mode"`
 		RequestedMode      string                  `json:"requested_mode"`
 		AllowModeDowngrade bool                    `json:"allow_mode_downgrade"`
+		AlertContext       json.RawMessage         `json:"alert_context"`
 		ProviderName       string                  `json:"provider_name"`
 		ProviderType       string                  `json:"provider_type"`
 		Resources          []database.UserResource `json:"resources"`
@@ -709,6 +835,7 @@ func flowCreateFingerprint(fwc newFlowWorkerCtx) string {
 		CapabilityMode:     fwc.capabilityMode,
 		RequestedMode:      fwc.requestedMode,
 		AllowModeDowngrade: fwc.allowModeDowngrade,
+		AlertContext:       fwc.alertContext,
 		ProviderName:       fwc.prvname.String(),
 		ProviderType:       fwc.prvtype.String(),
 		Resources:          fwc.resources,
@@ -834,6 +961,7 @@ func (fc *flowController) CapacityStats(ctx context.Context) (FlowCapacityStats,
 		Resident:           fc.residentCount(),
 		CreateFailures:     fc.createFailures.Load(),
 		CapacityRejections: fc.capacityRejections.Load(),
+		CreatedReclaims:    fc.createdReclaims.Load(),
 	}
 	fc.failureMX.Lock()
 	stats.LastFailureCode = fc.lastCreateFailure.code
@@ -863,7 +991,7 @@ func (fc *flowController) prepareFlow(
 	flow database.Flow,
 	build func(context.Context, func() error) (FlowWorker, error),
 ) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowPrepareTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowPrepareTimeout())
 	defer cancel()
 
 	fc.mx.Lock()
@@ -903,7 +1031,7 @@ func (fc *flowController) prepareFlow(
 	}
 }
 
-func (fc *flowController) failFlow(ctx context.Context, flow database.Flow, cause error) {
+func (fc *flowController) failFlow(ctx context.Context, flow database.Flow, cause error) error {
 	// The caller reaches here with the preparation deadline already spent, so the
 	// context it hands over refuses every write: the flow would stay "created" and
 	// its owner would read a row that never says why nothing happened.
@@ -913,6 +1041,18 @@ func (fc *flowController) failFlow(ctx context.Context, flow database.Flow, caus
 	logger := logrus.WithContext(ctx).WithField("flow_id", flow.ID)
 	pub := fc.subs.NewFlowPublisher(flow.UserID, flow.ID)
 
+	// Persist the terminal status before writing the audit message. If the status
+	// update fails, a retry must still see a created row with no message log:
+	// otherwise the watchdog would treat the row as active and never reclaim it.
+	failed, err := fc.db.UpdateFlowStatus(ctx, database.UpdateFlowStatusParams{
+		ID:     flow.ID,
+		Status: database.FlowStatusFailed,
+	})
+	if err != nil {
+		logger.WithError(err).Error("failed to mark a flow failed after its preparation broke")
+		return fmt.Errorf("failed to mark flow %d failed: %w", flow.ID, err)
+	}
+
 	if mlw, err := fc.mlc.NewFlowMsgLog(ctx, flow.ID, pub); err != nil {
 		logger.WithError(err).Warn("failed to open the message log of a flow that could not start")
 	} else if _, err := mlw.PutFlowMsg(
@@ -921,21 +1061,14 @@ func (fc *flowController) failFlow(ctx context.Context, flow database.Flow, caus
 		logger.WithError(err).Warn("failed to record why a flow could not start")
 	}
 
-	failed, err := fc.db.UpdateFlowStatus(ctx, database.UpdateFlowStatusParams{
-		ID:     flow.ID,
-		Status: database.FlowStatusFailed,
-	})
-	if err != nil {
-		logger.WithError(err).Error("failed to mark a flow failed after its preparation broke")
-		return
-	}
-
 	containers, err := fc.db.GetFlowContainers(ctx, flow.ID)
 	if err != nil {
 		logger.WithError(err).Warn("failed to read containers of a failed flow, publishing it without them")
 	}
 
 	pub.FlowUpdated(ctx, failed, containers)
+
+	return nil
 }
 
 func (fc *flowController) flowWorkerCtx() flowWorkerCtx {
@@ -1108,7 +1241,7 @@ func (fc *flowController) prepareAssistant(
 	assistant database.Assistant,
 	awc newAssistantWorkerCtx,
 ) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowPrepareTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flowPrepareTimeout())
 	defer cancel()
 
 	fc.mx.Lock()
@@ -1215,6 +1348,11 @@ func (fc *flowController) GetFlow(ctx context.Context, flowID int64) (FlowWorker
 func (fc *flowController) StopFlow(ctx context.Context, flowID int64) error {
 	entry, flow, ok := fc.claim(ctx, flowID)
 	if !ok {
+		stored, err := fc.db.GetFlow(ctx, flowID)
+		if err == nil && (stored.Status == database.FlowStatusFinished || stored.Status == database.FlowStatusFailed) {
+			return nil
+		}
+
 		return fc.missingFlowError(ctx, flowID)
 	}
 	defer entry.release()

@@ -103,7 +103,7 @@ func TestArgs_SubtaskInfos_AcceptsSurroundingProseAroundTheArray(t *testing.T) {
 
 func TestArgs_SubtaskInfos_RecordsAutomaticReassignment(t *testing.T) {
 	payload := `{
-		"subtasks": [{"mode":"diagnosis","title":"lock","description":"pg_locks shows a waiting session","assigned_to":"log_analyst"}],
+		"subtasks": [{"mode":"diagnosis","title":"lock","description":"use ops_exec to query pg_locks for a waiting session","assigned_to":"log_analyst"}],
 		"message": "plan"
 	}`
 
@@ -114,7 +114,7 @@ func TestArgs_SubtaskInfos_RecordsAutomaticReassignment(t *testing.T) {
 	if parsed.Subtasks[0].AssignedTo != TriageToolName {
 		t.Fatalf("assigned_to = %q, want %q", parsed.Subtasks[0].AssignedTo, TriageToolName)
 	}
-	if !strings.Contains(parsed.Subtasks[0].Description, "已自动改派") {
+	if !strings.Contains(parsed.Subtasks[0].Description, AutoReassignNotePrefix) {
 		t.Fatalf("reassignment reason missing: %q", parsed.Subtasks[0].Description)
 	}
 }

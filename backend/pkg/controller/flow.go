@@ -2,11 +2,14 @@ package controller
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,6 +98,7 @@ type newFlowWorkerCtx struct {
 	prvname            provider.ProviderName
 	prvtype            provider.ProviderType
 	resources          []database.UserResource
+	alertContext       json.RawMessage
 
 	flowWorkerCtx
 }
@@ -160,6 +164,10 @@ func reserveFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, erro
 	if err != nil {
 		return database.Flow{}, err
 	}
+	alertContext := fwc.alertContext
+	if len(strings.TrimSpace(string(alertContext))) == 0 {
+		alertContext = json.RawMessage(`{}`)
+	}
 
 	flow, err := fwc.db.CreateFlow(ctx, database.CreateFlowParams{
 		Title:              "untitled",
@@ -175,6 +183,7 @@ func reserveFlow(ctx context.Context, fwc newFlowWorkerCtx) (database.Flow, erro
 		RequestedMode:      string(admission.Requested),
 		EffectiveMode:      string(admission.Effective),
 		ModeReason:         admission.Reason,
+		AlertContext:       alertContext,
 	})
 	if err != nil {
 		obs.LogErrorOrCancel(logrus.WithContext(ctx), err, "failed to create flow in DB")
@@ -266,6 +275,11 @@ func buildFlowWorker(
 	if err != nil {
 		return nil, wrapErrorEndSpan(ctx, flowSpan, "failed to create flow tools executor", err)
 	}
+	alertCtx, err := tools.ParseAlertContext(fwc.alertContext)
+	if err != nil {
+		return nil, wrapErrorEndSpan(ctx, flowSpan, "failed to parse alert context", err)
+	}
+	executor.SetTargetScope(alertCtx.Scope())
 	flowProvider, err := fwc.provs.NewFlowProvider(
 		ctx, fwc.prvname, prompter, executor, flow.ID, fwc.userID, fwc.cfg.AskUser, fwc.input,
 	)
@@ -320,6 +334,7 @@ func buildFlowWorker(
 
 		SubtaskConcurrency: fwc.cfg.SubtaskConcurrency,
 		EffectiveMode:      flow.EffectiveMode,
+		AlertContext:       fwc.alertContext,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx, _ = obs.Observer.NewObservation(ctx, langfuse.WithObservationTraceID(observation.TraceID()))
@@ -460,6 +475,11 @@ func LoadFlowWorker(ctx context.Context, flow database.Flow, fwc flowWorkerCtx) 
 	if err != nil {
 		return nil, wrapErrorEndSpan(ctx, flowSpan, "failed to create flow tools executor", err)
 	}
+	alertCtx, err := tools.ParseAlertContext(flow.AlertContext)
+	if err != nil {
+		return nil, wrapErrorEndSpan(ctx, flowSpan, "failed to parse alert context", err)
+	}
+	executor.SetTargetScope(alertCtx.Scope())
 	flowProvider, err := fwc.provs.LoadFlowProvider(
 		ctx, provider.ProviderName(flow.ModelProviderName),
 		prompter, executor, flow.ID, flow.UserID, fwc.cfg.AskUser,
@@ -635,6 +655,29 @@ func (fw *flowWorker) SetStatus(ctx context.Context, status database.FlowStatus)
 	if !fw.takeStatus(status) {
 		return nil
 	}
+
+	return fw.writeStatusLocked(ctx, status)
+}
+
+// PrepareReplay reopens a flow that was already finalized so the watchdog can
+// feed it another input. Without clearing finalized, the worker's own
+// SetStatus(running) is a no-op: the new task is created while the flow row
+// still reads failed, and the next watchdog sweep reconciles that fresh work as
+// a terminal flow's leftovers. The status write is done here, before PutInput,
+// so a replay is visible to the scanner as soon as it is queued.
+func (fw *flowWorker) PrepareReplay(ctx context.Context) error {
+	fw.statusMX.Lock()
+	defer fw.statusMX.Unlock()
+
+	fw.finalized.Store(false)
+
+	return fw.writeStatusLocked(ctx, database.FlowStatusRunning)
+}
+
+// writeStatusLocked performs the status row write and its subscription update.
+// The caller holds statusMX so a concurrent Finish cannot interleave with a
+// replay being opened.
+func (fw *flowWorker) writeStatusLocked(ctx context.Context, status database.FlowStatus) error {
 
 	flow, err := fw.flowCtx.DB.UpdateFlowStatus(ctx, database.UpdateFlowStatusParams{
 		Status: status,
@@ -982,9 +1025,103 @@ func (fw *flowWorker) Stop(ctx context.Context) error {
 
 	select {
 	case <-timer.C:
-		return fmt.Errorf("task stop timeout")
+		stopErr := fmt.Errorf("task stop timeout")
+		fw.finalizeAutonomousStop(ctx)
+		return stopErr
 	case <-done:
-		return nil
+	}
+
+	fw.finalizeAutonomousStop(ctx)
+
+	return nil
+}
+
+const autonomousStopResult = "operator_stop: the flow was stopped by the operator; unfinished work is recorded as failed and is not replayed automatically."
+
+func (fw *flowWorker) isAutonomous() bool {
+	return strings.EqualFold(strings.TrimSpace(fw.flowCtx.EffectiveMode), string(mode.Autonomous))
+}
+
+// failAutonomousFlow closes a task that errored in autonomous mode. Waiting is
+// the wrong answer there: nobody will answer it, and with automatic replay off
+// the flow would sit resident forever. The task and its open subtasks are
+// recorded as failed with the reason, then the flow is failed.
+func (fw *flowWorker) failAutonomousFlow(ctx context.Context, taskID int64, reason string) bool {
+	if !fw.isAutonomous() {
+		return false
+	}
+
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+
+	if taskID != 0 {
+		fw.failOpenSubtasks(writeCtx, taskID, reason)
+		if _, err := closeStoredTask(writeCtx, fw.flowCtx.DB, database.Task{ID: taskID}, database.TaskStatusFailed, reason); err != nil {
+			fw.logger.WithError(err).WithField("task_id", taskID).Error("failed to close an autonomous task after a run error")
+		}
+	}
+
+	if err := fw.SetStatus(writeCtx, database.FlowStatusFailed); err != nil {
+		fw.logger.WithError(err).Error("failed to fail an autonomous flow after a run error")
+	}
+
+	return true
+}
+
+// finalizeAutonomousStop makes operator stop a terminal state for autonomous
+// flows while leaving HITL flows resumable through the existing waiting path.
+func (fw *flowWorker) finalizeAutonomousStop(ctx context.Context) {
+	if !fw.isAutonomous() {
+		return
+	}
+
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+
+	tasks, err := fw.flowCtx.DB.GetFlowTasks(writeCtx, fw.flowCtx.FlowID)
+	if err != nil {
+		fw.logger.WithError(err).Error("failed to list tasks while stopping an autonomous flow")
+		return
+	}
+
+	for _, task := range tasks {
+		if terminalTaskStatus(task.Status) {
+			continue
+		}
+		fw.failOpenSubtasks(writeCtx, task.ID, autonomousStopResult)
+		if _, err := closeStoredTask(writeCtx, fw.flowCtx.DB, task, database.TaskStatusFailed, autonomousStopResult); err != nil {
+			fw.logger.WithError(err).WithField("task_id", task.ID).Error("failed to close a task stopped in autonomous mode")
+		}
+	}
+
+	if err := fw.SetStatus(writeCtx, database.FlowStatusFailed); err != nil {
+		fw.logger.WithError(err).Error("failed to fail an autonomous flow stopped by the operator")
+	}
+}
+
+func (fw *flowWorker) failOpenSubtasks(ctx context.Context, taskID int64, reason string) {
+	subtasks, err := fw.flowCtx.DB.GetTaskSubtasks(ctx, taskID)
+	if err != nil {
+		fw.logger.WithError(err).WithField("task_id", taskID).Error("failed to list subtasks while failing an autonomous task")
+		return
+	}
+
+	for _, subtask := range subtasks {
+		if terminalSubtaskStatus(subtask.Status) {
+			continue
+		}
+		if _, err := fw.flowCtx.DB.UpdateSubtaskResultIfEmpty(ctx, database.UpdateSubtaskResultIfEmptyParams{
+			Result: database.SanitizeUTF8(reason),
+			ID:     subtask.ID,
+		}); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			fw.logger.WithError(err).WithField("subtask_id", subtask.ID).Error("failed to record why an autonomous subtask failed")
+		}
+		if _, err := fw.flowCtx.DB.UpdateSubtaskStatus(ctx, database.UpdateSubtaskStatusParams{
+			Status: database.SubtaskStatusFailed,
+			ID:     subtask.ID,
+		}); err != nil {
+			fw.logger.WithError(err).WithField("subtask_id", subtask.ID).Error("failed to fail an autonomous subtask")
+		}
 	}
 }
 
@@ -1401,8 +1538,10 @@ func (fw *flowWorker) worker() {
 				} else {
 					getLogger(input, task).WithError(err).Error("failed to continue task")
 
-					// anyway there need to set flow status to Waiting new user input even an error happened
-					if setErr := fw.SetStatus(fw.ctx, database.FlowStatusWaiting); setErr != nil {
+					reason := fmt.Sprintf("The task stopped on an error in autonomous mode: %v", err)
+					if fw.failAutonomousFlow(fw.ctx, task.GetTaskID(), reason) {
+						getLogger(input, task).Info("autonomous flow closed as failed instead of waiting for an operator")
+					} else if setErr := fw.SetStatus(fw.ctx, database.FlowStatusWaiting); setErr != nil {
 						getLogger(input, task).WithError(setErr).
 							Error("failed to park the flow as waiting; it will keep reading as running")
 					}
@@ -1429,8 +1568,14 @@ func (fw *flowWorker) worker() {
 			} else {
 				getLogger(flin.input, task).WithError(err).Error("failed to process input")
 
-				// anyway there need to set flow status to Waiting new user input even an error happened
-				if setErr := fw.SetStatus(fw.ctx, database.FlowStatusWaiting); setErr != nil {
+				taskID := int64(0)
+				if task != nil {
+					taskID = task.GetTaskID()
+				}
+				reason := fmt.Sprintf("The task stopped on an error in autonomous mode: %v", err)
+				if fw.failAutonomousFlow(fw.ctx, taskID, reason) {
+					getLogger(flin.input, task).Info("autonomous flow closed as failed instead of waiting for an operator")
+				} else if setErr := fw.SetStatus(fw.ctx, database.FlowStatusWaiting); setErr != nil {
 					getLogger(flin.input, task).WithError(setErr).
 						Error("failed to park the flow as waiting; it will keep reading as running")
 				}

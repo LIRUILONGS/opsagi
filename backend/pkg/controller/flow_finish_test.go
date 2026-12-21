@@ -58,17 +58,36 @@ func TestFlowFinish_FinishUnloadedFlow_ClosesTheFlowAndWhatItLeftOpen(t *testing
 
 		require.NoError(t, err, "a flow whose provider stopped resolving is still closable")
 		assert.Equal(t, finished, q.flowStatus)
-		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFinished, ID: 11}}, q.taskStatus,
-			"a closed task is not rewritten")
+		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFailed, ID: 11}}, q.taskStatus,
+			"a task with no write-up is failed, not finished")
 		assert.Equal(t, []database.UpdateSubtaskStatusParams{
 			{Status: database.SubtaskStatusFinished, ID: 21},
 			{Status: database.SubtaskStatusFinished, ID: 23},
 		}, q.subtaskStatus)
-		require.Equal(t, []database.Task{
-			{ID: 11, Status: database.TaskStatusFinished},
-			{ID: 13, Status: database.TaskStatusFinished},
-		}, pub.taskUpdated, "an open tab keeps a subtask running until it hears about it; a task with nothing closed is not republished")
-		assert.Equal(t, []database.Subtask{{ID: 23, Status: database.SubtaskStatusFinished}}, pub.taskSubtasks[1])
+		require.Len(t, q.subtaskResult, 2, "every open subtask must receive a result before its status is written")
+		assert.Contains(t, q.subtaskResult[0].Result, "flow 7")
+		assert.Contains(t, q.subtaskResult[1].Result, "flow 7")
+		assert.Equal(t, []subtaskWriteEvent{
+			{kind: "result", id: 21},
+			{kind: "status", id: 21},
+			{kind: "result", id: 23},
+			{kind: "status", id: 23},
+		}, q.subtaskWrites, "a terminal status must never be written before the subtask result")
+		require.Len(t, q.taskResult, 3, "every task, including already terminal ones, gets a result before publication")
+		require.Len(t, pub.taskUpdated, 3)
+		for i, wantID := range []int64{11, 12, 13} {
+			assert.Equal(t, wantID, pub.taskUpdated[i].ID)
+			if wantID == 11 {
+				assert.Equal(t, database.TaskStatusFailed, pub.taskUpdated[i].Status)
+			} else {
+				assert.Equal(t, database.TaskStatusFinished, pub.taskUpdated[i].Status)
+			}
+			assert.NotEmpty(t, pub.taskUpdated[i].Result, "a published terminal task must always have a readable result")
+		}
+		require.Len(t, pub.taskSubtasks[2], 1)
+		assert.Equal(t, int64(23), pub.taskSubtasks[2][0].ID)
+		assert.Equal(t, database.SubtaskStatusFinished, pub.taskSubtasks[2][0].Status)
+		assert.NotEmpty(t, pub.taskSubtasks[2][0].Result)
 		assert.Equal(t, []database.UpdateAssistantStatusParams{{Status: database.AssistantStatusFinished, ID: 31}},
 			q.assistantStatus, "only the unfinished assistant is closed")
 		require.Len(t, pub.assistantUpdated, 1)
@@ -151,11 +170,206 @@ func TestFlowFinish_FinishUnloadedFlow_ClosesTheFlowAndWhatItLeftOpen(t *testing
 		require.NoError(t, err)
 		assert.Empty(t, q.flowStatus)
 		assert.Empty(t, pub.flowUpdated)
-		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFinished, ID: 11}}, q.taskStatus,
-			"a repeat is the only thing left that can close the task")
+		assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFailed, ID: 11}}, q.taskStatus,
+			"a repeat closes a live task without a write-up as failed")
 		assert.Equal(t, []database.UpdateAssistantStatusParams{{Status: database.AssistantStatusFinished, ID: 31}},
 			q.assistantStatus, "and the assistant")
 		assert.Equal(t, []string{"cid-41"}, dkr.removed, "and release the sandbox")
+	})
+}
+
+func TestFlowFinish_FinishFlowWork_PreservesResultsAndRequiresOneBeforeTerminalStatus(t *testing.T) {
+	t.Parallel()
+
+	const flowID = int64(7)
+
+	t.Run("an existing subtask result is not overwritten", func(t *testing.T) {
+		t.Parallel()
+
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusRunning},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusRunning}},
+			subtasks: map[int64][]database.Subtask{
+				11: {{ID: 21, Status: database.SubtaskStatusRunning, Result: "existing diagnosis"}},
+			},
+		}
+		fc, _, _ := newFinishController(q)
+
+		require.NoError(t, fc.FinishFlow(context.Background(), flowID))
+
+		assert.Empty(t, q.subtaskResult, "a subtask that already has a result must not be written again")
+		assert.Equal(t, []database.UpdateSubtaskStatusParams{
+			{Status: database.SubtaskStatusFinished, ID: 21},
+		}, q.subtaskStatus)
+		require.Len(t, q.subtasks[11], 1)
+		assert.Equal(t, "existing diagnosis", q.subtasks[11][0].Result)
+	})
+
+	t.Run("a failed result write leaves the subtask open", func(t *testing.T) {
+		t.Parallel()
+
+		writeErr := errors.New("subtask result write failed")
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusRunning},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusRunning}},
+			subtasks: map[int64][]database.Subtask{
+				11: {{ID: 21, Status: database.SubtaskStatusRunning}},
+			},
+			subtaskResultErr: writeErr,
+		}
+		fc, _, _ := newFinishController(q)
+
+		err := fc.FinishFlow(context.Background(), flowID)
+
+		require.ErrorIs(t, err, writeErr)
+		assert.Empty(t, q.subtaskStatus, "status must not advance when its required result was not recorded")
+		assert.Equal(t, database.SubtaskStatusRunning, q.subtasks[11][0].Status)
+		assert.Empty(t, q.flowStatus, "the flow must not be marked finished over an open subtask")
+	})
+
+	t.Run("one broken subtask does not stop the rest of the flow from being cleaned", func(t *testing.T) {
+		t.Parallel()
+
+		writeErr := errors.New("subtask 21 result write failed")
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusRunning},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusRunning}, {ID: 12, Status: database.TaskStatusRunning}},
+			subtasks: map[int64][]database.Subtask{
+				11: {{ID: 21, Status: database.SubtaskStatusRunning}},
+				12: {{ID: 22, Status: database.SubtaskStatusRunning}},
+			},
+			subtaskResultErr:   writeErr,
+			subtaskResultErrID: 21,
+		}
+		fc, _, _ := newFinishController(q)
+
+		err := fc.FinishFlow(context.Background(), flowID)
+
+		require.ErrorIs(t, err, writeErr)
+		assert.Equal(t, database.SubtaskStatusRunning, q.subtasks[11][0].Status,
+			"the broken subtask stays open for a retry")
+		assert.Equal(t, database.SubtaskStatusFinished, q.subtasks[12][0].Status,
+			"a failure on one task must not leave every later subtask live")
+		assert.NotEmpty(t, q.subtasks[12][0].Result)
+	})
+
+	t.Run("a failed flow closes open subtasks as failed with a reason", func(t *testing.T) {
+		t.Parallel()
+
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusFailed},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusRunning}},
+			subtasks: map[int64][]database.Subtask{
+				11: {{ID: 21, Status: database.SubtaskStatusRunning}},
+			},
+		}
+		fc, _, _ := newFinishController(q)
+
+		require.NoError(t, fc.FinishFlow(context.Background(), flowID))
+
+		assert.Equal(t, []database.UpdateSubtaskStatusParams{
+			{Status: database.SubtaskStatusFailed, ID: 21},
+		}, q.subtaskStatus)
+		require.Len(t, q.subtaskResult, 1)
+		assert.Contains(t, q.subtaskResult[0].Result, "flow 7 failed")
+		assert.Equal(t, []subtaskWriteEvent{
+			{kind: "result", id: 21},
+			{kind: "status", id: 21},
+		}, q.subtaskWrites)
+	})
+
+	t.Run("an already terminal task with an empty result gets a fallback without a status rewrite", func(t *testing.T) {
+		t.Parallel()
+
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusFinished},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusFinished, Result: ""}},
+		}
+		fc, pub, _ := newFinishController(q)
+
+		require.NoError(t, fc.FinishFlow(context.Background(), flowID))
+
+		assert.Empty(t, q.taskStatus, "an already terminal task must not be rewritten just to backfill its result")
+		require.Len(t, q.taskResult, 1)
+		assert.Contains(t, q.taskResult[0].Result, "Task 11")
+		assert.Contains(t, q.taskResult[0].Result, "without a usable write-up")
+		require.Len(t, pub.taskUpdated, 1, "the backfilled result must be published")
+		assert.NotEmpty(t, pub.taskUpdated[0].Result)
+	})
+
+	t.Run("an existing terminal task result is not overwritten", func(t *testing.T) {
+		t.Parallel()
+
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusFinished},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusFinished, Result: "real write-up captured before finalization"}},
+		}
+		fc, pub, _ := newFinishController(q)
+
+		require.NoError(t, fc.FinishFlow(context.Background(), flowID))
+
+		assert.Empty(t, q.taskResult)
+		assert.Empty(t, q.taskStatus)
+		assert.Empty(t, pub.taskUpdated)
+		require.Len(t, q.tasks, 1)
+		assert.Equal(t, "real write-up captured before finalization", q.tasks[0].Result)
+	})
+
+	t.Run("an already terminal subtask with an empty result is backfilled without a status rewrite", func(t *testing.T) {
+		t.Parallel()
+
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusFinished},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusFinished, Result: "real task write-up"}},
+			subtasks: map[int64][]database.Subtask{
+				11: {{ID: 21, Status: database.SubtaskStatusFinished, Result: ""}},
+			},
+		}
+		fc, pub, _ := newFinishController(q)
+
+		require.NoError(t, fc.FinishFlow(context.Background(), flowID))
+
+		require.Len(t, q.subtaskResult, 1)
+		assert.Contains(t, q.subtaskResult[0].Result, "Subtask 21")
+		assert.Empty(t, q.subtaskStatus, "a terminal subtask status must not be rewritten")
+		require.Len(t, pub.taskUpdated, 1, "the subtask backfill must be published")
+		require.Len(t, pub.taskSubtasks[0], 1)
+		assert.NotEmpty(t, pub.taskSubtasks[0][0].Result)
+	})
+
+	t.Run("an existing running task result is preserved while its status closes", func(t *testing.T) {
+		t.Parallel()
+
+		q := &finishFakeQuerier{
+			flow:  database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusRunning},
+			tasks: []database.Task{{ID: 11, Status: database.TaskStatusRunning, Result: "reporter finished before the flow did"}},
+		}
+		fc, pub, _ := newFinishController(q)
+
+		require.NoError(t, fc.FinishFlow(context.Background(), flowID))
+
+		assert.Empty(t, q.taskResult, "a real result must not be replaced by a fallback")
+		require.Len(t, q.taskStatus, 1)
+		require.Len(t, pub.taskUpdated, 1)
+		assert.Equal(t, "reporter finished before the flow did", pub.taskUpdated[0].Result)
+	})
+
+	t.Run("a task result read failure prevents a blind task status write", func(t *testing.T) {
+		t.Parallel()
+
+		readErr := errors.New("task row is unreadable")
+		q := &finishFakeQuerier{
+			flow:    database.Flow{ID: flowID, UserID: 3, Status: database.FlowStatusRunning},
+			tasks:   []database.Task{{ID: 11, Status: database.TaskStatusRunning}},
+			taskErr: readErr,
+		}
+		fc, _, _ := newFinishController(q)
+
+		err := fc.FinishFlow(context.Background(), flowID)
+
+		require.ErrorIs(t, err, readErr)
+		assert.Empty(t, q.taskStatus, "without reading the current result the task must not be closed")
+		assert.Empty(t, q.flowStatus)
 	})
 }
 
@@ -278,8 +492,11 @@ func TestFlowFinish_FinishFlowLeftovers_ClosesWhatTheWorkerDidNotHold(t *testing
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFinished, ID: 59}}, tc.q.taskStatus,
-				"a task the worker never restored is closed too")
+			assert.Equal(t, []database.UpdateTaskStatusParams{{Status: database.TaskStatusFailed, ID: 59}}, tc.q.taskStatus,
+				"a created task without a write-up cannot be finished; it is failed with the audit note")
+			require.Len(t, tc.q.taskResult, 1, "the failed task still gets an auditable result")
+			assert.Contains(t, tc.q.taskResult[0].Result, writeUpMissingPrefix,
+				"the result must say the write-up was missing")
 			assert.Len(t, pub.taskUpdated, 1, "the client learns the task is closed")
 			assert.Equal(t, []database.UpdateAssistantStatusParams{{Status: database.AssistantStatusFinished, ID: 31}},
 				tc.q.assistantStatus, "an assistant whose provider stopped resolving never reaches the worker")

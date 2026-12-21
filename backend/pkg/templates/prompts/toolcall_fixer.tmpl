@@ -13,6 +13,7 @@ The next message will contain data about a failed tool call that needs repair, w
 <tool_call_args>The original JSON arguments that were passed to the function</tool_call_args>
 <error_message>The error that occurred when executing the function call</error_message>
 <json_schema>The JSON schema that defines the required structure for the function arguments</json_schema>
+<recent_tool_evidence>Recent tool calls and outputs actually observed in this flow; use them only to recover missing values that are explicitly present there</recent_tool_evidence>
 </tag_descriptions>
 
 ## OPERATIONAL GUIDELINES
@@ -20,6 +21,7 @@ The next message will contain data about a failed tool call that needs repair, w
 <repair_rules>
 <primary_rule>Maintain original content integrity while fixing only problematic elements</primary_rule>
 <modification>Make minimal changes required to resolve the identified error</modification>
+<evidence_boundary>If tool_call_args are malformed or truncated, preserve their content and repair the JSON syntax first. Use recent_tool_evidence only for missing values that are explicitly present there; never fabricate tool names, commands, metrics, timestamps, or excerpts</evidence_boundary>
 <validation>Ensure final output conforms to the provided JSON schema</validation>
 <formatting>Return a single line of properly escaped JSON without additional formatting</formatting>
 <follow_instructions>Always follow the specific instructions provided in the instruction tag</follow_instructions>

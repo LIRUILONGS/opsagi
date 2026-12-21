@@ -49,6 +49,18 @@ func TestExec_Render_RefusesAnythingThatCouldLeaveTheCatalogue(t *testing.T) {
 			want: "只允许",
 		},
 		{
+			name: "a docker container config is refused because it carries environment secrets",
+			id:   "file_read",
+			args: map[string]string{"Path": "/var/lib/docker/containers/abc123/config.v2.json"},
+			want: "只允许",
+		},
+		{
+			name: "a docker volume file is refused because the probe account cannot safely read the volume tree",
+			id:   "file_read",
+			args: map[string]string{"Path": "/var/lib/docker/volumes/abc123/_data/data/postgresql.conf"},
+			want: "只允许",
+		},
+		{
 			name: "a file read climbing out of an allowed directory is refused",
 			id:   "file_read",
 			args: map[string]string{"Path": "/etc/../root/.ssh/id_rsa"},
@@ -416,6 +428,8 @@ func TestExec_Render_DockerInspectCarriesStateErrorHealthEntrypointAndPortBindin
 		`"health":"{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}"`,
 		`"entrypoint":{{json .Config.Entrypoint}}`,
 		`"port_bindings":{{json .HostConfig.PortBindings}}`,
+		`"links":{{json .HostConfig.Links}}`,
+		`"log_opts":{{json .HostConfig.LogConfig.Config}}`,
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("docker_inspect template does not carry %q: %s", want, rendered)
@@ -432,5 +446,30 @@ func TestExec_CatalogueMemoryPinsTheCLocale(t *testing.T) {
 	}
 	if !strings.Contains(command.Template, "LC_ALL=C free -m") {
 		t.Errorf("memory template does not pin the C locale: %s", command.Template)
+	}
+}
+
+func TestExec_Render_PGSettingsReadsTheTuningKnobsThroughTheContainer(t *testing.T) {
+	t.Parallel()
+
+	rendered, err := Render("pg_settings", map[string]string{
+		"Container": "sre-lab-t041-l5",
+		"Database":  "postgres",
+	})
+	if err != nil {
+		t.Fatalf("pg_settings refused: %v", err)
+	}
+
+	for _, want := range []string{
+		"docker exec sre-lab-t041-l5 psql",
+		"-d postgres",
+		"from pg_settings",
+		"shared_buffers",
+		"work_mem",
+		"max_connections",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("pg_settings template does not carry %q: %s", want, rendered)
+		}
 	}
 }

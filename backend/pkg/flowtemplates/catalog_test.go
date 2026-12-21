@@ -60,6 +60,31 @@ func TestCatalog_Shipped_EachTemplateNamesAProbeThatAnswersIt(t *testing.T) {
 	}
 }
 
+// Optional probes are not registered by every deployment. A shipped template
+// that names one must make the availability condition and the fallback explicit
+// so the model does not burn turns calling a tool the executor trimmed away.
+func TestCatalog_Shipped_OptionalProbesAreConditionalOnAvailability(t *testing.T) {
+	optional := []string{"prom_query", "k8s_get", "ops_trace"}
+	enabledMarks := []string{"已配置", "可用", "已开启"}
+	disabledMarks := []string{"未配置", "未开启", "跳过", "不要调用"}
+
+	for _, preset := range flowtemplates.Shipped() {
+		for lineNumber, line := range strings.Split(preset.Text, "\n") {
+			for _, probe := range optional {
+				if !strings.Contains(line, probe) {
+					continue
+				}
+				assert.True(t, slices.ContainsFunc(enabledMarks, func(mark string) bool {
+					return strings.Contains(line, mark)
+				}), "%q line %d names %s without an enabled condition: %s", preset.Title, lineNumber+1, probe, line)
+				assert.True(t, slices.ContainsFunc(disabledMarks, func(mark string) bool {
+					return strings.Contains(line, mark)
+				}), "%q line %d names %s without a disabled fallback: %s", preset.Title, lineNumber+1, probe, line)
+			}
+		}
+	}
+}
+
 func TestCatalog_Shipped_HandsOutACopy(t *testing.T) {
 	first := flowtemplates.Shipped()
 	require.NotEmpty(t, first)

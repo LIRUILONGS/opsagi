@@ -59,6 +59,12 @@ SET result = $1
 WHERE id = $2
 RETURNING *;
 
+-- name: UpdateTaskResultIfEmpty :one
+UPDATE tasks
+SET result = $1
+WHERE id = $2 AND (result IS NULL OR btrim(result) = '')
+RETURNING *;
+
 -- name: UpdateTaskFinishedResult :one
 UPDATE tasks
 SET status = 'finished', result = $1

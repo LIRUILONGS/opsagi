@@ -3,6 +3,7 @@ package providers
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"opsagi/pkg/database"
 	"opsagi/pkg/tools"
@@ -24,7 +25,12 @@ func applySubtaskOperations(
 		"message":          patch.Message,
 	}).Debug("applying subtask operations")
 
-	patch = fixSubtaskPatch(planned, patch)
+	fixedPatch, err := fixSubtaskPatch(planned, patch)
+	if err != nil {
+		logger.WithError(err).Error("failed to repair subtask patch")
+		return nil, err
+	}
+	patch = fixedPatch
 
 	// Convert database.Subtask to tools.SubtaskInfo with IDs
 	result := make([]tools.SubtaskInfoPatch, 0, len(planned))
@@ -35,6 +41,7 @@ func applySubtaskOperations(
 				Title:       st.Title,
 				Description: st.Description,
 				Mode:        st.PlanMode,
+				AssignedTo:  st.AssignedRole,
 			},
 		})
 	}
@@ -179,6 +186,16 @@ func applySubtaskOperations(
 				opLogger.Error(err.Error())
 				return nil, err
 			}
+			if op.AfterID != nil && *op.AfterID != 0 {
+				if *op.AfterID == *op.ID {
+					opLogger.Debug("reorder after itself is a no-op")
+					continue
+				}
+				if _, found := idToIdx[*op.AfterID]; !found {
+					opLogger.Warn("reorder anchor is missing from the remaining plan; keeping position")
+					continue
+				}
+			}
 
 			// Remove from current position
 			subtaskToMove := result[currentIdx]
@@ -199,6 +216,14 @@ func applySubtaskOperations(
 				"to_idx":   insertIdx,
 			}).Debug("reordered subtask")
 		}
+	}
+
+	for i := range result {
+		role, err := tools.RequireRole(result[i].AssignedTo)
+		if err != nil {
+			return nil, fmt.Errorf("subtask %d (%q): assigned_to 不合法: %w", i+1, result[i].Title, err)
+		}
+		result[i].AssignedTo = role
 	}
 
 	logger.WithFields(logrus.Fields{
@@ -251,7 +276,7 @@ func calculateInsertIndex(afterID *int64, idToIdx map[int64]int, length int) int
 	return length
 }
 
-func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools.SubtaskPatch {
+func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) (tools.SubtaskPatch, error) {
 	newPatch := tools.SubtaskPatch{
 		Operations: make([]tools.SubtaskOperation, 0, len(patch.Operations)),
 		Message:    patch.Message,
@@ -265,6 +290,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 				Title:       st.Title,
 				Description: st.Description,
 				Mode:        st.PlanMode,
+				AssignedTo:  st.AssignedRole,
 			},
 		}
 	}
@@ -287,11 +313,16 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 		return id
 	}
 
-	for _, op := range patch.Operations {
+	for i, op := range patch.Operations {
 		switch op.Op {
 		case tools.SubtaskOpAdd:
 			if op.Title == "" || op.Description == "" {
 				continue
+			}
+			role, err := tools.RequireRole(op.AssignedTo)
+			if err != nil {
+				return tools.SubtaskPatch{}, fmt.Errorf(
+					"operation %d: add 必须显式指定合法的 assigned_to: %w", i, err)
 			}
 			newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
 				Op:             op.Op,
@@ -300,7 +331,7 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 				Title:          op.Title,
 				Description:    op.Description,
 				Mode:           op.Mode,
-				AssignedTo:     op.AssignedTo,
+				AssignedTo:     role,
 				ExpectedSignal: op.ExpectedSignal,
 			})
 		case tools.SubtaskOpRemove:
@@ -320,6 +351,11 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 				if op.Title == "" || op.Description == "" {
 					continue // Skip if missing required fields for ADD
 				}
+				role, err := tools.RequireRole(op.AssignedTo)
+				if err != nil {
+					return tools.SubtaskPatch{}, fmt.Errorf(
+						"operation %d: modify 无法匹配现有 ID，转换为 add 时必须显式指定合法的 assigned_to: %w", i, err)
+				}
 				newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
 					Op:             tools.SubtaskOpAdd,
 					ID:             nil,
@@ -327,10 +363,18 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 					Title:          op.Title,
 					Description:    op.Description,
 					Mode:           op.Mode,
-					AssignedTo:     op.AssignedTo,
+					AssignedTo:     role,
 					ExpectedSignal: op.ExpectedSignal,
 				})
 			} else {
+				assignedTo := strings.TrimSpace(op.AssignedTo)
+				if assignedTo != "" {
+					role, err := tools.RequireRole(assignedTo)
+					if err != nil {
+						return tools.SubtaskPatch{}, fmt.Errorf("operation %d: assigned_to 不合法: %w", i, err)
+					}
+					assignedTo = role
+				}
 				// Keep as MODIFY for existing IDs
 				// Note: AfterID is not used for modify operations (modify doesn't change position)
 				newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
@@ -340,12 +384,15 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 					Title:          op.Title,
 					Description:    op.Description,
 					Mode:           op.Mode,
-					AssignedTo:     op.AssignedTo,
+					AssignedTo:     assignedTo,
 					ExpectedSignal: op.ExpectedSignal,
 				})
 			}
 		case tools.SubtaskOpReorder:
 			if isEmptyID(op.ID) || !isPlannedID(op.ID) {
+				continue
+			}
+			if !isEmptyID(op.AfterID) && !isPlannedID(op.AfterID) {
 				continue
 			}
 			newPatch.Operations = append(newPatch.Operations, tools.SubtaskOperation{
@@ -358,5 +405,5 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) tools
 		}
 	}
 
-	return newPatch
+	return newPatch, nil
 }

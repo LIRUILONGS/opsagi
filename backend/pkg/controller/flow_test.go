@@ -398,6 +398,16 @@ func TestFlow_SetStatus_KeepsAFinishedFlowFinished(t *testing.T) {
 		"a finished flow reading waiting lists as open while every input to it is refused")
 }
 
+func TestFlow_PrepareReplay_ReopensAFinalizedFlow(t *testing.T) {
+	fw, q := startScriptedFlowWorker(t, &scriptedTasks{})
+
+	require.NoError(t, fw.SetStatus(t.Context(), database.FlowStatusFailed))
+	require.NoError(t, fw.PrepareReplay(t.Context()))
+
+	assert.Equal(t, []database.FlowStatus{database.FlowStatusFailed, database.FlowStatusRunning}, q.recordedStatuses(),
+		"a replay must move the flow row out of failed before its new task exists")
+}
+
 func TestFlow_Stop_EndsAWriteUpInFlight(t *testing.T) {
 	obs.InitObserver(context.Background(), nil, nil, nil)
 

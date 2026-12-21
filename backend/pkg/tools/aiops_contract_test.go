@@ -13,7 +13,10 @@ func TestAIOps_Diagnosis_NormalizesEvidenceSourceAliases(t *testing.T) {
 		"ops_system":      "host",
 		"ops_exec":        "host",
 		"ops_sandbox":     "host",
+		"sandbox":         "host",
 		"ops_containers":  "containers",
+		"docker_inspect":  "containers",
+		"docker_stats":    "containers",
 		"ops_logs":        "logs",
 		"host=ops_system": "host",
 		"OPS_SYSTEM":      "host",
@@ -30,6 +33,35 @@ func TestAIOps_Diagnosis_NormalizesEvidenceSourceAliases(t *testing.T) {
 		if diagnosis.Evidence[0].Source != canonical {
 			t.Errorf("source %q normalized to %q, want %q", alias, diagnosis.Evidence[0].Source, canonical)
 		}
+	}
+}
+
+func TestAIOps_Diagnosis_TargetBindingRequiresEvidenceAndNoiseExclusion(t *testing.T) {
+	diagnosis := validDiagnosis()
+
+	if err := diagnosis.ValidateTargetBinding(false); err != nil {
+		t.Fatalf("an unbound diagnosis must not require target evidence: %v", err)
+	}
+
+	err := diagnosis.ValidateTargetBinding(true)
+	if err == nil || !strings.Contains(err.Error(), "target_evidence") {
+		t.Fatalf("bound diagnosis without target evidence error = %v", err)
+	}
+
+	diagnosis.TargetEvidence = EvidenceItems{{
+		Source:    "containers",
+		Query:     "ops_containers filter=payments-api",
+		Timestamp: "13:41",
+		Excerpt:   "payment-api-7d9c state=restarting restarts=6",
+	}}
+	err = diagnosis.ValidateTargetBinding(true)
+	if err == nil || !strings.Contains(err.Error(), "noise_exclusion") {
+		t.Fatalf("bound diagnosis without noise exclusion error = %v", err)
+	}
+
+	diagnosis.NoiseExclusion = "redis-cache restarted on the same host, but the incident target is payments-api; the target log shows OOMKilled and redis-cache has no overlap with the incident window."
+	if err := diagnosis.ValidateTargetBinding(true); err != nil {
+		t.Fatalf("complete target binding was refused: %v", err)
 	}
 }
 
@@ -80,9 +112,9 @@ func TestAIOps_Diagnosis_UnwrapsAStringEncodedRecommendation(t *testing.T) {
 	}
 }
 
-func TestAIOps_Diagnosis_AcceptsFactQueriesAsNonReproducibleEvidence(t *testing.T) {
+func TestAIOps_Diagnosis_AcceptsNumericFactQueriesAsNonReproducibleEvidence(t *testing.T) {
 	diagnosis := validDiagnosis()
-	diagnosis.Evidence[0].Query = "fact:alert-42"
+	diagnosis.Evidence[0].Query = "fact:900440"
 
 	if err := diagnosis.Validate(); err != nil {
 		t.Fatalf("fact query was refused: %v", err)
@@ -94,6 +126,19 @@ func TestAIOps_Diagnosis_AcceptsFactQueriesAsNonReproducibleEvidence(t *testing.
 	diagnosis.Evidence[0].Query = "fact:"
 	if err := diagnosis.Validate(); err == nil || !strings.Contains(err.Error(), "缺少事实 id") {
 		t.Fatalf("empty fact id error = %v, want the field refusal", err)
+	}
+}
+
+func TestAIOps_Evidence_RequiresAtLeastOneReproducibleCitation(t *testing.T) {
+	diagnosis := validDiagnosis()
+	diagnosis.Evidence[0].Source = "fact"
+	diagnosis.Evidence[0].Query = "fact:900440"
+	diagnosis.Evidence[1].Source = "fact"
+	diagnosis.Evidence[1].Query = "fact:900441"
+
+	err := diagnosis.Validate()
+	if err == nil || !strings.Contains(err.Error(), "全部是 fact:<id>") {
+		t.Fatalf("all-fact diagnosis error = %v, want refusal naming fact-only evidence", err)
 	}
 }
 
@@ -147,7 +192,7 @@ func TestAIOps_EvidenceSchemaAdvertisesSourcesAndQueries(t *testing.T) {
 	for _, value := range query.Examples {
 		examples = append(examples, value.(string))
 	}
-	for _, want := range []string{OpsLogsToolName, PromQueryToolName, "fact:<id>"} {
+	for _, want := range []string{OpsLogsToolName, PromQueryToolName, "fact:<数字ID>"} {
 		if !strings.Contains(strings.Join(examples, " "), want) {
 			t.Errorf("evidence.query examples do not contain %q: %v", want, examples)
 		}
@@ -185,7 +230,7 @@ func TestAIOps_EvidenceSchemaHintsAreScopedToTheRole(t *testing.T) {
 			t.Errorf("log_finding advertises %q although its role cannot run it: %v", forbidden, examples)
 		}
 	}
-	for _, want := range []string{OpsLogsToolName, OpsContainersToolName, K8sGetToolName, "fact:<id>"} {
+	for _, want := range []string{OpsLogsToolName, OpsContainersToolName, K8sGetToolName, "fact:<数字ID>"} {
 		if !strings.Contains(strings.Join(examples, " "), want) {
 			t.Errorf("log_finding evidence.query is missing %q: %v", want, examples)
 		}

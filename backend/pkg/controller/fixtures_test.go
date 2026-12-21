@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"sync"
@@ -40,6 +41,23 @@ func controllerReceive[T any](t *testing.T, ch <-chan T, what string) T {
 
 type noopFlowWorker struct {
 	flowID int64
+}
+
+// GetSubtask lets watchdog tests exercise closeStoredSubtask, which re-reads
+// the current row before deciding whether to write a fallback result.
+func (f *watchdogFakeQuerier) GetSubtask(ctx context.Context, subtaskID int64) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	for _, subtasks := range f.subtasks {
+		for _, subtask := range subtasks {
+			if subtask.ID == subtaskID {
+				return subtask, nil
+			}
+		}
+	}
+
+	return database.Subtask{}, sql.ErrNoRows
 }
 
 func (w *noopFlowWorker) GetFlowID() int64         { return w.flowID }
@@ -162,6 +180,11 @@ func (s *cascadeFakeSubscriptions) NewFlowPublisher(int64, int64) subscriptions.
 	return s.pub
 }
 
+type subtaskWriteEvent struct {
+	kind string
+	id   int64
+}
+
 // finishFakeQuerier fails its calls once the context is done, the way pgx does.
 type finishFakeQuerier struct {
 	database.Querier
@@ -170,6 +193,7 @@ type finishFakeQuerier struct {
 	flowErr  error
 	tasks    []database.Task
 	tasksErr error
+	taskErr  error
 	subtasks map[int64][]database.Subtask
 
 	assistants        []database.Assistant
@@ -179,7 +203,14 @@ type finishFakeQuerier struct {
 
 	flowStatus         []database.UpdateFlowStatusParams
 	taskStatus         []database.UpdateTaskStatusParams
+	taskResult         []database.UpdateTaskResultParams
+	taskResultErr      error
+	subtaskResult      []database.UpdateSubtaskResultParams
 	subtaskStatus      []database.UpdateSubtaskStatusParams
+	subtaskWrites      []subtaskWriteEvent
+	subtaskResultErr   error
+	subtaskResultErrID int64
+	subtaskStatusErr   error
 	assistantStatus    []database.UpdateAssistantStatusParams
 	assistantStatusErr error
 }
@@ -204,6 +235,37 @@ func (f *finishFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]databa
 	}
 
 	return f.tasks, nil
+}
+
+func (f *finishFakeQuerier) GetTask(ctx context.Context, taskID int64) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	if f.taskErr != nil {
+		return database.Task{}, f.taskErr
+	}
+	for _, task := range f.tasks {
+		if task.ID == taskID {
+			return task, nil
+		}
+	}
+
+	return database.Task{}, sql.ErrNoRows
+}
+
+func (f *finishFakeQuerier) GetSubtask(ctx context.Context, subtaskID int64) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	for _, subtasks := range f.subtasks {
+		for _, subtask := range subtasks {
+			if subtask.ID == subtaskID {
+				return subtask, nil
+			}
+		}
+	}
+
+	return database.Subtask{}, sql.ErrNoRows
 }
 
 func (f *finishFakeQuerier) GetTaskSubtasks(ctx context.Context, taskID int64) ([]database.Subtask, error) {
@@ -234,8 +296,61 @@ func (f *finishFakeQuerier) UpdateTaskStatus(
 		return database.Task{}, err
 	}
 	f.taskStatus = append(f.taskStatus, arg)
+	for i := range f.tasks {
+		if f.tasks[i].ID == arg.ID {
+			f.tasks[i].Status = arg.Status
+
+			return f.tasks[i], nil
+		}
+	}
 
 	return database.Task{ID: arg.ID, Status: arg.Status}, nil
+}
+
+func (f *finishFakeQuerier) UpdateTaskResult(
+	ctx context.Context, arg database.UpdateTaskResultParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	f.taskResult = append(f.taskResult, arg)
+	if f.taskResultErr != nil {
+		return database.Task{}, f.taskResultErr
+	}
+	for i := range f.tasks {
+		if f.tasks[i].ID == arg.ID {
+			f.tasks[i].Result = arg.Result
+
+			return f.tasks[i], nil
+		}
+	}
+
+	return database.Task{ID: arg.ID, Result: arg.Result}, nil
+}
+
+func (f *finishFakeQuerier) UpdateSubtaskResult(
+	ctx context.Context, arg database.UpdateSubtaskResultParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	f.subtaskResult = append(f.subtaskResult, arg)
+	f.subtaskWrites = append(f.subtaskWrites, subtaskWriteEvent{kind: "result", id: arg.ID})
+	if f.subtaskResultErr != nil && (f.subtaskResultErrID == 0 || f.subtaskResultErrID == arg.ID) {
+		return database.Subtask{}, f.subtaskResultErr
+	}
+	for taskID, subtasks := range f.subtasks {
+		for i := range subtasks {
+			if subtasks[i].ID == arg.ID {
+				subtasks[i].Result = arg.Result
+				f.subtasks[taskID] = subtasks
+
+				return subtasks[i], nil
+			}
+		}
+	}
+
+	return database.Subtask{ID: arg.ID, Result: arg.Result}, nil
 }
 
 func (f *finishFakeQuerier) UpdateSubtaskStatus(
@@ -245,10 +360,16 @@ func (f *finishFakeQuerier) UpdateSubtaskStatus(
 		return database.Subtask{}, err
 	}
 	f.subtaskStatus = append(f.subtaskStatus, arg)
+	f.subtaskWrites = append(f.subtaskWrites, subtaskWriteEvent{kind: "status", id: arg.ID})
+	if f.subtaskStatusErr != nil {
+		return database.Subtask{}, f.subtaskStatusErr
+	}
 	for _, subtasks := range f.subtasks {
 		for i := range subtasks {
 			if subtasks[i].ID == arg.ID {
 				subtasks[i].Status = arg.Status
+
+				return subtasks[i], nil
 			}
 		}
 	}
@@ -833,11 +954,15 @@ type writeUpFakeProvider struct {
 
 	result *tools.TaskResult
 	err    error
+	onCall func()
 }
 
 func (p writeUpFakeProvider) GetTaskResult(ctx context.Context, _ int64) (*tools.TaskResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if p.onCall != nil {
+		p.onCall()
 	}
 
 	return p.result, p.err

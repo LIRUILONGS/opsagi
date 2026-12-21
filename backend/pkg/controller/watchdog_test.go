@@ -3,11 +3,14 @@ package controller
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"opsagi/pkg/config"
 	"opsagi/pkg/database"
 	"opsagi/pkg/graph/subscriptions"
 
@@ -23,9 +26,43 @@ func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: tr
 type watchdogFakeQuerier struct {
 	database.Querier
 
-	tasks    []database.Task
-	subtasks map[int64][]database.Subtask
-	msglogs  []database.Msglog
+	flows            []database.Flow
+	tasks            []database.Task
+	subtasks         map[int64][]database.Subtask
+	msglogs          []database.Msglog
+	taskStatus       []database.UpdateTaskStatusParams
+	taskResult       []database.UpdateTaskResultParams
+	flowStatus       []database.UpdateFlowStatusParams
+	subtaskResult    []database.UpdateSubtaskResultParams
+	subtaskStatus    []database.UpdateSubtaskStatusParams
+	subtaskWrites    []subtaskWriteEvent
+	subtaskResultErr error
+	flowStatusErr    error
+	active           int64
+
+	flowStatusWrites atomic.Int64
+	taskStatusWrites atomic.Int64
+}
+
+func (f *watchdogFakeQuerier) GetFlows(ctx context.Context) ([]database.Flow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return f.flows, nil
+}
+
+func (f *watchdogFakeQuerier) GetFlow(ctx context.Context, id int64) (database.Flow, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Flow{}, err
+	}
+	for _, flow := range f.flows {
+		if flow.ID == id {
+			return flow, nil
+		}
+	}
+
+	return database.Flow{}, sql.ErrNoRows
 }
 
 func (f *watchdogFakeQuerier) GetFlowTasks(ctx context.Context, _ int64) ([]database.Task, error) {
@@ -50,6 +87,141 @@ func (f *watchdogFakeQuerier) GetFlowMsgLogs(ctx context.Context, _ int64) ([]da
 	}
 
 	return f.msglogs, nil
+}
+
+func (f *watchdogFakeQuerier) GetTask(ctx context.Context, id int64) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	for _, task := range f.tasks {
+		if task.ID == id {
+			return task, nil
+		}
+	}
+
+	return database.Task{}, sql.ErrNoRows
+}
+
+func (f *watchdogFakeQuerier) UpdateTaskResult(
+	ctx context.Context, arg database.UpdateTaskResultParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	f.taskResult = append(f.taskResult, arg)
+	for i := range f.tasks {
+		if f.tasks[i].ID == arg.ID {
+			f.tasks[i].Result = arg.Result
+
+			return f.tasks[i], nil
+		}
+	}
+
+	return database.Task{ID: arg.ID, Result: arg.Result}, nil
+}
+
+func (f *watchdogFakeQuerier) UpdateFlowStatus(
+	ctx context.Context, arg database.UpdateFlowStatusParams,
+) (database.Flow, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Flow{}, err
+	}
+	if f.flowStatusErr != nil {
+		return database.Flow{}, f.flowStatusErr
+	}
+	f.flowStatusWrites.Add(1)
+	f.flowStatus = append(f.flowStatus, arg)
+	for i := range f.flows {
+		if f.flows[i].ID != arg.ID {
+			continue
+		}
+		if f.flows[i].Status == database.FlowStatusCreated && arg.Status != database.FlowStatusCreated {
+			f.active--
+		}
+		f.flows[i].Status = arg.Status
+
+		return f.flows[i], nil
+	}
+
+	return database.Flow{ID: arg.ID, Status: arg.Status}, nil
+}
+
+func (f *watchdogFakeQuerier) CountActiveFlows(context.Context) (int64, error) {
+	return f.active, nil
+}
+
+func (f *watchdogFakeQuerier) GetFlowContainers(context.Context, int64) ([]database.Container, error) {
+	return nil, nil
+}
+
+func (f *watchdogFakeQuerier) GetFlowAssistants(context.Context, int64) ([]database.Assistant, error) {
+	return nil, nil
+}
+
+func (f *watchdogFakeQuerier) UpdateTaskStatus(
+	ctx context.Context, arg database.UpdateTaskStatusParams,
+) (database.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Task{}, err
+	}
+	f.taskStatusWrites.Add(1)
+	f.taskStatus = append(f.taskStatus, arg)
+	for i := range f.tasks {
+		if f.tasks[i].ID == arg.ID {
+			f.tasks[i].Status = arg.Status
+
+			return f.tasks[i], nil
+		}
+	}
+
+	return database.Task{ID: arg.ID, Status: arg.Status}, nil
+}
+
+func (f *watchdogFakeQuerier) UpdateSubtaskResult(
+	ctx context.Context, arg database.UpdateSubtaskResultParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	f.subtaskResult = append(f.subtaskResult, arg)
+	f.subtaskWrites = append(f.subtaskWrites, subtaskWriteEvent{kind: "result", id: arg.ID})
+	if f.subtaskResultErr != nil {
+		return database.Subtask{}, f.subtaskResultErr
+	}
+	for taskID, subtasks := range f.subtasks {
+		for i := range subtasks {
+			if subtasks[i].ID == arg.ID {
+				subtasks[i].Result = arg.Result
+				f.subtasks[taskID] = subtasks
+
+				return subtasks[i], nil
+			}
+		}
+	}
+
+	return database.Subtask{ID: arg.ID, Result: arg.Result}, nil
+}
+
+func (f *watchdogFakeQuerier) UpdateSubtaskStatus(
+	ctx context.Context, arg database.UpdateSubtaskStatusParams,
+) (database.Subtask, error) {
+	if err := ctx.Err(); err != nil {
+		return database.Subtask{}, err
+	}
+	f.subtaskStatus = append(f.subtaskStatus, arg)
+	f.subtaskWrites = append(f.subtaskWrites, subtaskWriteEvent{kind: "status", id: arg.ID})
+	for taskID, subtasks := range f.subtasks {
+		for i := range subtasks {
+			if subtasks[i].ID == arg.ID {
+				subtasks[i].Status = arg.Status
+				f.subtasks[taskID] = subtasks
+
+				return subtasks[i], nil
+			}
+		}
+	}
+
+	return database.Subtask{ID: arg.ID, Status: arg.Status}, nil
 }
 
 func TestWatchdog_shouldExpireStaleRunning(t *testing.T) {
@@ -150,6 +322,372 @@ func TestWatchdog_shouldExpireStaleRunning(t *testing.T) {
 	}
 }
 
+func TestWatchdog_reconcileTerminal_RecordsResultsBeforeClosingLiveSubtasks(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name               string
+		flowStatus         database.FlowStatus
+		targetTask         database.TaskStatus
+		targetSubtask      database.SubtaskStatus
+		wantResultFragment string
+		existingResult     string
+		existingTaskResult string
+		wantResultWrites   int
+	}{
+		{
+			name:               "a finished flow",
+			flowStatus:         database.FlowStatusFinished,
+			targetTask:         database.TaskStatusFailed,
+			targetSubtask:      database.SubtaskStatusFinished,
+			wantResultFragment: "already finished",
+			wantResultWrites:   1,
+		},
+		{
+			name:               "a failed flow",
+			flowStatus:         database.FlowStatusFailed,
+			targetTask:         database.TaskStatusFailed,
+			targetSubtask:      database.SubtaskStatusFailed,
+			wantResultFragment: "already failed",
+			wantResultWrites:   1,
+		},
+		{
+			name:               "an existing result is preserved",
+			flowStatus:         database.FlowStatusFinished,
+			targetTask:         database.TaskStatusFinished,
+			targetSubtask:      database.SubtaskStatusFinished,
+			wantResultFragment: "already finished",
+			existingResult:     "evidence already captured",
+			existingTaskResult: "task conclusion already captured",
+			wantResultWrites:   0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			q := &watchdogFakeQuerier{
+				tasks: []database.Task{{
+					ID: 50, FlowID: 5, Status: database.TaskStatusRunning, Result: tc.existingTaskResult,
+				}},
+				subtasks: map[int64][]database.Subtask{
+					50: {{ID: 500, TaskID: 50, Status: database.SubtaskStatusRunning, Result: tc.existingResult}},
+				},
+			}
+			fc := newWatchdogController()
+			fc.db = q
+			fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{onPut: func(string) {}}}
+			w := newFlowWatchdog(fc)
+
+			w.reconcileTerminal(context.Background(), database.Flow{ID: 5, UserID: 9, Status: tc.flowStatus})
+
+			require.Len(t, q.subtaskStatus, 1)
+			assert.Equal(t, database.UpdateSubtaskStatusParams{
+				Status: tc.targetSubtask,
+				ID:     500,
+			}, q.subtaskStatus[0])
+			assert.Len(t, q.subtaskResult, tc.wantResultWrites)
+			require.Len(t, q.subtasks[50], 1)
+			assert.NotEmpty(t, q.subtasks[50][0].Result)
+			if tc.existingResult != "" {
+				assert.Equal(t, tc.existingResult, q.subtasks[50][0].Result)
+				assert.Equal(t, []subtaskWriteEvent{{kind: "status", id: 500}}, q.subtaskWrites)
+			} else {
+				assert.Contains(t, q.subtasks[50][0].Result, tc.wantResultFragment)
+				assert.Equal(t, []subtaskWriteEvent{
+					{kind: "result", id: 500},
+					{kind: "status", id: 500},
+				}, q.subtaskWrites)
+			}
+			require.Len(t, q.taskStatus, 1)
+			assert.Equal(t, database.UpdateTaskStatusParams{Status: tc.targetTask, ID: 50}, q.taskStatus[0])
+		})
+	}
+}
+
+func TestWatchdog_reconcileTerminal_ClosesTerminalTaskLeftoversAndFillsMissingResult(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	q := &watchdogFakeQuerier{
+		tasks: []database.Task{{ID: 60, FlowID: 6, Status: database.TaskStatusFinished}},
+		subtasks: map[int64][]database.Subtask{
+			60: {{ID: 600, TaskID: 60, Status: database.SubtaskStatusRunning}},
+		},
+	}
+	fc := newWatchdogController()
+	fc.db = q
+	var recorded []string
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{
+		onPut: func(msg string) { recorded = append(recorded, msg) },
+	}}
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now }
+
+	w.reconcileTerminal(context.Background(), database.Flow{ID: 6, UserID: 9, Status: database.FlowStatusFinished})
+
+	require.Len(t, q.subtaskStatus, 1, "a live subtask under a terminal task was left open")
+	assert.Equal(t, database.SubtaskStatusFinished, q.subtaskStatus[0].Status)
+	assert.Empty(t, q.taskStatus, "a terminal task must not be written again just because it has a live subtask")
+	require.Len(t, q.taskResult, 1, "a terminal task with an empty result must be given one")
+	assert.Contains(t, q.taskResult[0].Result, "writeup_missing:")
+	require.Len(t, recorded, 1)
+
+	w.reconcileTerminal(context.Background(), database.Flow{ID: 6, UserID: 9, Status: database.FlowStatusFinished})
+
+	assert.Len(t, q.subtaskStatus, 1, "the second reconciliation rewrote an already closed subtask")
+	assert.Len(t, q.taskResult, 1, "the second reconciliation rewrote an already filled task result")
+	assert.Len(t, recorded, 1, "the second reconciliation recorded another note")
+}
+
+func TestWatchdog_reconcileTerminal_PreservesAnExistingTerminalTaskResult(t *testing.T) {
+	t.Parallel()
+
+	q := &watchdogFakeQuerier{
+		tasks: []database.Task{{ID: 61, FlowID: 6, Status: database.TaskStatusFinished, Result: "the captured conclusion"}},
+	}
+	fc := newWatchdogController()
+	fc.db = q
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{onPut: func(string) {}}}
+	w := newFlowWatchdog(fc)
+
+	w.reconcileTerminal(context.Background(), database.Flow{ID: 6, UserID: 9, Status: database.FlowStatusFinished})
+
+	assert.Empty(t, q.taskResult, "an existing terminal task result was overwritten")
+	assert.Empty(t, q.taskStatus)
+}
+
+func TestWatchdog_reconcileTerminal_BackfillsEmptyResultOnTerminalSubtasks(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		status database.SubtaskStatus
+	}{
+		{name: "finished", status: database.SubtaskStatusFinished},
+		{name: "failed", status: database.SubtaskStatusFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			q := &watchdogFakeQuerier{
+				tasks: []database.Task{{
+					ID: 62, FlowID: 6, Status: database.TaskStatusFinished, Result: "the task conclusion",
+				}},
+				subtasks: map[int64][]database.Subtask{
+					62: {{ID: 620, TaskID: 62, Status: tc.status}},
+				},
+			}
+			fc := newWatchdogController()
+			fc.db = q
+			var recorded []string
+			fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{
+				onPut: func(msg string) { recorded = append(recorded, msg) },
+			}}
+			w := newFlowWatchdog(fc)
+			flow := database.Flow{ID: 6, UserID: 9, Status: database.FlowStatusFinished}
+
+			w.reconcileTerminal(context.Background(), flow)
+
+			require.Len(t, q.subtaskResult, 1, "a terminal subtask with an empty result was not backfilled")
+			assert.Contains(t, q.subtaskResult[0].Result, string(tc.status))
+			assert.Empty(t, q.subtaskStatus, "a terminal subtask's status must not be rewritten")
+			assert.Equal(t, []subtaskWriteEvent{{kind: "result", id: 620}}, q.subtaskWrites)
+			require.Len(t, q.subtasks[62], 1)
+			assert.Equal(t, tc.status, q.subtasks[62][0].Status, "a terminal subtask's status changed")
+			assert.NotEmpty(t, q.subtasks[62][0].Result)
+			assert.Empty(t, q.taskStatus)
+			assert.Empty(t, q.taskResult, "an existing terminal task result was overwritten")
+			require.Len(t, recorded, 1)
+
+			w.reconcileTerminal(context.Background(), flow)
+
+			assert.Len(t, q.subtaskResult, 1, "the second reconciliation rewrote the filled subtask result")
+			assert.Empty(t, q.subtaskStatus)
+			assert.Equal(t, []subtaskWriteEvent{{kind: "result", id: 620}}, q.subtaskWrites)
+			assert.Len(t, recorded, 1, "the second reconciliation recorded another note")
+		})
+	}
+}
+
+func TestWatchdog_shouldReclaimCreated(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name     string
+		age      time.Duration
+		resident bool
+		tasks    []database.Task
+		msglogs  []database.Msglog
+		want     bool
+	}{
+		{
+			name: "a sixteen minute normal build is inside the observed startup window",
+			age:  16 * time.Minute,
+		},
+		{
+			name: "the lease itself is not a death sentence",
+			age:  20 * time.Minute,
+		},
+		{
+			name: "a twenty minute old orphan with no activity is reclaimed",
+			age:  20*time.Minute + time.Second,
+			want: true,
+		},
+		{
+			name:     "a live preparation is skipped even after the lease",
+			age:      30 * time.Minute,
+			resident: true,
+		},
+		{
+			name:  "a created flow with a task is not an orphan",
+			age:   30 * time.Minute,
+			tasks: []database.Task{{ID: 1, Status: database.TaskStatusCreated}},
+		},
+		{
+			name:    "a created flow with a message log is not an orphan",
+			age:     30 * time.Minute,
+			msglogs: []database.Msglog{{ID: 1, Type: database.MsglogTypeThoughts}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			flow := database.Flow{
+				ID:        70,
+				Status:    database.FlowStatusCreated,
+				CreatedAt: nullTime(now.Add(-tc.age)),
+				UpdatedAt: nullTime(now.Add(-tc.age)),
+			}
+			q := &watchdogFakeQuerier{tasks: tc.tasks, msglogs: tc.msglogs}
+			fc := newWatchdogController()
+			fc.db = q
+			if tc.resident {
+				fc.flows[flow.ID] = newFlowEntry()
+			}
+			w := newFlowWatchdog(fc)
+			w.now = func() time.Time { return now }
+			w.createdLease = 20 * time.Minute
+
+			assert.Equal(t, tc.want, w.shouldReclaimCreated(context.Background(), flow))
+		})
+	}
+}
+
+func TestWatchdog_scan_ReclaimsOrphanCreatedFlowAndFreesCapacity(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	q := &watchdogFakeQuerier{
+		flows: []database.Flow{{
+			ID:        80,
+			UserID:    1,
+			Status:    database.FlowStatusCreated,
+			CreatedAt: nullTime(now.Add(-25 * time.Minute)),
+			UpdatedAt: nullTime(now.Add(-25 * time.Minute)),
+		}},
+		active: 1,
+	}
+	fc := newWatchdogController()
+	fc.db = q
+	var recorded []string
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{
+		onPut: func(msg string) { recorded = append(recorded, msg) },
+	}}
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now }
+	w.createdLease = 20 * time.Minute
+
+	w.scan(context.Background())
+
+	require.Len(t, q.flowStatus, 1)
+	assert.Equal(t, database.UpdateFlowStatusParams{ID: 80, Status: database.FlowStatusFailed}, q.flowStatus[0])
+	assert.Zero(t, q.active, "the reclaimed flow must stop occupying the active-flow budget")
+	assert.Equal(t, int64(1), fc.createdReclaims.Load())
+	stats, statsErr := fc.CapacityStats(context.Background())
+	require.NoError(t, statsErr)
+	assert.Zero(t, stats.Active)
+	assert.Equal(t, int64(1), stats.CreatedReclaims)
+	require.Len(t, recorded, 1)
+	assert.Contains(t, recorded[0], "created")
+	assert.Empty(t, q.taskStatus)
+
+	w.scan(context.Background())
+
+	assert.Len(t, q.flowStatus, 1, "the second scan rewrote the reclaimed flow")
+	assert.Equal(t, int64(1), fc.createdReclaims.Load(), "the second scan reclaimed the same flow twice")
+	assert.Len(t, recorded, 1)
+}
+
+func TestWatchdog_scan_RetriesAnOrphanWhenTheFirstStatusWriteFails(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	q := &watchdogFakeQuerier{
+		flows: []database.Flow{{
+			ID:        82,
+			UserID:    1,
+			Status:    database.FlowStatusCreated,
+			CreatedAt: nullTime(now.Add(-25 * time.Minute)),
+			UpdatedAt: nullTime(now.Add(-25 * time.Minute)),
+		}},
+		active:        1,
+		flowStatusErr: errors.New("database is unavailable"),
+	}
+	fc := newWatchdogController()
+	fc.db = q
+	var recorded []string
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{
+		onPut: func(msg string) { recorded = append(recorded, msg) },
+	}}
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now }
+	w.createdLease = 20 * time.Minute
+
+	w.scan(context.Background())
+
+	assert.Empty(t, q.flowStatus, "a failed status write must not count as a reclaim")
+	assert.Equal(t, int64(1), q.active, "the orphan must keep occupying capacity until it is really failed")
+	assert.Zero(t, fc.createdReclaims.Load())
+	assert.Empty(t, recorded,
+		"writing the audit message before the failed status would make the orphan unreclaimable")
+
+	q.flowStatusErr = nil
+	w.scan(context.Background())
+
+	require.Len(t, q.flowStatus, 1)
+	assert.Equal(t, database.UpdateFlowStatusParams{ID: 82, Status: database.FlowStatusFailed}, q.flowStatus[0])
+	assert.Zero(t, q.active)
+	assert.Equal(t, int64(1), fc.createdReclaims.Load())
+	require.Len(t, recorded, 1)
+}
+
+func TestWatchdog_scan_LeavesASixteenMinuteBuildAlone(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	q := &watchdogFakeQuerier{
+		flows: []database.Flow{{
+			ID:        81,
+			UserID:    1,
+			Status:    database.FlowStatusCreated,
+			CreatedAt: nullTime(now.Add(-16 * time.Minute)),
+			UpdatedAt: nullTime(now.Add(-16 * time.Minute)),
+		}},
+		active: 1,
+	}
+	fc := newWatchdogController()
+	fc.db = q
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now }
+	w.createdLease = 20 * time.Minute
+
+	w.scan(context.Background())
+
+	assert.Empty(t, q.flowStatus, "a normal sixteen-minute build was reaped")
+	assert.Equal(t, int64(1), q.active)
+	assert.Zero(t, fc.createdReclaims.Load())
+}
+
 // loadFakeQuerier answers what LoadFlows reads before it decides to give a
 // failed flow a worker.
 type loadFakeQuerier struct {
@@ -230,6 +768,36 @@ func TestLoadFlows_LoadsAFlowThatStoppedTransiently(t *testing.T) {
 	fc := &flowController{db: q, mx: mu(), flows: map[int64]*flowEntry{}}
 
 	assert.True(t, fc.failedFlowIsWorthLoading(t.Context(), database.Flow{ID: 6, Status: database.FlowStatusFailed}))
+}
+
+func TestLoadFlows_DoesNotPreloadFailedFlowsWhenAutoResumeIsDisabled(t *testing.T) {
+	t.Parallel()
+
+	q := &loadFakeQuerier{tasks: []database.Task{{
+		ID:     32,
+		Status: database.TaskStatusFailed,
+		Result: "API returned unexpected status code: 502: <html><head><title>502 Bad Gateway</title>",
+	}}}
+	flow := database.Flow{ID: 7, Status: database.FlowStatusFailed}
+
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		want bool
+	}{
+		{name: "default configuration", cfg: &config.Config{}, want: false},
+		{name: "nil configuration", cfg: nil, want: false},
+		{name: "auto-resume enabled", cfg: &config.Config{FlowAutoResumeEnabled: true}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fc := &flowController{db: q, cfg: tc.cfg, flows: map[int64]*flowEntry{}}
+			assert.Equal(t, tc.want, fc.shouldLoadFlow(t.Context(), flow))
+		})
+	}
+
+	fc := &flowController{db: q, cfg: &config.Config{FlowAutoResumeEnabled: false}, flows: map[int64]*flowEntry{}}
+	assert.True(t, fc.shouldLoadFlow(t.Context(), database.Flow{ID: 8, Status: database.FlowStatusRunning}),
+		"an unfinished flow must still be restored")
 }
 
 func TestClassifyStop(t *testing.T) {
@@ -532,6 +1100,17 @@ type watchdogFakeMsgLog struct {
 	onPut func(msg string)
 }
 
+func (l *watchdogFakeMsgLog) PutFlowMsg(
+	ctx context.Context, _ database.MsglogType, _, msg string,
+) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	l.onPut(msg)
+
+	return 1, nil
+}
+
 func (l *watchdogFakeMsgLog) PutFlowMsgResult(
 	ctx context.Context, _ database.MsglogType, _, msg, _ string, _ database.MsglogResultFormat,
 ) (int64, error) {
@@ -631,4 +1210,228 @@ func TestFlowController_StopWatched_ClosesTheFlowsTheWatchdogTook(t *testing.T) 
 		assert.Equal(t, database.FlowStatusFinished, update.Status)
 	}
 	assert.Empty(t, fc.watchedFlows(), "a second boot would stop the same flows for no reason")
+}
+
+// Automatic replay is opt-in, but watchdog housekeeping is not: with the
+// default configuration (FlowAutoResumeEnabled=false) the real StartWatchdog
+// loop must still reclaim orphaned created flows, expire autonomous waiting
+// flows, expire stale running flows, and reconcile terminal flows with live
+// work. Only the resumeRetry branch in consider may be gated by the opt-in.
+func TestFlowController_StartWatchdog_RunsHousekeepingWithDefaultConfig(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name  string
+		seed  func(*watchdogFakeQuerier)
+		acted func(*flowController, *watchdogFakeQuerier) bool
+		check func(*testing.T, *watchdogFakeQuerier)
+	}{
+		{
+			name: "reclaims a created orphan",
+			seed: func(q *watchdogFakeQuerier) {
+				q.flows = []database.Flow{{
+					ID:        80,
+					UserID:    1,
+					Status:    database.FlowStatusCreated,
+					CreatedAt: nullTime(now.Add(-25 * time.Minute)),
+					UpdatedAt: nullTime(now.Add(-25 * time.Minute)),
+				}}
+				q.active = 1
+			},
+			acted: func(fc *flowController, _ *watchdogFakeQuerier) bool {
+				return fc.createdReclaims.Load() == 1
+			},
+			check: func(t *testing.T, q *watchdogFakeQuerier) {
+				require.Len(t, q.flowStatus, 1)
+				assert.Equal(t, database.FlowStatusFailed, q.flowStatus[0].Status)
+				assert.Zero(t, q.active)
+			},
+		},
+		{
+			name: "expires an autonomous waiting flow",
+			seed: func(q *watchdogFakeQuerier) {
+				q.flows = []database.Flow{{
+					ID:            81,
+					UserID:        1,
+					Status:        database.FlowStatusWaiting,
+					EffectiveMode: "autonomous",
+					CreatedAt:     nullTime(now.Add(-time.Hour)),
+					UpdatedAt:     nullTime(now.Add(-31 * time.Minute)),
+				}}
+			},
+			acted: func(_ *flowController, q *watchdogFakeQuerier) bool {
+				return q.flowStatusWrites.Load() > 0
+			},
+			check: func(t *testing.T, q *watchdogFakeQuerier) {
+				require.NotEmpty(t, q.flowStatus)
+				assert.Equal(t, database.FlowStatusFinished, q.flowStatus[0].Status)
+			},
+		},
+		{
+			name: "expires a stale autonomous running flow",
+			seed: func(q *watchdogFakeQuerier) {
+				q.flows = []database.Flow{{
+					ID:            82,
+					UserID:        1,
+					Status:        database.FlowStatusRunning,
+					EffectiveMode: "autonomous",
+					CreatedAt:     nullTime(now.Add(-time.Hour)),
+					UpdatedAt:     nullTime(now.Add(-16 * time.Minute)),
+				}}
+				q.tasks = []database.Task{{
+					ID:        820,
+					FlowID:    82,
+					Status:    database.TaskStatusRunning,
+					UpdatedAt: nullTime(now.Add(-16 * time.Minute)),
+				}}
+				q.msglogs = []database.Msglog{{
+					Type:      database.MsglogTypeDone,
+					CreatedAt: nullTime(now.Add(-16 * time.Minute)),
+				}}
+			},
+			acted: func(_ *flowController, q *watchdogFakeQuerier) bool {
+				return q.flowStatusWrites.Load() > 0
+			},
+			check: func(t *testing.T, q *watchdogFakeQuerier) {
+				require.NotEmpty(t, q.flowStatus)
+				assert.Equal(t, database.FlowStatusFinished, q.flowStatus[0].Status)
+			},
+		},
+		{
+			name: "reconciles live work under a terminal flow",
+			seed: func(q *watchdogFakeQuerier) {
+				q.flows = []database.Flow{{
+					ID:        83,
+					UserID:    1,
+					Status:    database.FlowStatusFinished,
+					CreatedAt: nullTime(now.Add(-time.Hour)),
+					UpdatedAt: nullTime(now),
+				}}
+				q.tasks = []database.Task{{
+					ID:        830,
+					FlowID:    83,
+					Status:    database.TaskStatusRunning,
+					UpdatedAt: nullTime(now),
+				}}
+			},
+			acted: func(_ *flowController, q *watchdogFakeQuerier) bool {
+				return q.taskStatusWrites.Load() > 0
+			},
+			check: func(t *testing.T, q *watchdogFakeQuerier) {
+				require.NotEmpty(t, q.taskStatus)
+				assert.Equal(t, int64(830), q.taskStatus[0].ID)
+				assert.Equal(t, database.TaskStatusFailed, q.taskStatus[0].Status)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &watchdogFakeQuerier{}
+			tc.seed(q)
+
+			fc := newWatchdogController()
+			fc.db = q
+			fc.cfg = &config.Config{} // default: FlowAutoResumeEnabled=false
+			fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{onPut: func(string) {}}}
+			fc.watchdog = newFlowWatchdog(fc)
+			fc.watchdog.now = func() time.Time { return now }
+			fc.watchdog.createdLease = 20 * time.Minute
+			fc.watchdog.scanInterval = 10 * time.Millisecond
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				fc.StartWatchdog(ctx)
+				close(done)
+			}()
+
+			require.Eventually(t, func() bool { return tc.acted(fc, q) }, 3*time.Second, 10*time.Millisecond,
+				"watchdog housekeeping did not run with default auto-resume configuration")
+
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the watchdog did not stop when its context was cancelled")
+			}
+
+			tc.check(t, q)
+		})
+	}
+}
+
+func TestFlowController_StartWatchdog_RunsWhenAutoResumeIsEnabled(t *testing.T) {
+	t.Parallel()
+
+	fc := newWatchdogController()
+	fc.cfg = &config.Config{FlowAutoResumeEnabled: true}
+	fc.watchdog = newFlowWatchdog(fc)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		fc.StartWatchdog(ctx)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the watchdog did not stop when its context was cancelled")
+	}
+}
+
+func TestWatchdog_consider_DoesNotReplayWhenAutoResumeIsDisabled(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	flow := database.Flow{ID: 21, Status: database.FlowStatusFailed, UpdatedAt: nullTime(now)}
+	q := &watchdogFakeQuerier{tasks: []database.Task{
+		{ID: 210, FlowID: 21, Status: database.TaskStatusFailed, Result: "API returned unexpected status code: 502", UpdatedAt: nullTime(now)},
+	}}
+	fc := newWatchdogController()
+	fc.db = q
+	fc.cfg = &config.Config{FlowAutoResumeEnabled: false}
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now.Add(time.Hour) }
+	replayed := false
+	w.resumeTo = func(context.Context, database.Flow, *database.Task) error {
+		replayed = true
+
+		return nil
+	}
+
+	w.consider(context.Background(), flow)
+
+	assert.False(t, replayed, "a failed flow was replayed although automatic replay was disabled")
+}
+
+func TestWatchdog_consider_ReplaysWhenAutoResumeIsEnabled(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	flow := database.Flow{ID: 22, Status: database.FlowStatusFailed, UpdatedAt: nullTime(now)}
+	q := &watchdogFakeQuerier{tasks: []database.Task{
+		{ID: 220, FlowID: 22, Status: database.TaskStatusFailed, Result: "API returned unexpected status code: 502", UpdatedAt: nullTime(now)},
+	}}
+	fc := newWatchdogController()
+	fc.db = q
+	fc.cfg = &config.Config{FlowAutoResumeEnabled: true}
+	fc.mlc = &watchdogFakeMsgLogController{log: &watchdogFakeMsgLog{onPut: func(string) {}}}
+	w := newFlowWatchdog(fc)
+	w.now = func() time.Time { return now.Add(time.Hour) }
+	replayed := false
+	w.resumeTo = func(context.Context, database.Flow, *database.Task) error {
+		replayed = true
+
+		return nil
+	}
+
+	w.consider(context.Background(), flow)
+
+	assert.True(t, replayed, "an opted-in watchdog did not replay a transiently failed flow")
 }

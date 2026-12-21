@@ -25,6 +25,7 @@ func (fp *flowProvider) performTaskResultReporter(
 ) (*tools.TaskResult, error) {
 	var (
 		taskResult   tools.TaskResult
+		reported     bool
 		msgChainType = database.MsgchainTypeReporter
 		optAgentType = agentByChain[msgChainType]
 	)
@@ -39,13 +40,12 @@ func (fp *flowProvider) performTaskResultReporter(
 		TaskID:    taskID,
 		SubtaskID: subtaskID,
 		ReportResult: func(ctx context.Context, name string, args json.RawMessage) (string, error) {
-			err := json.Unmarshal(args, &taskResult)
+			decoded, err := decodeTaskResult(args)
 			if err != nil {
-				return "", fmt.Errorf("failed to unmarshal task result: %w", err)
+				return "", err
 			}
-			if err := taskResult.Validate(); err != nil {
-				return "", fmt.Errorf("failed to unmarshal task result: %w", err)
-			}
+			taskResult = decoded
+			reported = true
 			return "report result successfully processed", nil
 		},
 	}
@@ -76,6 +76,9 @@ func (fp *flowProvider) performTaskResultReporter(
 	if err != nil {
 		return nil, fmt.Errorf("failed to get task reporter result: %w", err)
 	}
+	if !reported {
+		return nil, fmt.Errorf("reporter chain ended without submitting report_result")
+	}
 
 	if agentCtx, ok := tools.GetAgentContext(ctx); ok {
 		_, _ = fp.putAgentLog(
@@ -90,6 +93,28 @@ func (fp *flowProvider) performTaskResultReporter(
 	}
 
 	return &taskResult, nil
+}
+
+// decodeTaskResult validates the reporter's only exit. The schema marks result
+// as required, but that only means the field is present: an empty string still
+// decodes and would publish a blank write-up as a successful report. A complete
+// report is accepted with either success flag so the controller can close it as
+// finished while preserving the reporter's unverified/failure semantics in the
+// task audit.
+func decodeTaskResult(args json.RawMessage) (tools.TaskResult, error) {
+	var result tools.TaskResult
+
+	if err := json.Unmarshal(args, &result); err != nil {
+		return result, fmt.Errorf("failed to unmarshal task result: %w", err)
+	}
+	if err := result.Validate(); err != nil {
+		return result, fmt.Errorf("failed to unmarshal task result: %w", err)
+	}
+	if strings.TrimSpace(result.Result) == "" {
+		return result, fmt.Errorf("result 为空：report_result 必须写清任务结论、证据与影响，空报告不被接受")
+	}
+
+	return result, nil
 }
 
 func (fp *flowProvider) performSubtasksGenerator(
@@ -164,14 +189,30 @@ func (fp *flowProvider) performSubtasksGenerator(
 }
 
 func decodeGeneratorSubtaskList(args json.RawMessage, defaultMode ...string) (tools.SubtaskList, error) {
-	var list tools.SubtaskList
-	if err := json.Unmarshal(args, &list); err != nil {
-		if lenientErr := tools.DecodeLenientJSON(args, &list); lenientErr != nil {
-			return list, fmt.Errorf("failed to unmarshal subtask list: %w", err)
+	// Decode the envelope first so an omitted or null subtasks field stays
+	// distinguishable from a value of the wrong type. The generator is allowed
+	// to conclude that a task needs no decomposition: normalizePlan later turns
+	// an empty plan into one commander subtask that executes the original task.
+	var envelope struct {
+		Subtasks json.RawMessage `json:"subtasks"`
+		Message  string          `json:"message"`
+	}
+	if err := json.Unmarshal(args, &envelope); err != nil {
+		if lenientErr := tools.DecodeLenientJSON(args, &envelope); lenientErr != nil {
+			return tools.SubtaskList{}, fmt.Errorf("failed to unmarshal subtask list: %w", err)
+		}
+	}
+
+	list := tools.SubtaskList{Message: envelope.Message}
+	if rawSubtasks := strings.TrimSpace(string(envelope.Subtasks)); rawSubtasks != "" && rawSubtasks != "null" {
+		if err := json.Unmarshal(envelope.Subtasks, &list.Subtasks); err != nil {
+			if lenientErr := tools.DecodeLenientJSON(envelope.Subtasks, &list.Subtasks); lenientErr != nil {
+				return tools.SubtaskList{}, fmt.Errorf("failed to unmarshal subtask list: %w", err)
+			}
 		}
 	}
 	if list.Subtasks == nil {
-		return list, fmt.Errorf("failed to unmarshal subtask list: subtasks array is missing")
+		list.Subtasks = tools.SubtaskInfos{}
 	}
 	mode := tools.PlanModeDiagnosis
 	if len(defaultMode) > 0 {
@@ -180,6 +221,13 @@ func decodeGeneratorSubtaskList(args json.RawMessage, defaultMode ...string) (to
 	list.FillMissingModes(mode)
 	if err := list.Validate(); err != nil {
 		return list, fmt.Errorf("计划不完整: %w", err)
+	}
+	for i := range list.Subtasks {
+		if strings.TrimSpace(list.Subtasks[i].AssignedTo) == "" {
+			return list, fmt.Errorf(
+				"第 %d 条子任务: 缺少 assigned_to：必须显式指定执行者（commander / triage / log_analyst / metrics_analyst / change_analyst），不能依赖默认 commander",
+				i+1)
+		}
 	}
 	return list, nil
 }
@@ -207,6 +255,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 ) ([]tools.SubtaskInfo, error) {
 	var (
 		subtaskPatch tools.SubtaskPatch
+		refined      bool
 		chain        []llms.MessageContent
 		msgChainType = database.MsgchainTypeRefiner
 		optAgentType = agentByChain[msgChainType]
@@ -301,14 +350,13 @@ func (fp *flowProvider) performSubtasksRefiner(
 		TaskID: taskID,
 		SubtaskPatch: func(ctx context.Context, name string, args json.RawMessage) (string, error) {
 			logger.WithField("args_len", len(args)).Debug("received subtask patch")
-			if err := json.Unmarshal(args, &subtaskPatch); err != nil {
-				logger.WithError(err).Error("failed to unmarshal subtask patch")
-				return "", fmt.Errorf("failed to unmarshal subtask patch: %w", err)
-			}
-			if err := subtaskPatch.Validate(); err != nil {
+			decoded, err := decodeSubtaskPatch(args)
+			if err != nil {
 				logger.WithError(err).Error("invalid subtask patch")
-				return "", fmt.Errorf("invalid subtask patch: %w", err)
+				return "", err
 			}
+			subtaskPatch = decoded
+			refined = true
 			logger.WithField("operations_count", len(subtaskPatch.Operations)).Debug("subtask patch validated")
 			return "subtask patch successfully processed", nil
 		},
@@ -345,6 +393,12 @@ func (fp *flowProvider) performSubtasksRefiner(
 		obs.LogErrorOrCancel(logger, err, "failed to perform subtasks refiner agent chain")
 		return nil, fmt.Errorf("failed to get subtasks refiner result: %w", err)
 	}
+	if !refined {
+		// A model that never calls its exit is a model failure, not an empty
+		// patch: the controller can keep the existing plan when it still has
+		// created subtasks instead of failing an autonomous task outright.
+		return nil, fmt.Errorf("%w: refiner chain ended without submitting subtask_patch", ErrAgentModelCall)
+	}
 
 	// Apply the patch operations to the planned subtasks
 	result, err := applySubtaskOperations(plannedSubtasks, subtaskPatch, logger)
@@ -373,6 +427,86 @@ func (fp *flowProvider) performSubtasksRefiner(
 	}
 
 	return subtasks, nil
+}
+
+// decodeSubtaskPatch validates the refiner's only exit. A missing operations
+// list is accepted only when the message explicitly says the plan needs no
+// change; otherwise it is an omitted edit, not an empty patch.
+func decodeSubtaskPatch(args json.RawMessage) (tools.SubtaskPatch, error) {
+	var patch tools.SubtaskPatch
+
+	if err := json.Unmarshal(args, &patch); err != nil {
+		return patch, fmt.Errorf("failed to unmarshal subtask patch: %w", err)
+	}
+	if err := patch.Validate(); err != nil {
+		return patch, fmt.Errorf("invalid subtask patch: %w", err)
+	}
+	if patch.Operations == nil {
+		if !subtaskPatchMessageMeansNoChanges(patch.Message) {
+			return patch, fmt.Errorf("operations 缺失：subtask_patch 必须显式给出操作列表，无改动也要传空数组")
+		}
+		patch.Operations = tools.SubtaskOperations{}
+	}
+	if strings.TrimSpace(patch.Message) == "" {
+		return patch, fmt.Errorf("message 为空：subtask_patch 必须说明这次修订依据哪条结论")
+	}
+	for i := range patch.Operations {
+		op := patch.Operations[i]
+		if op.Op == tools.SubtaskOpAdd && strings.TrimSpace(op.AssignedTo) == "" {
+			return patch, fmt.Errorf(
+				"operation %d: 缺少 assigned_to：add 必须显式指定执行者（commander / triage / log_analyst / metrics_analyst / change_analyst），不能依赖默认 commander",
+				i)
+		}
+	}
+
+	return patch, nil
+}
+
+var subtaskPatchNoChangePhrases = []string{
+	"no changes", "no change",
+	"无需改动", "无需修改", "无需变更", "无需调整",
+	"不需要改动", "不需要修改", "不需要变更", "不需要调整",
+	"无改动", "计划不变", "保持不变", "unchanged",
+}
+
+var subtaskPatchChangeTerms = []string{
+	"add", "remove", "delete", "drop", "modify", "update", "change",
+	"reorder", "re-order", "insert", "append", "prepend", "replace",
+	"rewrite", "revise", "merge", "split", "create", "prune", "move",
+	"amend", "edit", "trim", "extend", "expand", "shorten", "rename",
+	"relabel", "renumber", "consolidate", "eliminate", "introduce",
+	"swap", "shift", "promote", "demote", "attach", "detach", "subtract",
+	"adjust", "tweak", "reorganize", "restructure", "streamline", "simplify",
+	"clarify", "correct", "but", "however", "except",
+	"新增", "添加", "增加", "删除", "删掉", "移除", "去掉", "修改",
+	"变更", "更改", "改写", "调整", "重排", "排序", "更新", "替换",
+	"补充", "合并", "拆分", "重命名", "改动",
+}
+
+func subtaskPatchMessageMeansNoChanges(message string) bool {
+	text := strings.ToLower(strings.TrimSpace(message))
+	if text == "" {
+		return false
+	}
+
+	found := false
+	for _, phrase := range subtaskPatchNoChangePhrases {
+		if strings.Contains(text, phrase) {
+			found = true
+			text = strings.ReplaceAll(text, phrase, " ")
+		}
+	}
+	if !found {
+		return false
+	}
+
+	for _, term := range subtaskPatchChangeTerms {
+		if strings.Contains(text, term) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // performPlanner invokes adviser to create an execution plan for agent tasks

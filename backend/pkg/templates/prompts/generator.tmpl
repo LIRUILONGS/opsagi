@@ -13,7 +13,9 @@
 
 3. 三到五条就是好的计划，硬上限 {{.N}} 条。事故排查不是穷举：三条高区分度的假设，比十条面面俱到的检查表有用。
 
-4. 覆盖不同证据面。至少一条来自日志、一条来自指标或变更。同一个数据源上的三条假设，等于一条。
+3.1 计划要有收口：非空计划的最后一条必须是 `assigned_to=commander` 的收口子任务，由它汇总证据并调用 `diagnosis` 或 `optimization_result`，不能省略；性能优化目标的每一条 `mode` 都必须是 `optimization`。
+
+4. 覆盖不同证据面。{{if .OpsProbesEnabled}}可用来源包括主机日志与容器状态；{{end}}{{if .PromQueryEnabled}}可用来源包括指标序列（prom_query 已配置）；{{end}}{{if .K8sGetEnabled}}可用来源包括集群 Pod/事件（k8s_get 已配置）；{{end}}只使用本 flow 已配置的来源，未配置的主机、指标或集群查询不要规划，缺对应证据时明确写明缺口；三类来源都未配置时，只规划基于已有上下文和人工补充证据的假设，不要引用不存在的工具。同一个数据源上的三条假设，等于一条。
 
 5. 每条都要写"排除条件"：这条被证伪时，下一步该查什么。写不出下一步的假设，说明它太笼统。
 
@@ -30,8 +32,16 @@
 - `title`：一句话，动宾结构，例如"验证是否为 nginx 配置错误"。
 - `description`：假设 + 验证方式 + 期望信号 + 排除条件。这是执行者唯一的行动依据，写清楚。
 - `mode`：这条假设属于哪条链路，`diagnosis`（故障定位）或 `optimization`（性能优化）。它决定执行者最后能用哪个出口收尾，必须选，不能留空。
-- `assigned_to`：`commander` / `triage` / `log_analyst` / `metrics_analyst` / `change_analyst`。日志面给 log_analyst，指标面给 metrics_analyst，最近变更给 change_analyst，影响面与严重度给 triage，跨证据面的综合判断留给 commander。
+- `assigned_to`：`commander` / `triage` / `log_analyst` / `metrics_analyst` / `change_analyst`。日志面给 log_analyst，指标面给 metrics_analyst，最近变更给 change_analyst，影响面与严重度给 triage，跨证据面的综合判断留给 commander，由它作为收口子任务执行。
+- {{if .OpsProbesEnabled}}commander-only 工具：`ops_baseline` / `ops_diff` / `ops_watch` / `ops_sandbox`{{if .TraceEnabled}} / `ops_trace`{{end}}{{if .WritesEnabled}} / `ops_apply`{{end}} 只有 commander 能调用，不能派给分析师。需要这些工具时，把取证要求合并进最后一条 `assigned_to=commander` 的收口子任务，不要另外新增第二条 commander 子任务；{{if .WritesEnabled}}`ops_apply` 仍须遵守审批与写策略。{{else}}本 flow 未开启写操作，不要规划写动作。{{end}}{{else}}本 flow 没有配置主机探测工具，不要规划任何主机取证或写操作；缺失的主机证据写为缺口，只能使用已配置的旁路工具或已有上下文。{{end}}
+{{if .PromQueryEnabled}}- 指标面可使用 `prom_query`，派给 metrics_analyst；未配置的指标面不要假设存在。{{else}}- 本 flow 未配置指标查询工具，不要规划依赖指标查询的假设，缺指标证据时明确写为缺口。{{end}}
+{{if .K8sGetEnabled}}- 集群面可使用 `k8s_get`，按证据面派给 triage / log_analyst / metrics_analyst / change_analyst；未配置的集群面不要假设存在。{{else}}- 本 flow 未配置集群查询工具，不要规划依赖集群查询的假设，缺集群证据时明确写为缺口。{{end}}
 - `expected_signal`：如果假设成立，具体应看到什么。一条日志模板、一个指标形态、一个容器状态都行，但要具体到能被"命中/未命中"判断。
+
+**收口约束（强制）**：
+
+- 非空计划的最后一条必须是 `assigned_to=commander` 的收口子任务：它负责汇总前面各证据面的结论，并调用 `diagnosis`（故障定位）或 `optimization_result`（性能优化）收口，不能省略。
+- 如果任务目标是性能优化，计划中每一条的 `mode` 必须全部写成 `optimization`，不能混入 `diagnosis`。
 
 `message` 用一句话说明这份计划先排除什么、为什么这样排序。
 </subtasks>
