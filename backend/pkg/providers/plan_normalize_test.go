@@ -244,6 +244,26 @@ func TestNormalizeSubtaskPlan_RefinerDoesNotAppendAfterFinishedCommander(t *test
 	assert.Equal(t, 0, countCommanderSubtasks(got))
 }
 
+func TestNormalizeSubtaskPlan_RefinerCapsFollowUpsAfterFinishedCommander(t *testing.T) {
+	plan := []tools.SubtaskInfo{
+		{Title: "a1", Description: "d1", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName},
+		{Title: "a2", Description: "d2", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.MetricsAnalystToolName},
+		{Title: "a3", Description: "d3", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.ChangeAnalystToolName},
+		{Title: "a4", Description: "d4", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.TriageToolName},
+		{Title: "a5", Description: "d5", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName},
+	}
+	completed := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusFinished, AssignedRole: tools.CommanderRoleName},
+		{ID: 2, Status: database.SubtaskStatusFinished, AssignedRole: tools.LogAnalystToolName},
+		{ID: 3, Status: database.SubtaskStatusFailed, AssignedRole: tools.MetricsAnalystToolName},
+	}
+
+	got := normalizeSubtaskPlan(plan, tools.PlanModeDiagnosis, completed)
+
+	require.Len(t, got, TasksNumberLimit-len(completed))
+	assert.Equal(t, []string{"a1", "a2"}, []string{got[0].Title, got[1].Title})
+}
+
 func TestNormalizeSubtaskPlan_AutoReassignedCommanderIsNotAFinishedClosure(t *testing.T) {
 	plan := []tools.SubtaskInfo{
 		{Title: "补充指标证据", Description: "检查指标证据", Mode: tools.PlanModeDiagnosis, AssignedTo: tools.MetricsAnalystToolName},

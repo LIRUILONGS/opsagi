@@ -199,6 +199,11 @@ func normalizeSubtaskPlan(plan []tools.SubtaskInfo, flowType string, completed [
 			followUps = append(followUps, subtask)
 		}
 
+		maxFollowUps := max(TasksNumberLimit-len(completed), 0)
+		if len(followUps) > maxFollowUps {
+			followUps = followUps[:maxFollowUps]
+		}
+
 		return followUps
 	}
 

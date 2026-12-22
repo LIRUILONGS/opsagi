@@ -49,6 +49,13 @@ const maxTaskTitleModelCallBudget = 2 * time.Minute
 
 const maxRefinerModelCallBudget = 2 * time.Minute
 
+const (
+	refinerCompletedResultRuneLimit = 4000
+	refinerCompletedMaxEntries      = 10
+	refinerPreviousTaskResultLimit  = 1500
+	refinerPreviousTaskMaxEntries   = 6
+)
+
 // ErrTaskTitleBudget marks a task-title model call cut by its own wall-clock
 // budget. It deliberately does not wrap context.DeadlineExceeded: the
 // controller treats a deadline as an operator pause, while this internal budget
@@ -535,9 +542,9 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 	refinerContext := map[string]map[string]any{
 		"user": {
 			"Task":              tasksInfo.Task,
-			"Tasks":             tasksInfo.Tasks,
+			"Tasks":             boundRefinerTasks(tasksInfo.Tasks),
 			"PlannedSubtasks":   subtasksInfo.Planned,
-			"CompletedSubtasks": subtasksInfo.Completed,
+			"CompletedSubtasks": boundRefinerCompleted(subtasksInfo.Completed),
 		},
 		"system": {
 			"SubtaskPatchToolName":    tools.SubtaskPatchToolName,
@@ -609,6 +616,65 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 	)
 
 	return subtasks, nil
+}
+
+// boundRefinerCompleted keeps the refiner prompt from growing without bound as
+// subtasks finish. Finished commander conclusions are kept even when the list
+// is trimmed, because they are the evidence the remaining plan is judged
+// against; the rest of the quota goes to the most recent findings. Each result
+// is clipped so one long finding cannot crowd out the others or push the
+// refinement model call past its wall-clock budget.
+func boundRefinerCompleted(completed []database.Subtask) []database.Subtask {
+	if len(completed) == 0 {
+		return nil
+	}
+
+	selected := make([]bool, len(completed))
+	kept := 0
+	if len(completed) > refinerCompletedMaxEntries {
+		for i := len(completed) - 1; i >= 0 && kept < refinerCompletedMaxEntries; i-- {
+			if strings.EqualFold(strings.TrimSpace(completed[i].AssignedRole), tools.CommanderRoleName) {
+				selected[i] = true
+				kept++
+			}
+		}
+		for i := len(completed) - 1; i >= 0 && kept < refinerCompletedMaxEntries; i-- {
+			if !selected[i] {
+				selected[i] = true
+				kept++
+			}
+		}
+	}
+
+	bounded := make([]database.Subtask, 0, len(completed))
+	for i, subtask := range completed {
+		if len(completed) > refinerCompletedMaxEntries && !selected[i] {
+			continue
+		}
+		subtask.Result = truncateRunes(subtask.Result, refinerCompletedResultRuneLimit)
+		bounded = append(bounded, subtask)
+	}
+
+	return bounded
+}
+
+// boundRefinerTasks clips earlier task results in the same flow for the same
+// reason as boundRefinerCompleted.
+func boundRefinerTasks(tasks []database.Task) []database.Task {
+	if len(tasks) == 0 {
+		return nil
+	}
+	if len(tasks) > refinerPreviousTaskMaxEntries {
+		tasks = tasks[len(tasks)-refinerPreviousTaskMaxEntries:]
+	}
+
+	bounded := make([]database.Task, 0, len(tasks))
+	for _, task := range tasks {
+		task.Result = truncateRunes(task.Result, refinerPreviousTaskResultLimit)
+		bounded = append(bounded, task)
+	}
+
+	return bounded
 }
 
 func (fp *flowProvider) GetTaskResult(ctx context.Context, taskID int64) (*tools.TaskResult, error) {
