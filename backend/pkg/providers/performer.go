@@ -135,6 +135,7 @@ func (fp *flowProvider) performAgentChain(
 	var (
 		wantToStop        bool
 		nudged            bool
+		timeNudged        bool
 		detector          = &repeatingDetector{}
 		summarizerHandler = fp.GetSummarizeResultHandler(taskID, subtaskID)
 	)
@@ -564,6 +565,24 @@ func (fp *flowProvider) performAgentChain(
 			}).Info("tool budget spent, asking the agent to conclude")
 		}
 
+		if !forcedConclusion && !timeNudged {
+			elapsed := time.Since(chainStarted)
+			if advice, ok := timeBudgetNudge(elapsed, chainBudget, executor.GetBarrierToolNames()); ok {
+				timeNudged = true
+
+				chain = append(chain, llms.TextParts(llms.ChatMessageTypeHuman, advice))
+				if err := fp.updateMsgChain(ctx, optAgentType, chainID, chain, rollLastUpdateTime()); err != nil {
+					obs.LogErrorOrCancel(logger, err, "failed to update msg chain")
+					return err
+				}
+
+				logger.WithFields(logrus.Fields{
+					"elapsed_sec": int(elapsed.Seconds()),
+					"budget_sec":  int(chainBudget.Seconds()),
+				}).Info("time budget mostly spent, asking the agent to conclude")
+			}
+		}
+
 		if summarizer != nil {
 			// it returns the same chain state if error occurs
 			chain, err = summarizer.SummarizeChain(ctx, summarizerHandler, chain, fp.tcIDTemplate)
@@ -653,6 +672,25 @@ func budgetNudge(iteration, adviceAfter, maxCallsLimit int) (string, bool) {
 	return fmt.Sprintf(
 		"本次任务已用掉 %d/%d 次工具调用预算。停止扩大取证范围：用已有证据给出结论并调用你的收尾工具。确实缺最关键的一条证据时，只补那一条。",
 		iteration, maxCallsLimit,
+	), true
+}
+
+// timeBudgetNudge asks for a conclusion once most of the wall-clock budget is
+// gone. A commander whose model calls are slow can spend its whole budget in a
+// dozen iterations, long before the turn-count advice fires; without this it is
+// narrowed to exit tools with no prior warning and no room left to conclude.
+func timeBudgetNudge(elapsed, budget time.Duration, exitTools []string) (string, bool) {
+	if budget <= 0 || elapsed <= 0 || elapsed*5 < budget*3 {
+		return "", false
+	}
+	action := "用已有证据给出结论"
+	if len(exitTools) > 0 {
+		action = fmt.Sprintf("用已有证据给出结论并调用收尾工具 %s", strings.Join(exitTools, "、"))
+	}
+
+	return fmt.Sprintf(
+		"本次任务已用掉 %d/%d 秒时间预算。停止扩大取证范围：%s；确实缺最关键的一条证据时，只补那一条。",
+		int(elapsed.Seconds()), int(budget.Seconds()), action,
 	), true
 }
 

@@ -610,6 +610,40 @@ func TestFlowProvider_budgetNudge_LeavesRoomToConclude(t *testing.T) {
 	}
 }
 
+func TestFlowProvider_timeBudgetNudge_FiresBeforeTheHardLimit(t *testing.T) {
+	tenMinutes := 10 * time.Minute
+	tests := []struct {
+		name        string
+		elapsed     time.Duration
+		budget      time.Duration
+		exitTools   []string
+		wantMessage bool
+	}{
+		{name: "early in the budget", elapsed: 3 * time.Minute, budget: tenMinutes},
+		{name: "just before three fifths", elapsed: 6*time.Minute - time.Second, budget: tenMinutes},
+		{name: "at three fifths", elapsed: 6 * time.Minute, budget: tenMinutes, wantMessage: true},
+		{name: "late in the budget", elapsed: 9 * time.Minute, budget: tenMinutes, wantMessage: true},
+		{name: "zero elapsed", elapsed: 0, budget: tenMinutes},
+		{name: "zero budget", elapsed: time.Minute, budget: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			message, ok := timeBudgetNudge(tt.elapsed, tt.budget, tt.exitTools)
+
+			assert.Equal(t, tt.wantMessage, ok)
+			if !tt.wantMessage {
+				assert.Empty(t, message)
+				return
+			}
+
+			assert.Contains(t, message, "时间预算")
+			assert.Contains(t, message, "停止扩大取证范围")
+			assert.Contains(t, message, fmt.Sprintf("%d/%d 秒", int(tt.elapsed.Seconds()), int(tt.budget.Seconds())))
+		})
+	}
+}
+
 // The reflector and the adviser send no tools; the agent the reflector answers for keeps its own.
 
 // performerFailingProvider fails every call; with cancel set it cancels the chain first, the way a stopped flow does.

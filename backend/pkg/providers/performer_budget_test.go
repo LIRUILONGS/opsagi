@@ -167,6 +167,46 @@ func TestPerformer_AnalystFindingBarrierForcesConclusionAfterWallClockBudget(t *
 	})
 }
 
+func TestPerformer_SlowChainIsNudgedToConcludeBeforeTheWallClockBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		prv := &performerTimedProvider{
+			Provider: mock.NewProvider(provider.ProviderOpenAI, "openai", "gpt-5.6-sol"),
+			delay:    maxLimitedAgentChainDuration * 3 / 5,
+		}
+		fp := newFlowProvider()
+		fp.db = &performerChainQuerier{}
+		fp.Provider = prv
+
+		executor := &performerBudgetExecutor{
+			toolNames:    []string{tools.OpsExecToolName, tools.ChangeFindingToolName},
+			barrierNames: []string{tools.ChangeFindingToolName},
+		}
+
+		err := fp.performAgentChain(
+			context.Background(),
+			pconfig.OptionsTypeAnalyst,
+			42,
+			nil, nil,
+			[]llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "diagnose the failing workload")},
+			executor,
+			nil,
+		)
+		require.NoError(t, err)
+
+		require.Equal(t, 2, prv.calls)
+		assert.Equal(t, []string{tools.OpsExecToolName, tools.ChangeFindingToolName}, prv.offeredTools[1],
+			"the nudge must land before the chain is narrowed to exit tools")
+		assert.True(t, performerChainContainsText(
+			prv.offeredChains[1],
+			fmt.Sprintf("%d/%d 秒时间预算",
+				int((maxLimitedAgentChainDuration*3/5).Seconds()),
+				int(maxLimitedAgentChainDuration.Seconds())),
+		))
+		assert.True(t, performerChainContainsText(prv.offeredChains[1], "停止扩大取证范围"))
+		assert.Equal(t, []string{tools.OpsExecToolName, tools.ChangeFindingToolName}, executor.executed)
+	})
+}
+
 func performerChainContainsText(chain []llms.MessageContent, want string) bool {
 	for _, message := range chain {
 		for _, part := range message.Parts {
