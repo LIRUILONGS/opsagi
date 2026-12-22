@@ -839,6 +839,9 @@ func (fp *flowProvider) PrepareAgentChain(ctx context.Context, taskID, subtaskID
 			"ExecutionContext":       executionContext,
 			"Lang":                   fp.language,
 		})
+		if err == nil {
+			systemAgentTmpl += currentTimeBlock()
+		}
 	} else {
 		systemAgentTmpl, err = fp.renderAnalystSubtaskPrompt(role, subtask, executionContext)
 	}

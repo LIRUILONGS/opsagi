@@ -362,6 +362,7 @@ func TestAIOps_Evidence_RefusesPlaceholderTimestamps(t *testing.T) {
 		err := diagnosis.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "占位时间")
+		assert.Contains(t, err.Error(), "当前采集时间")
 		assert.Contains(t, err.Error(), "只改这一条")
 	}
 }

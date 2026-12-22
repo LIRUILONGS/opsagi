@@ -97,6 +97,7 @@ func TestProviders_RenderAnalystSubtaskPrompt_CarriesTheEngagement(t *testing.T)
 	assert.Contains(t, prompt, "Inspect the checkout service")
 	assert.Contains(t, prompt, "unique-description-needle")
 	assert.Contains(t, prompt, "unique-context-needle")
+	assert.Contains(t, prompt, "<current_time>", "analysts need a real clock reference for evidence timestamps")
 	assert.Contains(t, prompt, "日志分析员", "an analyst subtask must not start from the commander prompt")
 }
 

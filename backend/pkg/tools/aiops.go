@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"opsagi/pkg/opsremote"
 )
@@ -775,7 +776,7 @@ func validateEvidence(evidence []EvidenceItem, want int) error {
 			return fmt.Errorf("evidence[%d].timestamp 为空：写证据对应的时刻，与告警时间对齐；只改这一条，同一次调用里的其余字段原样保留", i)
 		}
 		if isPlaceholderEvidenceTimestamp(item.Timestamp) {
-			return fmt.Errorf("evidence[%d].timestamp=%q 是零值或模板占位时间：请写工具实际返回或与告警对齐的证据时刻；无法精确到秒时写 HH:MM:SS 或采集时间窗，不要编造 1970/0001/2025-01-01 占位时间。只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Timestamp))
+			return fmt.Errorf("evidence[%d].timestamp=%q 是零值或模板占位时间：请写工具实际返回或与告警对齐的证据时刻；无法精确到秒时写 HH:MM:SS、采集时间窗或当前采集时间（%s），不要编造 1970/0001/2025-01-01 占位时间。只改这一条，同一次调用里的其余字段原样保留", i, quoteField(item.Timestamp), time.Now().Format("2006-01-02 15:04:05"))
 		}
 		if strings.TrimSpace(item.Excerpt) == "" {
 			return fmt.Errorf("evidence[%d].excerpt 为空：贴工具返回的原文片段，不要转述；只改这一条，同一次调用里的其余字段原样保留", i)

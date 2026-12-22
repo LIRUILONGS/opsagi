@@ -71,6 +71,14 @@ func normalizeSubtaskRole(ctx context.Context, role string) (string, error) {
 	return canonical, nil
 }
 
+// currentTimeBlock gives every analyst and commander the wall-clock reference
+// the finding validators expect. Without it models fill evidence timestamps
+// with a template placeholder such as 2025-01-01, and the tool-call fixer has
+// no real time to substitute.
+func currentTimeBlock() string {
+	return "\n\n<current_time>\n" + getCurrentTime() + "\n</current_time>"
+}
+
 // renderAnalystSubtaskPrompt renders the specialist prompt for a directly
 // assigned subtask and appends the engagement context the analyst cannot
 // discover on its own.
@@ -89,6 +97,7 @@ func (fp *flowProvider) renderAnalystSubtaskPrompt(
 		return "", err
 	}
 
+	tmpl += currentTimeBlock()
 	tmpl += fmt.Sprintf("\n\n<subtask>\n%s\n\n%s\n</subtask>", subtask.Title, subtask.Description)
 	if strings.TrimSpace(executionContext) != "" {
 		tmpl += "\n\n<context>\n" + executionContext + "\n</context>"
@@ -155,6 +164,7 @@ func (fp *flowProvider) getAnalystHandler(
 			return "", fmt.Errorf("failed to render %s prompt: %w", role, err)
 		}
 
+		systemTmpl += currentTimeBlock()
 		if executionContext != "" {
 			systemTmpl = systemTmpl + "\n\n<context>\n" + executionContext + "\n</context>\n"
 		}
