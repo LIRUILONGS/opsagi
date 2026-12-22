@@ -404,7 +404,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 	result, err := applySubtaskOperations(plannedSubtasks, subtaskPatch, logger)
 	if err != nil {
 		logger.WithError(err).Error("failed to apply subtask operations")
-		return nil, fmt.Errorf("failed to apply subtask operations: %w", err)
+		return nil, fmt.Errorf("%w: failed to apply subtask operations: %w", ErrAgentModelCall, err)
 	}
 
 	logger.WithFields(logrus.Fields{

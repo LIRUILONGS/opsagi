@@ -602,10 +602,7 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 	subtasks, err := fp.performSubtasksRefiner(refineCtx, taskID, subtasksInfo.Planned, systemRefinerTmpl, refinerTmpl, tasksInfo.Task.Input)
 	refineErr := refineCtx.Err()
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(refineErr, context.DeadlineExceeded) {
-			return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to perform subtasks refiner",
-				fmt.Errorf("%w: refiner exceeded its %s wall-clock budget: %v", ErrAgentModelCall, maxRefinerModelCallBudget, err))
-		}
+		err = markRefinerBudgetFailure(ctx, refineErr, err)
 		return nil, wrapErrorEndEvaluatorSpan(ctx, refinerEvaluator, "failed to perform subtasks refiner", err)
 	}
 	subtasks = fp.normalizePlan(ctx, subtasks, subtasksInfo.Completed)
@@ -616,6 +613,23 @@ func (fp *flowProvider) RefineSubtasks(ctx context.Context, taskID int64) ([]too
 	)
 
 	return subtasks, nil
+}
+
+// markRefinerBudgetFailure marks a refiner failure caused by its own private
+// wall-clock deadline as an optional model failure. The inner call context can
+// expire a moment before refineCtx.Err() becomes visible, so a bare
+// DeadlineExceeded in err must count as well. The caller's own cancellation or
+// deadline is never reclassified.
+func markRefinerBudgetFailure(ctx context.Context, refineErr, err error) error {
+	if err == nil || ctx.Err() != nil || errors.Is(err, ErrAgentModelCall) {
+		return err
+	}
+	if errors.Is(refineErr, context.DeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrAgentModelCallBudget) {
+		return fmt.Errorf("%w: refiner exceeded its %s wall-clock budget: %v", ErrAgentModelCall, maxRefinerModelCallBudget, err)
+	}
+	return err
 }
 
 // boundRefinerCompleted keeps the refiner prompt from growing without bound as
