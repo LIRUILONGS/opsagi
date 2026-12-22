@@ -22,8 +22,9 @@ func TestFlowWorker_failAutonomousFlow_ClosesTaskAndOpenSubtasks(t *testing.T) {
 			5: {{ID: 11, Status: database.SubtaskStatusRunning}},
 		},
 	}
+	executor := &callerFakeExecutor{}
 	fw := &flowWorker{
-		flowCtx: &FlowContext{DB: q, FlowID: 9, EffectiveMode: "autonomous", Publisher: &cascadeFakePublisher{}},
+		flowCtx: &FlowContext{DB: q, FlowID: 9, EffectiveMode: "autonomous", Publisher: &cascadeFakePublisher{}, Executor: executor},
 		logger:  logrus.WithField("flow_id", 9),
 	}
 
@@ -37,6 +38,7 @@ func TestFlowWorker_failAutonomousFlow_ClosesTaskAndOpenSubtasks(t *testing.T) {
 	assert.Equal(t, database.SubtaskStatusFailed, q.subtaskStatus[0].Status)
 	require.NotEmpty(t, q.flowStatus)
 	assert.Equal(t, database.FlowStatusFailed, q.flowStatus[len(q.flowStatus)-1].Status)
+	assert.True(t, executor.released, "a failed autonomous flow must release its terminal container")
 }
 
 func TestFlowWorker_failAutonomousFlow_LeavesHITLWaiting(t *testing.T) {
@@ -68,8 +70,9 @@ func TestFlowWorker_finalizeAutonomousStop_ClosesEveryOpenTask(t *testing.T) {
 			5: {{ID: 11, Status: database.SubtaskStatusRunning}},
 		},
 	}
+	executor := &callerFakeExecutor{}
 	fw := &flowWorker{
-		flowCtx: &FlowContext{DB: q, FlowID: 9, EffectiveMode: "autonomous", Publisher: &cascadeFakePublisher{}},
+		flowCtx: &FlowContext{DB: q, FlowID: 9, EffectiveMode: "autonomous", Publisher: &cascadeFakePublisher{}, Executor: executor},
 		logger:  logrus.WithField("flow_id", 9),
 	}
 
@@ -83,4 +86,5 @@ func TestFlowWorker_finalizeAutonomousStop_ClosesEveryOpenTask(t *testing.T) {
 	assert.Equal(t, database.SubtaskStatusFailed, q.subtaskStatus[0].Status)
 	require.NotEmpty(t, q.flowStatus)
 	assert.Equal(t, database.FlowStatusFailed, q.flowStatus[len(q.flowStatus)-1].Status)
+	assert.True(t, executor.released, "a stopped autonomous flow must release its terminal container")
 }

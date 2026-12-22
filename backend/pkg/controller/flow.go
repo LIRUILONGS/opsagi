@@ -1065,6 +1065,8 @@ func (fw *flowWorker) failAutonomousFlow(ctx context.Context, taskID int64, reas
 		fw.logger.WithError(err).Error("failed to fail an autonomous flow after a run error")
 	}
 
+	fw.releaseAutonomousResources(writeCtx)
+
 	return true
 }
 
@@ -1096,6 +1098,21 @@ func (fw *flowWorker) finalizeAutonomousStop(ctx context.Context) {
 
 	if err := fw.SetStatus(writeCtx, database.FlowStatusFailed); err != nil {
 		fw.logger.WithError(err).Error("failed to fail an autonomous flow stopped by the operator")
+	}
+
+	fw.releaseAutonomousResources(writeCtx)
+}
+
+// releaseAutonomousResources removes the flow sandbox once an autonomous flow
+// reaches a terminal failed state. Nobody will call FinishFlow for a failed
+// flow, so without this its terminal container stays behind after every failed
+// task or operator stop.
+func (fw *flowWorker) releaseAutonomousResources(ctx context.Context) {
+	if fw.flowCtx == nil || fw.flowCtx.Executor == nil {
+		return
+	}
+	if err := fw.flowCtx.Executor.Release(ctx); err != nil {
+		fw.logger.WithError(err).Warn("failed to release flow resources after an autonomous failure")
 	}
 }
 
