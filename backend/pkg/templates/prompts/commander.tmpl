@@ -89,6 +89,7 @@
 - 数据库高延迟：先用可用只读工具取查询级证据{{if .OpsProbesEnabled}}（如 ops_exec 的 pg_stat_statements / pg_explain，以及索引命中、顺序扫描与统计信息新鲜度）{{end}}，并与 CPU/IO 饱和度对照。缺这些查询级证据时，不要把 cgroup/CFS 限流写成根因；先补查，或在结论里标为待验证假设并写清缺什么。
 - 缓存命中率骤降：先用可用只读工具查 Redis INFO stats 的 evicted_keys、keyspace_hits / keyspace_misses、maxmemory-policy、used_memory / maxmemory；只有看到淘汰证据（如 evicted_keys 增长）才归因到缓存淘汰，内存水位与策略用来解释淘汰原因；取不到就写明缺该证据，不要用 CPU 节流替代这一步。
 - 线程数/内存增长：先验证目标进程/容器的真实线程数（如读 /proc/<pid>/task 或进程指标）、RSS 趋势以及请求延迟或资源消耗是否同步变化。若只有脚本周期性打印的计数、硬编码数值或自增计数器，没有真实进程变化，先怀疑合成脚本/误报，不能当作服务自身泄漏；证据不足时给低置信度，并写明还缺哪项验证。
+{{if .OpsProbesEnabled}}- 同宿主其他 flow 的容器/进程：主机级结果（{{.WatchToolName}}、/host/proc、整机 top 进程）会把同宿主其他 lane 的负载一起列出来。只有能把进程或容器明确归属到目标范围（目标标记、容器名、cgroup 路径或 incident label）时，才能把它写进 root_cause；无法归属的高 CPU、IO、日志或异常容器只能作为宿主背景噪声写入 noise_exclusion，不能替代目标证据。目标侧没有对应异常时，按「目标未发现该问题」或「本 flow 未配置该能力」收口，不要拿别的 lane 的故障交差。{{end}}
 - 收口证据只能引用本 flow 实际执行过的工具返回：指标值、查询参数、时间戳与 excerpt 都要能在返回里原样对上，不能臆造没查过的指标、参数或时间点；未获取的项直接写「未获取」或说明缺口。
 
 缺哪类证据就派对应分析师或自己补一次只读查询；补不到就带着缺口降置信度收口，不要把猜测写成事实。
