@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"opsagi/pkg/database/knowledge/limits"
@@ -471,6 +472,20 @@ func matchPlanHintBlock(block string, l planLabels) (string, string, bool) {
 	}
 
 	return "", "", false
+}
+
+// ExpectedSignalHint recovers the expected-signal hint PlanDescription appends
+// to a persisted description. Callers that do not know the engagement language
+// still get the signal back: both label sets are recognised, and the hint block
+// is only matched at the tail so prose mentioning the label is left alone.
+func ExpectedSignalHint(description string) string {
+	for _, l := range []planLabels{chinesePlanLabels, englishPlanLabels} {
+		if _, signal, _ := splitTrailingPlanHints(description, l); signal != "" {
+			return signal
+		}
+	}
+
+	return ""
 }
 
 // AnalystQuestion is the payload of every delegation: the commander says what
@@ -1213,7 +1228,9 @@ func (o *SubtaskOperations) UnmarshalJSON(data []byte) error {
 
 // coerceSubtaskOperationIDs turns a quoted decimal id into the JSON number the
 // schema declares. It touches nothing else: a non-numeric string, a float, a
-// null or an already numeric id is left exactly as the model sent it.
+// null or an already numeric id is left exactly as the model sent it. A list
+// packed into one quoted id ("918440,918439") is split into one operation per
+// id for remove/modify; other operations keep the first valid id.
 func coerceSubtaskOperationIDs(data []byte) ([]byte, bool) {
 	var raw []map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -1221,39 +1238,109 @@ func coerceSubtaskOperationIDs(data []byte) ([]byte, bool) {
 	}
 
 	changed := false
+	out := make([]map[string]json.RawMessage, 0, len(raw))
 	for _, item := range raw {
-		for _, key := range []string{"id", "after_id"} {
-			value, ok := item[key]
-			if !ok {
-				continue
-			}
-			var text string
-			if err := json.Unmarshal(value, &text); err != nil {
-				continue
-			}
-			text = strings.TrimSpace(text)
-			text = strings.Trim(text, "'\"")
-			text = strings.TrimSpace(text)
-			text = strings.TrimRight(text, ",，")
-			text = strings.TrimSpace(text)
-			number, err := strconv.ParseInt(text, 10, 64)
-			if err != nil {
-				continue
-			}
-			item[key] = json.RawMessage(strconv.FormatInt(number, 10))
+		updated := item
+		if afterID, ok := coerceSubtaskSingleID(item["after_id"]); ok {
+			updated = cloneSubtaskOperationRaw(item)
+			updated["after_id"] = json.RawMessage(strconv.FormatInt(afterID, 10))
 			changed = true
 		}
+
+		ids, idChanged := coerceSubtaskIDList(updated["id"])
+		if !idChanged {
+			out = append(out, updated)
+			continue
+		}
+		changed = true
+		if len(ids) > 1 && fanOutSubtaskOperationIDs(updated) {
+			for _, id := range ids {
+				clone := cloneSubtaskOperationRaw(updated)
+				clone["id"] = json.RawMessage(strconv.FormatInt(id, 10))
+				out = append(out, clone)
+			}
+			continue
+		}
+		updated = cloneSubtaskOperationRaw(updated)
+		updated["id"] = json.RawMessage(strconv.FormatInt(ids[0], 10))
+		out = append(out, updated)
 	}
 	if !changed {
 		return data, false
 	}
 
-	coerced, err := json.Marshal(raw)
+	coerced, err := json.Marshal(out)
 	if err != nil {
 		return data, false
 	}
 
 	return coerced, true
+}
+
+func cloneSubtaskOperationRaw(item map[string]json.RawMessage) map[string]json.RawMessage {
+	clone := make(map[string]json.RawMessage, len(item))
+	for key, value := range item {
+		clone[key] = value
+	}
+
+	return clone
+}
+
+// fanOutSubtaskOperationIDs reports whether one operation naming several ids
+// can be applied once per id. remove and modify each target one subtask, and
+// the model sometimes packs several targets into a single id field.
+func fanOutSubtaskOperationIDs(item map[string]json.RawMessage) bool {
+	var op string
+	if err := json.Unmarshal(item["op"], &op); err != nil {
+		return false
+	}
+	op = strings.TrimSpace(op)
+
+	return op == string(SubtaskOpRemove) || op == string(SubtaskOpModify)
+}
+
+func coerceSubtaskSingleID(value json.RawMessage) (int64, bool) {
+	ids, ok := coerceSubtaskIDList(value)
+	if !ok || len(ids) != 1 {
+		return 0, false
+	}
+
+	return ids[0], true
+}
+
+func coerceSubtaskIDList(value json.RawMessage) ([]int64, bool) {
+	if len(value) == 0 {
+		return nil, false
+	}
+	var text string
+	if err := json.Unmarshal(value, &text); err != nil {
+		return nil, false
+	}
+	parts := strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case ',', '，', '、', ';', '；', '|':
+			return true
+		default:
+			return unicode.IsSpace(r)
+		}
+	})
+	ids := make([]int64, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(strings.Trim(part, "'\""))
+		if part == "" {
+			continue
+		}
+		number, err := strconv.ParseInt(part, 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		ids = append(ids, number)
+	}
+	if len(ids) == 0 {
+		return nil, false
+	}
+
+	return ids, true
 }
 
 // repairSubtaskInfoText fixes a second encoding layer that is valid JSON but

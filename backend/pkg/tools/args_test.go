@@ -445,6 +445,27 @@ func TestArgs_SubtaskOperations_AcceptsADoubleEncodedList(t *testing.T) {
 			want: SubtaskPatch{Operations: SubtaskOperations{{Op: SubtaskOpReorder, ID: &seven, AfterID: &eight}}, Message: "move it"},
 		},
 		{
+			name: "a modify whose quoted id lists two subtasks is fanned out",
+			args: `{"operations":[{"op":"modify","id":"7,8","title":"tighten the check"}],"message":"fix them"}`,
+			want: SubtaskPatch{Operations: SubtaskOperations{
+				{Op: SubtaskOpModify, ID: &seven, Title: "tighten the check"},
+				{Op: SubtaskOpModify, ID: &eight, Title: "tighten the check"},
+			}, Message: "fix them"},
+		},
+		{
+			name: "a remove with full-width comma ids is fanned out",
+			args: `{"operations":[{"op":"remove","id":"7，8"}],"message":"drop both"}`,
+			want: SubtaskPatch{Operations: SubtaskOperations{
+				{Op: SubtaskOpRemove, ID: &seven},
+				{Op: SubtaskOpRemove, ID: &eight},
+			}, Message: "drop both"},
+		},
+		{
+			name: "a reorder whose quoted id lists two subtasks keeps the first target",
+			args: `{"operations":[{"op":"reorder","id":"7,8","after_id":"8"}],"message":"move it"}`,
+			want: SubtaskPatch{Operations: SubtaskOperations{{Op: SubtaskOpReorder, ID: &seven, AfterID: &eight}}, Message: "move it"},
+		},
+		{
 			name: "an empty array",
 			args: `{"operations":[],"message":"nothing to change"}`,
 			want: SubtaskPatch{Operations: SubtaskOperations{}, Message: "nothing to change"},
@@ -1863,5 +1884,27 @@ func TestArgs_SubtaskList_FillsMissingModesFromTheFlowType(t *testing.T) {
 	empty.FillMissingModes(PlanModeOptimization)
 	if empty.Subtasks[0].Mode != PlanModeOptimization {
 		t.Fatalf("mode = %q, want the flow type", empty.Subtasks[0].Mode)
+	}
+}
+
+func TestArgs_ExpectedSignalHint_RecoversPersistedHint(t *testing.T) {
+	tests := []struct {
+		name        string
+		description string
+		want        string
+	}{
+		{name: "chinese hint", description: "检查连接\n\n期望信号：连接被拒绝", want: "连接被拒绝"},
+		{name: "english hint", description: "Check connections\n\nExpected signal: connection refused", want: "connection refused"},
+		{name: "hint only", description: "期望信号：CPU 回落", want: "CPU 回落"},
+		{name: "no hint", description: "检查连接，确认期望信号是否出现", want: ""},
+		{name: "hint followed by trailing prose is not a trailing hint", description: "说明\n\n期望信号：x\n\n补充说明", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ExpectedSignalHint(tt.description); got != tt.want {
+				t.Fatalf("ExpectedSignalHint(%q) = %q, want %q", tt.description, got, tt.want)
+			}
+		})
 	}
 }

@@ -99,8 +99,20 @@ func applySubtaskOperations(
 				opLogger.WithField("new_title", op.Title).Debug("updated subtask title")
 			}
 			if op.Description != "" {
+				previousDescription := result[idx].Description
 				result[idx].Description = op.Description
 				opLogger.WithField("new_description_len", len(op.Description)).Debug("updated subtask description")
+
+				if op.ExpectedSignal == "" {
+					signal := tools.ExpectedSignalHint(op.Description)
+					if signal == "" && result[idx].ExpectedSignal == "" {
+						signal = tools.ExpectedSignalHint(previousDescription)
+					}
+					if signal != "" {
+						result[idx].ExpectedSignal = signal
+						opLogger.Debug("preserved expected signal after description modify")
+					}
+				}
 			}
 			if op.Mode != "" {
 				result[idx].Mode = op.Mode

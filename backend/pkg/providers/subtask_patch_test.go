@@ -104,6 +104,52 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			want:    []tools.SubtaskInfoPatch{subtaskPatchInfo(1, "Task 1", "New Description")},
 		},
 		{
+			name: "a modify that rewrites the description keeps the expected signal",
+			planned: []database.Subtask{{
+				ID: 1, Title: "Task 1",
+				Description: "Description 1\n\n期望信号：连接被拒绝",
+				PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+			}},
+			ops: []tools.SubtaskOperation{{Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Description: "New Description"}},
+			want: []tools.SubtaskInfoPatch{{ID: 1, SubtaskInfo: tools.SubtaskInfo{
+				Title: "Task 1", Description: "New Description", Mode: tools.PlanModeDiagnosis,
+				AssignedTo: tools.LogAnalystToolName, ExpectedSignal: "连接被拒绝",
+			}}},
+		},
+		{
+			name: "a modify that carries a new signal hint in the description uses it",
+			planned: []database.Subtask{{
+				ID: 1, Title: "Task 1",
+				Description: "Description 1\n\n期望信号：旧信号",
+				PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+			}},
+			ops: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(1),
+				Description: "New Description\n\n期望信号：CPU 使用率回落",
+			}},
+			want: []tools.SubtaskInfoPatch{{ID: 1, SubtaskInfo: tools.SubtaskInfo{
+				Title: "Task 1", Description: "New Description\n\n期望信号：CPU 使用率回落",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				ExpectedSignal: "CPU 使用率回落",
+			}}},
+		},
+		{
+			name: "an explicit expected signal wins over the old description hint",
+			planned: []database.Subtask{{
+				ID: 1, Title: "Task 1",
+				Description: "Description 1\n\nExpected signal: old signal",
+				PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+			}},
+			ops: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(1),
+				Description: "New Description", ExpectedSignal: "new signal",
+			}},
+			want: []tools.SubtaskInfoPatch{{ID: 1, SubtaskInfo: tools.SubtaskInfo{
+				Title: "Task 1", Description: "New Description", Mode: tools.PlanModeDiagnosis,
+				AssignedTo: tools.LogAnalystToolName, ExpectedSignal: "new signal",
+			}}},
+		},
+		{
 			name:    "a modify with both replaces both",
 			planned: subtaskPatchPlan(1),
 			ops: []tools.SubtaskOperation{
