@@ -3,6 +3,7 @@ package providers
 import (
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"opsagi/pkg/database"
@@ -64,6 +65,20 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			planned: subtaskPatchPlan(1, 2, 3),
 			ops:     []tools.SubtaskOperation{},
 			want:    []tools.SubtaskInfoPatch{subtaskPatchKept(1), subtaskPatchKept(2), subtaskPatchKept(3)},
+		},
+		{
+			name: "an untouched subtask recovers its persisted expected signal",
+			planned: []database.Subtask{{
+				ID: 1, Title: "Task 1",
+				Description: "Description 1\n\nExpected signal: connection refused\n\nSuggested owner: log_analyst",
+				PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+			}},
+			ops: []tools.SubtaskOperation{},
+			want: []tools.SubtaskInfoPatch{{ID: 1, SubtaskInfo: tools.SubtaskInfo{
+				Title: "Task 1", Description: "Description 1",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				ExpectedSignal: "connection refused",
+			}}},
 		},
 		{
 			name:    "a removal drops the subtask",
@@ -359,6 +374,31 @@ func TestSubtaskPatch_ApplySubtaskOperations_ProducesThePlanThePatchDescribes(t 
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestSubtaskPatch_DescriptionOnlyModifyKeepsSignalWithoutDuplicatingHint(t *testing.T) {
+	planned := []database.Subtask{{
+		ID: 1, Title: "Task 1",
+		Description: "Old body\n\nExpected signal: connection refused\n\nSuggested owner: log_analyst",
+		PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+	}}
+	got, err := applySubtaskOperations(planned, tools.SubtaskPatch{
+		Operations: []tools.SubtaskOperation{{
+			Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Description: "New body",
+		}},
+		Message: "narrow the check",
+	}, subtaskPatchLogger())
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "New body", got[0].Description)
+	assert.Equal(t, "connection refused", got[0].ExpectedSignal)
+
+	persisted := got[0].PlanDescription("English")
+	assert.Equal(t, 1, strings.Count(persisted, "Expected signal:"))
+	assert.Equal(t, 1, strings.Count(persisted, "Suggested owner:"))
+	assert.Contains(t, persisted, "New body")
+	assert.Contains(t, persisted, "connection refused")
 }
 
 // One bad operation must not throw away a whole refinement.

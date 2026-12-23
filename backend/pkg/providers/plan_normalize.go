@@ -83,9 +83,13 @@ func commanderClosingSubtask(mode string, emptyPlan bool) tools.SubtaskInfo {
 }
 
 func mergeCommanderRequirements(closing tools.SubtaskInfo, earlier []tools.SubtaskInfo) tools.SubtaskInfo {
+	rawClosingDescription := strings.TrimSpace(closing.Description)
 	closing.Title = strings.TrimSpace(closing.Title)
-	closing.Description = strings.TrimSpace(closing.Description)
+	closing.Description = strings.TrimSpace(stripTrailingPlanHints(rawClosingDescription))
 	closing.ExpectedSignal = strings.TrimSpace(closing.ExpectedSignal)
+	if closing.ExpectedSignal == "" {
+		closing.ExpectedSignal = tools.ExpectedSignalHint(rawClosingDescription)
+	}
 
 	if closing.Title == "" {
 		for _, subtask := range earlier {
@@ -129,7 +133,12 @@ func mergeCommanderRequirements(closing tools.SubtaskInfo, earlier []tools.Subta
 
 	for _, subtask := range earlier {
 		title := strings.TrimSpace(subtask.Title)
-		description := strings.TrimSpace(subtask.Description)
+		rawDescription := strings.TrimSpace(subtask.Description)
+		description := strings.TrimSpace(stripTrailingPlanHints(rawDescription))
+		signal := strings.TrimSpace(subtask.ExpectedSignal)
+		if signal == "" {
+			signal = tools.ExpectedSignalHint(rawDescription)
+		}
 		if description == "" {
 			if title != "" && title != closing.Title {
 				addDescription("早期 commander 子任务「" + title + "」的取证要求")
@@ -142,12 +151,42 @@ func mergeCommanderRequirements(closing tools.SubtaskInfo, earlier []tools.Subta
 			seenDescriptions[description] = struct{}{}
 			descriptions = append(descriptions, requirement)
 		}
-		addSignal(subtask.ExpectedSignal)
+		addSignal(signal)
 	}
 
 	closing.Description = strings.Join(descriptions, "\n\n")
 	closing.ExpectedSignal = strings.Join(signals, "\n")
 	return closing
+}
+
+func stripTrailingPlanHints(description string) string {
+	body := strings.TrimRight(description, " \t\r\n")
+	for {
+		idx := strings.LastIndex(body, "\n\n")
+		block := body
+		if idx >= 0 {
+			block = strings.TrimSpace(body[idx+2:])
+		}
+		if !isPlanHintBlock(block) {
+			return body
+		}
+		if idx < 0 {
+			return ""
+		}
+		body = strings.TrimRight(body[:idx], " \t\r\n")
+	}
+}
+
+func isPlanHintBlock(block string) bool {
+	for _, lang := range []string{"Chinese", "English"} {
+		labels := tools.PlanLabelsFor(lang)
+		if strings.HasPrefix(block, labels.ExpectedSignal+labels.Sep) ||
+			strings.HasPrefix(block, labels.AssignedTo+labels.Sep) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // hasFinishedCommander reports whether this task already has a commander that

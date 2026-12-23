@@ -451,7 +451,7 @@ func (fp *flowProvider) performAgentChain(
 			}
 
 			funcName := toolCall.FunctionCall.Name
-			response, err := fp.execToolCall(
+			response, accepted, err := fp.execToolCallWithOutcome(
 				ctx, optAgentType, chainID, idx, result, detector, activeExecutor, taskID, subtaskID, chain,
 			)
 
@@ -541,7 +541,10 @@ func (fp *flowProvider) performAgentChain(
 				return err
 			}
 
-			if executor.IsBarrierFunction(funcName) {
+			// Only an exit the handler actually accepted ends the chain. A
+			// refusal, breaker hint, repair fallback, timeout or repeated-call
+			// answer is still a response the model needs to act on.
+			if executor.IsBarrierFunction(funcName) && accepted {
 				wantToStop = true
 			}
 		}
@@ -705,6 +708,23 @@ func (fp *flowProvider) execToolCall(
 	taskID, subtaskID *int64,
 	chain []llms.MessageContent,
 ) (string, error) {
+	response, _, err := fp.execToolCallWithOutcome(
+		ctx, optAgentType, chainID, toolCallIDx, result, detector, executor, taskID, subtaskID, chain,
+	)
+	return response, err
+}
+
+func (fp *flowProvider) execToolCallWithOutcome(
+	ctx context.Context,
+	optAgentType pconfig.ProviderOptionsType,
+	chainID int64,
+	toolCallIDx int,
+	result *callResult,
+	detector *repeatingDetector,
+	executor tools.ContextToolsExecutor,
+	taskID, subtaskID *int64,
+	chain []llms.MessageContent,
+) (string, bool, error) {
 	var (
 		streamID int64
 		thinking string
@@ -720,7 +740,7 @@ func (fp *flowProvider) execToolCall(
 
 	toolCall := result.funcCalls[toolCallIDx]
 	if toolCall.FunctionCall == nil {
-		return "", fmt.Errorf("tool call function call is nil")
+		return "", false, fmt.Errorf("tool call function call is nil")
 	}
 
 	funcName := toolCall.FunctionCall.Name
@@ -748,7 +768,7 @@ func (fp *flowProvider) execToolCall(
 		if len(detector.funcCalls) >= RepeatingToolCallThreshold+maxSoftDetectionsBeforeAbort {
 			errMsg := fmt.Sprintf("tool '%s' repeated %d times consecutively, aborting chain", funcName, len(detector.funcCalls))
 			logger.WithField("repeat_count", len(detector.funcCalls)).Error(errMsg)
-			return "", fmt.Errorf("%w: %s", ErrRepeatingToolCall, errMsg)
+			return "", false, fmt.Errorf("%w: %s", ErrRepeatingToolCall, errMsg)
 		}
 
 		response := repeatingToolResponse(funcName, len(detector.funcCalls), detector.lastResponse)
@@ -768,12 +788,13 @@ func (fp *flowProvider) execToolCall(
 		)
 		logger.Warn("failed to exec function: tool call is repeating")
 
-		return response, nil
+		return response, false, nil
 	}
 
 	var (
 		err      error
 		response string
+		accepted bool
 	)
 	budget := &toolCallFixBudget{}
 	defer budget.close()
@@ -783,7 +804,7 @@ func (fp *flowProvider) execToolCall(
 		if idx == maxRetriesToCallFunction {
 			err = fmt.Errorf("reached max retries to call function: %w", err)
 			obs.LogErrorOrCancel(logger, err, "failed to exec function")
-			return "", fmt.Errorf("failed to exec function '%s': %w", funcName, err)
+			return "", false, fmt.Errorf("failed to exec function '%s': %w", funcName, err)
 		}
 
 		if argsNeedRepair {
@@ -794,7 +815,7 @@ func (fp *flowProvider) execToolCall(
 		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				return "", err
+				return "", false, err
 			}
 
 			if toolExecutionTimedOut(err) {
@@ -805,11 +826,11 @@ func (fp *flowProvider) execToolCall(
 				// a terminal task failure. Hand the timeout back to the model as
 				// a usable tool answer and let it choose a lighter probe.
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return "", ctxErr
+					return "", false, ctxErr
 				}
 				logger.WithError(err).Warn("tool execution timed out; returning a recoverable answer")
 
-				return toolExecutionTimeoutResponse(funcName, err), nil
+				return toolExecutionTimeoutResponse(funcName, err), false, nil
 			}
 
 			if errors.Is(err, tools.ErrFlowStateGuard) {
@@ -818,7 +839,7 @@ func (fp *flowProvider) execToolCall(
 				// yet, stale subtask, ...). Retrying fixToolCallArgs can't change
 				// that, so surface it to the agent immediately instead of burning
 				// retries on "corrected" arguments that won't help.
-				return "", err
+				return "", false, err
 			}
 
 			logger.WithError(err).Warn("failed to exec function")
@@ -827,7 +848,7 @@ func (fp *flowProvider) execToolCall(
 			funcSchema, err := executor.GetToolSchema(funcName)
 			if err != nil {
 				logger.WithError(err).Error("failed to get tool schema")
-				return "", fmt.Errorf("failed to get tool schema: %w", err)
+				return "", false, fmt.Errorf("failed to get tool schema: %w", err)
 			}
 
 			// The budget starts with the first repair attempt and spans every
@@ -836,14 +857,14 @@ func (fp *flowProvider) execToolCall(
 			fixCtx := budget.context(ctx)
 			if fixErr := fixCtx.Err(); fixErr != nil {
 				if errors.Is(fixErr, context.Canceled) {
-					return "", fixErr
+					return "", false, fixErr
 				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return "", ctxErr
+					return "", false, ctxErr
 				}
 				logger.WithError(fixErr).Warn("tool call argument repair budget exhausted; returning a recoverable answer")
 
-				return toolFixerBudgetResponse(funcName, fixErr), nil
+				return toolFixerBudgetResponse(funcName, fixErr), false, nil
 			}
 
 			funcArgs, err = fp.fixToolCallArgs(
@@ -854,37 +875,54 @@ func (fp *flowProvider) execToolCall(
 				obs.LogErrorOrCancel(logger, err, "failed to fix tool call args")
 				if fixErr := fixCtx.Err(); fixErr != nil {
 					if errors.Is(fixErr, context.Canceled) {
-						return "", fixErr
+						return "", false, fixErr
 					}
 					if ctxErr := ctx.Err(); ctxErr != nil {
-						return "", ctxErr
+						return "", false, ctxErr
 					}
 					logger.WithError(fixErr).Warn("tool call argument repair budget exhausted; returning a recoverable answer")
 
-					return toolFixerBudgetResponse(funcName, fixErr), nil
+					return toolFixerBudgetResponse(funcName, fixErr), false, nil
 				}
-				return "", correctorFailure(ctx, err, funcName, funcExecErr)
+				return "", false, correctorFailure(ctx, err, funcName, funcExecErr)
 			}
 			if fixErr := fixCtx.Err(); fixErr != nil {
 				// A call that ignores cancellation must not buy another tool
 				// attempt after the shared budget has already expired.
 				if errors.Is(fixErr, context.Canceled) {
-					return "", fixErr
+					return "", false, fixErr
 				}
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					return "", ctxErr
+					return "", false, ctxErr
 				}
 				logger.WithError(fixErr).Warn("tool call argument repair budget exhausted; returning a recoverable answer")
 
-				return toolFixerBudgetResponse(funcName, fixErr), nil
+				return toolFixerBudgetResponse(funcName, fixErr), false, nil
 			}
 		} else {
+			accepted = toolCallAccepted(executor, toolCall.ID, funcName)
 			detector.lastResponse = response
 			break
 		}
 	}
 
-	return response, nil
+	return response, accepted, nil
+}
+
+// toolCallAccepted reports whether the executor accepted the call. Executors
+// without the optional outcome capability keep the legacy nil-error contract.
+func toolCallAccepted(executor tools.ContextToolsExecutor, callID, name string) bool {
+	reporter, ok := executor.(tools.ToolCallOutcomeReporter)
+	if !ok {
+		return true
+	}
+
+	accepted, known := reporter.ToolCallAccepted(callID, name)
+	if !known {
+		return true
+	}
+
+	return accepted
 }
 
 func invalidToolCallArgsError(args json.RawMessage) error {

@@ -438,6 +438,7 @@ func decodeSubtaskPatch(args json.RawMessage) (tools.SubtaskPatch, error) {
 	if err := json.Unmarshal(args, &patch); err != nil {
 		return patch, fmt.Errorf("failed to unmarshal subtask patch: %w", err)
 	}
+	dropEmptyModifyOperations(&patch)
 	if err := patch.Validate(); err != nil {
 		return patch, fmt.Errorf("invalid subtask patch: %w", err)
 	}
@@ -460,6 +461,27 @@ func decodeSubtaskPatch(args json.RawMessage) (tools.SubtaskPatch, error) {
 	}
 
 	return patch, nil
+}
+
+func dropEmptyModifyOperations(patch *tools.SubtaskPatch) {
+	if patch.Operations == nil {
+		return
+	}
+
+	kept := make(tools.SubtaskOperations, 0, len(patch.Operations))
+	for _, op := range patch.Operations {
+		if op.Op == tools.SubtaskOpModify &&
+			op.ID != nil &&
+			op.Title == "" &&
+			op.Description == "" &&
+			op.Mode == "" &&
+			strings.TrimSpace(op.AssignedTo) == "" &&
+			op.ExpectedSignal == "" {
+			continue
+		}
+		kept = append(kept, op)
+	}
+	patch.Operations = kept
 }
 
 var subtaskPatchNoChangePhrases = []string{

@@ -36,13 +36,8 @@ func applySubtaskOperations(
 	result := make([]tools.SubtaskInfoPatch, 0, len(planned))
 	for _, st := range planned {
 		result = append(result, tools.SubtaskInfoPatch{
-			ID: st.ID,
-			SubtaskInfo: tools.SubtaskInfo{
-				Title:       st.Title,
-				Description: st.Description,
-				Mode:        st.PlanMode,
-				AssignedTo:  st.AssignedRole,
-			},
+			ID:          st.ID,
+			SubtaskInfo: subtaskInfoFromPersisted(st),
 		})
 	}
 
@@ -261,6 +256,16 @@ func convertSubtaskInfoPatch(subtasks []tools.SubtaskInfoPatch) []tools.SubtaskI
 	return result
 }
 
+func subtaskInfoFromPersisted(st database.Subtask) tools.SubtaskInfo {
+	return tools.SubtaskInfo{
+		Title:          st.Title,
+		Description:    stripTrailingPlanHints(st.Description),
+		Mode:           st.PlanMode,
+		AssignedTo:     st.AssignedRole,
+		ExpectedSignal: tools.ExpectedSignalHint(st.Description),
+	}
+}
+
 // buildIndexMap creates a map from subtask ID to its index in the slice.
 // Note: Subtasks with ID=0 (newly added) are excluded from the map
 // to avoid collisions, as they don't have database IDs yet.
@@ -297,13 +302,8 @@ func fixSubtaskPatch(planned []database.Subtask, patch tools.SubtaskPatch) (tool
 	plannedMap := make(map[int64]tools.SubtaskInfoPatch)
 	for _, st := range planned {
 		plannedMap[st.ID] = tools.SubtaskInfoPatch{
-			ID: st.ID,
-			SubtaskInfo: tools.SubtaskInfo{
-				Title:       st.Title,
-				Description: st.Description,
-				Mode:        st.PlanMode,
-				AssignedTo:  st.AssignedRole,
-			},
+			ID:          st.ID,
+			SubtaskInfo: subtaskInfoFromPersisted(st),
 		}
 	}
 	isEmptyID := func(id *int64) bool {

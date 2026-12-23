@@ -74,6 +74,22 @@ func (e *ExitOnlyExecutor) IsFunctionExists(name string) bool {
 	return ok
 }
 
+// ToolCallAccepted forwards the inner executor's call outcome. A hidden tool
+// never ran, so it is a known rejection; an inner executor without the
+// optional outcome capability stays unknown for the caller's default.
+func (e *ExitOnlyExecutor) ToolCallAccepted(callID, name string) (bool, bool) {
+	if _, ok := e.allowed[name]; !ok {
+		return false, true
+	}
+
+	reporter, ok := e.inner.(ToolCallOutcomeReporter)
+	if !ok {
+		return false, false
+	}
+
+	return reporter.ToolCallAccepted(callID, name)
+}
+
 func (e *ExitOnlyExecutor) GetBarrierToolNames() []string {
 	return e.inner.GetBarrierToolNames()
 }

@@ -204,6 +204,74 @@ func TestDecodeSubtaskPatch_RequiresExplicitContract(t *testing.T) {
 	})
 }
 
+func TestDecodeSubtaskPatch_DropsEmptyModifiesAndAcceptsQuotedIDs(t *testing.T) {
+	t.Run("an empty modify is dropped while valid operations survive", func(t *testing.T) {
+		patch, err := decodeSubtaskPatch(json.RawMessage(`{
+			"operations":[
+				{"op":"modify","id":922265,"note":"already finished"},
+				{"op":"modify","id":7,"title":"narrow the log window"}
+			],
+			"message":"narrow the remaining check"
+		}`))
+		require.NoError(t, err)
+		require.Len(t, patch.Operations, 1)
+		require.NotNil(t, patch.Operations[0].ID)
+		assert.Equal(t, tools.SubtaskOpModify, patch.Operations[0].Op)
+		assert.Equal(t, int64(7), *patch.Operations[0].ID)
+		assert.Equal(t, "narrow the log window", patch.Operations[0].Title)
+	})
+
+	t.Run("a patch containing only an empty modify is an empty patch", func(t *testing.T) {
+		patch, err := decodeSubtaskPatch(json.RawMessage(`{
+			"operations":[{"op":"modify","id":922265,"note":"already finished"}],
+			"message":"already finished"
+		}`))
+		require.NoError(t, err)
+		require.NotNil(t, patch.Operations)
+		assert.Empty(t, patch.Operations)
+	})
+
+	t.Run("an empty modify without an id is still refused", func(t *testing.T) {
+		_, err := decodeSubtaskPatch(json.RawMessage(`{
+			"operations":[{"op":"modify","note":"already finished"}],
+			"message":"already finished"
+		}`))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "modify requires id")
+	})
+
+	t.Run("quoted id and after_id are decoded before validation", func(t *testing.T) {
+		patch, err := decodeSubtaskPatch(json.RawMessage(`{
+			"operations":[
+				{"op":"modify","id":"7","title":"tighten the check"},
+				{"op":"reorder","id":"8","after_id":"7"}
+			],
+			"message":"tighten and reorder"
+		}`))
+		require.NoError(t, err)
+		require.Len(t, patch.Operations, 2)
+		require.NotNil(t, patch.Operations[0].ID)
+		assert.Equal(t, int64(7), *patch.Operations[0].ID)
+		require.NotNil(t, patch.Operations[1].ID)
+		assert.Equal(t, int64(8), *patch.Operations[1].ID)
+		require.NotNil(t, patch.Operations[1].AfterID)
+		assert.Equal(t, int64(7), *patch.Operations[1].AfterID)
+	})
+
+	t.Run("a quoted id list fans out into one operation per id", func(t *testing.T) {
+		patch, err := decodeSubtaskPatch(json.RawMessage(`{
+			"operations":[{"op":"remove","id":"8,7"}],
+			"message":"drop both stale checks"
+		}`))
+		require.NoError(t, err)
+		require.Len(t, patch.Operations, 2)
+		require.NotNil(t, patch.Operations[0].ID)
+		assert.Equal(t, int64(8), *patch.Operations[0].ID)
+		require.NotNil(t, patch.Operations[1].ID)
+		assert.Equal(t, int64(7), *patch.Operations[1].ID)
+	})
+}
+
 // A refiner patch rewrites the remaining plan in the controller. If the
 // conversion drops AssignedRole, every untouched subtask is recreated as a
 // commander subtask and the analysts disappear after the first refinement.

@@ -112,6 +112,21 @@ func (w *noopObservationWrapper) ctx() context.Context {
 func (w *noopObservationWrapper) end(result string, err error, durationSeconds float64) {
 }
 
+// ToolCallOutcomeReporter is an optional extension to ContextToolsExecutor.
+// It lets an executor tell whether the last execution of a tool call was
+// actually accepted by its handler rather than answered with a refusal, a
+// field-breaker hint, or another recoverable response. Callers that do not
+// find this capability keep the legacy contract: a nil error from Execute
+// means the call was accepted.
+type ToolCallOutcomeReporter interface {
+	ToolCallAccepted(callID, name string) (accepted, known bool)
+}
+
+type toolCallOutcome struct {
+	name     string
+	accepted bool
+}
+
 type customExecutor struct {
 	userID    int64
 	flowID    int64
@@ -132,10 +147,39 @@ type customExecutor struct {
 	failureOnce sync.Once
 	failures    *FieldFailureBreaker
 
+	outcomeMX sync.Mutex
+	outcomes  map[string]toolCallOutcome
+
 	definitions []llms.FunctionDefinition
 	handlers    map[string]ExecutorHandler
 	barriers    map[string]struct{}
 	summarizer  SummarizeHandler
+}
+
+func (ce *customExecutor) recordToolCallOutcome(callID, name string, accepted bool) {
+	ce.outcomeMX.Lock()
+	defer ce.outcomeMX.Unlock()
+
+	if ce.outcomes == nil {
+		ce.outcomes = make(map[string]toolCallOutcome)
+	}
+	ce.outcomes[callID] = toolCallOutcome{name: name, accepted: accepted}
+}
+
+// ToolCallAccepted reports whether the call ran a handler that returned
+// without error. A call known to the executor is always reported; an unknown
+// call ID or a different tool name is left unknown so the caller can apply its
+// default.
+func (ce *customExecutor) ToolCallAccepted(callID, name string) (bool, bool) {
+	ce.outcomeMX.Lock()
+	defer ce.outcomeMX.Unlock()
+
+	outcome, ok := ce.outcomes[callID]
+	if !ok || outcome.name != name {
+		return false, false
+	}
+
+	return outcome.accepted, true
 }
 
 func (ce *customExecutor) failureBreaker() *FieldFailureBreaker {
@@ -389,8 +433,10 @@ func (ce *customExecutor) Execute(
 
 	handler, ok := ce.handlers[name]
 	if !ok {
+		ce.recordToolCallOutcome(id, name, false)
 		return ce.unknownToolResponse(ctx, id, name), nil
 	}
+	ce.recordToolCallOutcome(id, name, false)
 
 	var raw any
 	if err := json.Unmarshal(args, &raw); err != nil {
@@ -510,6 +556,7 @@ func (ce *customExecutor) Execute(
 		}
 
 		ce.failureBreaker().Reset(name)
+		ce.recordToolCallOutcome(id, name, true)
 
 		result = database.SanitizeUTF8(result)
 		allowSummarize := slices.Contains(allowedSummarizingToolsResult, name)

@@ -18,6 +18,20 @@ type exitOnlyFakeExecutor struct {
 	executed []string
 }
 
+type outcomeExitOnlyFakeExecutor struct {
+	*exitOnlyFakeExecutor
+
+	accepted   bool
+	known      bool
+	seenCallID string
+	seenName   string
+}
+
+func (f *outcomeExitOnlyFakeExecutor) ToolCallAccepted(callID, name string) (bool, bool) {
+	f.seenCallID, f.seenName = callID, name
+	return f.accepted, f.known
+}
+
 func (f *exitOnlyFakeExecutor) Tools() []llms.Tool { return f.tools }
 
 func (f *exitOnlyFakeExecutor) Execute(
@@ -99,5 +113,40 @@ func TestExitOnlyExecutor_AnswersAHiddenCallWithoutRunningIt(t *testing.T) {
 	got, err = wrapped.Execute(context.Background(), 1, "call-2", "diagnosis_result", "diagnosis_result", "", json.RawMessage(`{}`))
 	if err != nil || got != "inner:diagnosis_result" {
 		t.Fatalf("the exit tool did not reach the inner executor: %q, %v", got, err)
+	}
+}
+
+func TestExitOnlyExecutor_ForwardsToolCallOutcome(t *testing.T) {
+	inner := &outcomeExitOnlyFakeExecutor{
+		exitOnlyFakeExecutor: &exitOnlyFakeExecutor{barriers: []string{"diagnosis_result"}},
+		accepted:             true,
+		known:                true,
+	}
+	wrapped := NewExitOnlyExecutor(inner)
+	reporter, ok := wrapped.(ToolCallOutcomeReporter)
+	if !ok {
+		t.Fatal("the wrapped executor must keep the optional outcome capability")
+	}
+
+	accepted, known := reporter.ToolCallAccepted("call-1", "diagnosis_result")
+	if !known || !accepted || inner.seenCallID != "call-1" || inner.seenName != "diagnosis_result" {
+		t.Fatalf("forwarded outcome = (%v, %v), seen = (%q, %q)", accepted, known, inner.seenCallID, inner.seenName)
+	}
+
+	accepted, known = reporter.ToolCallAccepted("call-2", "ops_exec")
+	if !known || accepted {
+		t.Fatalf("a hidden tool outcome = (%v, %v), want a known rejection", accepted, known)
+	}
+}
+
+func TestExitOnlyExecutor_LeavesLegacyInnerOutcomeUnknown(t *testing.T) {
+	wrapped := NewExitOnlyExecutor(&exitOnlyFakeExecutor{barriers: []string{"diagnosis_result"}})
+	reporter, ok := wrapped.(ToolCallOutcomeReporter)
+	if !ok {
+		t.Fatal("the wrapper must expose the outcome capability even when the inner fake does not")
+	}
+
+	if accepted, known := reporter.ToolCallAccepted("call-1", "diagnosis_result"); known || accepted {
+		t.Fatalf("legacy inner outcome = (%v, %v), want unknown", accepted, known)
 	}
 }

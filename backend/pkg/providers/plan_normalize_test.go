@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"strings"
 	"testing"
 
 	"opsagi/pkg/database"
@@ -184,6 +185,69 @@ func TestNormalizeSubtaskPlan_MergesRefinerDuplicateCommanders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNormalizeSubtaskPlan_MergedCommandersDoNotDuplicatePersistedHints(t *testing.T) {
+	planned := []database.Subtask{
+		{
+			ID: 1, Title: "Earlier closure",
+			Description: "Earlier evidence\n\nExpected signal: early signal\n\nSuggested owner: commander",
+			PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.CommanderRoleName,
+		},
+		{
+			ID: 2, Title: "Final closure",
+			Description: "Final evidence\n\nExpected signal: final signal\n\nSuggested owner: commander",
+			PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.CommanderRoleName,
+		},
+		{
+			ID: 3, Title: "Check metrics", Description: "Read metrics",
+			PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.MetricsAnalystToolName,
+		},
+	}
+
+	patched, err := applySubtaskOperations(planned, tools.SubtaskPatch{}, subtaskPatchLogger())
+	require.NoError(t, err)
+	got := normalizeSubtaskPlan(convertSubtaskInfoPatch(patched), tools.PlanModeDiagnosis, nil)
+
+	require.Len(t, got, 2)
+	closing := got[len(got)-1]
+	assert.Equal(t, tools.CommanderRoleName, closing.AssignedTo)
+	assert.Contains(t, closing.ExpectedSignal, "final signal")
+	assert.Contains(t, closing.ExpectedSignal, "early signal")
+	assert.NotContains(t, closing.Description, "Expected signal:")
+	assert.NotContains(t, closing.Description, "Suggested owner:")
+
+	persisted := closing.PlanDescription("English")
+	assert.Equal(t, 1, strings.Count(persisted, "Expected signal:"))
+	assert.Equal(t, 1, strings.Count(persisted, "Suggested owner:"))
+}
+
+func TestNormalizeSubtaskPlan_FinishedCommanderAtQuotaStopsWithoutAppending(t *testing.T) {
+	completed := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusFinished, AssignedRole: tools.CommanderRoleName},
+		{ID: 2, Status: database.SubtaskStatusFinished, AssignedRole: tools.LogAnalystToolName},
+		{ID: 3, Status: database.SubtaskStatusFinished, AssignedRole: tools.MetricsAnalystToolName},
+		{ID: 4, Status: database.SubtaskStatusFinished, AssignedRole: tools.ChangeAnalystToolName},
+		{ID: 5, Status: database.SubtaskStatusFinished, AssignedRole: tools.TriageToolName},
+	}
+	plan := []tools.SubtaskInfo{{
+		Title: "late check", Description: "too late",
+		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+	}}
+
+	got := normalizeSubtaskPlan(plan, tools.PlanModeDiagnosis, completed)
+
+	assert.Empty(t, got)
+}
+
+func TestNormalizeSubtaskPlan_EmptyPlanAfterFinishedCommanderStaysEmpty(t *testing.T) {
+	completed := []database.Subtask{{
+		Status: database.SubtaskStatusFinished, AssignedRole: tools.CommanderRoleName,
+	}}
+
+	got := normalizeSubtaskPlan([]tools.SubtaskInfo{}, tools.PlanModeOptimization, completed)
+
+	assert.Empty(t, got)
 }
 
 func TestNormalizeSubtaskPlan_FailedCommanderRetryStillHasOneClosure(t *testing.T) {
