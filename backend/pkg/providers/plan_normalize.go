@@ -47,7 +47,7 @@ func isCommanderSubtask(subtask tools.SubtaskInfo) bool {
 	return strings.EqualFold(strings.TrimSpace(subtask.AssignedTo), tools.CommanderRoleName)
 }
 
-func commanderClosingSubtask(mode string, emptyPlan bool) tools.SubtaskInfo {
+func commanderClosingSubtask(mode string, emptyPlan bool, lang string) tools.SubtaskInfo {
 	if mode != tools.PlanModeOptimization {
 		mode = tools.PlanModeDiagnosis
 	}
@@ -75,10 +75,11 @@ func commanderClosingSubtask(mode string, emptyPlan bool) tools.SubtaskInfo {
 	}
 
 	return tools.SubtaskInfo{
-		Title:       title,
-		Description: description,
-		Mode:        mode,
-		AssignedTo:  tools.CommanderRoleName,
+		Title:          title,
+		Description:    description,
+		Mode:           mode,
+		AssignedTo:     tools.CommanderRoleName,
+		ExpectedSignal: tools.ClosingExpectedSignalHint(mode, lang),
 	}
 }
 
@@ -86,10 +87,7 @@ func mergeCommanderRequirements(closing tools.SubtaskInfo, earlier []tools.Subta
 	rawClosingDescription := strings.TrimSpace(closing.Description)
 	closing.Title = strings.TrimSpace(closing.Title)
 	closing.Description = strings.TrimSpace(stripTrailingPlanHints(rawClosingDescription))
-	closing.ExpectedSignal = strings.TrimSpace(closing.ExpectedSignal)
-	if closing.ExpectedSignal == "" {
-		closing.ExpectedSignal = tools.ExpectedSignalHint(rawClosingDescription)
-	}
+	closing.ExpectedSignal = tools.RecoverExpectedSignal(closing.ExpectedSignal, rawClosingDescription)
 
 	if closing.Title == "" {
 		for _, subtask := range earlier {
@@ -135,10 +133,7 @@ func mergeCommanderRequirements(closing tools.SubtaskInfo, earlier []tools.Subta
 		title := strings.TrimSpace(subtask.Title)
 		rawDescription := strings.TrimSpace(subtask.Description)
 		description := strings.TrimSpace(stripTrailingPlanHints(rawDescription))
-		signal := strings.TrimSpace(subtask.ExpectedSignal)
-		if signal == "" {
-			signal = tools.ExpectedSignalHint(rawDescription)
-		}
+		signal := tools.RecoverExpectedSignal(subtask.ExpectedSignal, rawDescription)
 		if description == "" {
 			if title != "" && title != closing.Title {
 				addDescription("早期 commander 子任务「" + title + "」的取证要求")
@@ -218,6 +213,10 @@ func hasFinishedCommander(completed []database.Subtask) bool {
 // A finished commander already in the task suppresses the extra closer: the
 // remaining refinement plan may add analysts, but the conclusion was recorded.
 func normalizeSubtaskPlan(plan []tools.SubtaskInfo, flowType string, completed []database.Subtask) []tools.SubtaskInfo {
+	return normalizeSubtaskPlanForLanguage(plan, flowType, completed, "")
+}
+
+func normalizeSubtaskPlanForLanguage(plan []tools.SubtaskInfo, flowType string, completed []database.Subtask, lang string) []tools.SubtaskInfo {
 	flowMode := explicitFlowMode(flowType)
 	if flowMode != "" {
 		for i := range plan {
@@ -242,6 +241,7 @@ func normalizeSubtaskPlan(plan []tools.SubtaskInfo, flowType string, completed [
 		if len(followUps) > maxFollowUps {
 			followUps = followUps[:maxFollowUps]
 		}
+		ensurePlanExpectedSignals(followUps, lang)
 
 		return followUps
 	}
@@ -273,7 +273,7 @@ func normalizeSubtaskPlan(plan []tools.SubtaskInfo, flowType string, completed [
 		closing.AssignedTo = tools.CommanderRoleName
 	} else {
 		analyses = append(analyses, plan...)
-		closing = commanderClosingSubtask(planDefaultMode(plan, flowType), len(plan) == 0)
+		closing = commanderClosingSubtask(planDefaultMode(plan, flowType), len(plan) == 0, lang)
 	}
 
 	if flowMode != "" {
@@ -293,8 +293,27 @@ func normalizeSubtaskPlan(plan []tools.SubtaskInfo, flowType string, completed [
 	result := make([]tools.SubtaskInfo, 0, len(analyses)+1)
 	result = append(result, analyses...)
 	result = append(result, closing)
+	ensurePlanExpectedSignals(result, lang)
 
 	return result
+}
+
+// ensurePlanExpectedSignals gives every persisted plan entry a trailing
+// expected-signal hint without overwriting a model-provided signal. It strips
+// any echoed trailing hint blocks first so a refiner round cannot stack a
+// second copy when PlanDescription renders the row again.
+func ensurePlanExpectedSignals(plan []tools.SubtaskInfo, lang string) {
+	for i := range plan {
+		rawDescription := plan[i].Description
+		plan[i].Description = strings.TrimSpace(stripTrailingPlanHints(rawDescription))
+		plan[i].ExpectedSignal = tools.ResolveExpectedSignal(
+			plan[i].ExpectedSignal,
+			rawDescription,
+			plan[i].AssignedTo,
+			plan[i].Mode,
+			lang,
+		)
+	}
 }
 
 // normalizePlan reads the flow type and applies the deterministic plan
@@ -302,11 +321,15 @@ func normalizeSubtaskPlan(plan []tools.SubtaskInfo, flowType string, completed [
 // still guarantees the commander closer.
 func (fp *flowProvider) normalizePlan(ctx context.Context, plan []tools.SubtaskInfo, completed []database.Subtask) []tools.SubtaskInfo {
 	flowType := ""
-	if fp != nil && fp.db != nil {
-		if flow, err := fp.db.GetFlow(ctx, fp.flowID); err == nil {
-			flowType = flow.FlowType
+	lang := ""
+	if fp != nil {
+		lang = fp.language
+		if fp.db != nil {
+			if flow, err := fp.db.GetFlow(ctx, fp.flowID); err == nil {
+				flowType = flow.FlowType
+			}
 		}
 	}
 
-	return normalizeSubtaskPlan(plan, flowType, completed)
+	return normalizeSubtaskPlanForLanguage(plan, flowType, completed, lang)
 }

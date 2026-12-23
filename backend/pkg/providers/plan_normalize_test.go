@@ -432,6 +432,199 @@ func TestNormalizeSubtaskPlan_ExplicitFlowTypeOverridesMixedPlanModes(t *testing
 	}
 }
 
+func TestNormalizeSubtaskPlan_SyntheticCommanderHasClosingSignalHint(t *testing.T) {
+	analystNoSignal := []tools.SubtaskInfo{{
+		Title: "Check logs", Description: "采集告警窗口内的日志并判断假设是否成立",
+		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+	}}
+
+	tests := []struct {
+		name     string
+		flowType string
+		plan     []tools.SubtaskInfo
+		wantTool string
+	}{
+		{name: "diagnosis empty plan", flowType: tools.PlanModeDiagnosis, plan: nil, wantTool: "diagnosis"},
+		{name: "optimization empty plan", flowType: tools.PlanModeOptimization, plan: nil, wantTool: "optimization_result"},
+		{name: "diagnosis after analyst", flowType: tools.PlanModeDiagnosis, plan: analystNoSignal, wantTool: "diagnosis"},
+		{name: "optimization after analyst", flowType: tools.PlanModeOptimization, plan: analystNoSignal, wantTool: "optimization_result"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeSubtaskPlanForLanguage(tc.plan, tc.flowType, nil, "Chinese")
+			require.NotEmpty(t, got)
+			closing := got[len(got)-1]
+			assert.Equal(t, tools.CommanderRoleName, closing.AssignedTo)
+			assert.Equal(t, tools.ClosingExpectedSignalHint(tc.flowType, "Chinese"), closing.ExpectedSignal)
+			assert.Contains(t, closing.ExpectedSignal, tc.wantTool)
+
+			persisted := closing.PlanDescription("Chinese")
+			assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+			assert.Equal(t, 1, strings.Count(persisted, "建议执行者："), persisted)
+		})
+	}
+}
+
+func TestNormalizeSubtaskPlan_ModelSubtaskMissingSignalGetsDeterministicFallback(t *testing.T) {
+	t.Run("analyst without signal or prose hint gets generic evidence signal", func(t *testing.T) {
+		plan := []tools.SubtaskInfo{{
+			Title: "Check logs", Description: "采集告警窗口内的日志，判断假设是否成立。",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		}}
+
+		first := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+		require.Len(t, first, 2)
+		assert.Equal(t, tools.GenericExpectedSignalHint("Chinese"), first[0].ExpectedSignal)
+		assert.NotContains(t, first[0].Description, "期望信号：")
+
+		persisted := first[0].PlanDescription("Chinese")
+		assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+		assert.Equal(t, 1, strings.Count(persisted, "建议执行者："), persisted)
+
+		second := normalizeSubtaskPlanForLanguage(first, tools.PlanModeDiagnosis, nil, "Chinese")
+		assert.Equal(t, first, second, "normalization must be idempotent once the fallback is set")
+	})
+
+	t.Run("inline label in description is recovered instead of generic fallback", func(t *testing.T) {
+		plan := []tools.SubtaskInfo{{
+			Title: "Check logs", Description: "采集日志。\n\n**期望信号**：出现唯一指向性证据",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		}}
+
+		got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+		require.Len(t, got, 2)
+		assert.Equal(t, "出现唯一指向性证据", got[0].ExpectedSignal)
+
+		persisted := got[0].PlanDescription("Chinese")
+		assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+		assert.Contains(t, persisted, "出现唯一指向性证据")
+	})
+
+	t.Run("existing persisted hint is recovered and collapsed to one tail", func(t *testing.T) {
+		plan := []tools.SubtaskInfo{{
+			Title:       "Check logs",
+			Description: "采集日志。\n\n期望信号：已有信号\n\n建议执行者：log_analyst\n\n期望信号：已有信号",
+			Mode:        tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		}}
+
+		got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+		require.Len(t, got, 2)
+		assert.Equal(t, "已有信号", got[0].ExpectedSignal)
+		assert.Equal(t, "采集日志。", got[0].Description)
+
+		persisted := got[0].PlanDescription("Chinese")
+		assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+		assert.Equal(t, 1, strings.Count(persisted, "建议执行者："), persisted)
+		assert.Contains(t, persisted, "已有信号")
+	})
+
+	t.Run("existing custom signal is preserved", func(t *testing.T) {
+		plan := []tools.SubtaskInfo{{
+			Title: "Check logs", Description: "采集日志。\n\n**期望信号**：inline signal",
+			ExpectedSignal: "custom evidence signal",
+			Mode:           tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		}}
+
+		got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+		require.Len(t, got, 2)
+		assert.Equal(t, "custom evidence signal", got[0].ExpectedSignal)
+
+		persisted := got[0].PlanDescription("Chinese")
+		assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+		assert.Contains(t, persisted, "custom evidence signal")
+		assert.NotContains(t, persisted, "期望信号：inline signal")
+	})
+
+	t.Run("model commander closer without signal gets mode exit signal", func(t *testing.T) {
+		plan := []tools.SubtaskInfo{
+			{
+				Title: "Check logs", Description: "采集日志。",
+				Mode: tools.PlanModeOptimization, AssignedTo: tools.LogAnalystToolName,
+			},
+			{
+				Title: "Final closure", Description: "汇总日志证据并按优化模式收口。",
+				Mode: tools.PlanModeOptimization, AssignedTo: tools.CommanderRoleName,
+			},
+		}
+
+		got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeOptimization, nil, "Chinese")
+		require.Len(t, got, 2)
+		closing := got[len(got)-1]
+		assert.Equal(t, tools.ClosingExpectedSignalHint(tools.PlanModeOptimization, "Chinese"), closing.ExpectedSignal)
+		assert.Contains(t, closing.ExpectedSignal, "optimization_result")
+	})
+
+	t.Run("model commander closer keeps its custom signal", func(t *testing.T) {
+		plan := []tools.SubtaskInfo{{
+			Title: "Final closure", Description: "汇总日志证据并收口。",
+			ExpectedSignal: "custom closing signal",
+			Mode:           tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+		}}
+
+		got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+		require.Len(t, got, 1)
+		assert.Equal(t, "custom closing signal", got[0].ExpectedSignal)
+	})
+}
+
+func TestNormalizeSubtaskPlan_MergedCommanderWithoutSignalGetsClosingFallback(t *testing.T) {
+	plan := []tools.SubtaskInfo{
+		{
+			Title: "Earlier closure", Description: "确认 443 监听状态",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+		},
+		{
+			Title: "Final closure", Description: "汇总全部证据并调用 diagnosis",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+		},
+	}
+
+	got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+	require.Len(t, got, 1)
+	closing := got[0]
+	assert.Equal(t, tools.ClosingExpectedSignalHint(tools.PlanModeDiagnosis, "Chinese"), closing.ExpectedSignal)
+
+	persisted := closing.PlanDescription("Chinese")
+	assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+	assert.Equal(t, 1, strings.Count(persisted, "建议执行者："), persisted)
+}
+
+func TestNormalizeSubtaskPlan_MergedCommanderRecoversInlineSignal(t *testing.T) {
+	plan := []tools.SubtaskInfo{
+		{
+			Title: "Earlier closure", Description: "确认 443 监听状态",
+			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+		},
+		{
+			Title:       "Final closure",
+			Description: "汇总证据。\n\n**期望信号**：出现唯一指向性证据",
+			Mode:        tools.PlanModeDiagnosis, AssignedTo: tools.CommanderRoleName,
+		},
+	}
+
+	got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, nil, "Chinese")
+	require.Len(t, got, 1)
+	assert.Equal(t, "出现唯一指向性证据", got[0].ExpectedSignal)
+}
+
+func TestNormalizeSubtaskPlan_FollowUpsAfterFinishedCommanderGetSignalFallback(t *testing.T) {
+	plan := []tools.SubtaskInfo{{
+		Title: "Check metrics", Description: "采集告警时间点前后的指标并判断假设。",
+		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.MetricsAnalystToolName,
+	}}
+	completed := []database.Subtask{
+		{ID: 1, Status: database.SubtaskStatusFinished, AssignedRole: tools.CommanderRoleName},
+	}
+
+	got := normalizeSubtaskPlanForLanguage(plan, tools.PlanModeDiagnosis, completed, "Chinese")
+	require.Len(t, got, 1)
+	assert.Equal(t, tools.GenericExpectedSignalHint("Chinese"), got[0].ExpectedSignal)
+
+	persisted := got[0].PlanDescription("Chinese")
+	assert.Equal(t, 1, strings.Count(persisted, "期望信号："), persisted)
+}
+
 func TestHasFinishedCommander(t *testing.T) {
 	tests := []struct {
 		name      string

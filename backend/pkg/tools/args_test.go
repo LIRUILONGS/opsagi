@@ -1514,8 +1514,8 @@ func TestArgs_SubtaskInfo_PlanDescriptionKeepsTheHypothesisAndAppendsTheSignal(t
 	}
 
 	bare := SubtaskInfo{Title: "t", Description: "d"}
-	if got := bare.PlanDescription("Chinese"); got != "d" {
-		t.Errorf("an entry without hints is its own description, got %q", got)
+	if got, want := bare.PlanDescription("Chinese"), "d\n\n期望信号："+GenericExpectedSignalHint("Chinese"); got != want {
+		t.Errorf("an entry without hints must carry the generic evidence signal, got %q, want %q", got, want)
 	}
 }
 
@@ -1904,6 +1904,132 @@ func TestArgs_ExpectedSignalHint_RecoversPersistedHint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := ExpectedSignalHint(tt.description); got != tt.want {
 				t.Fatalf("ExpectedSignalHint(%q) = %q, want %q", tt.description, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestArgs_InlineExpectedSignalHint_RecoversLabelledProse(t *testing.T) {
+	tests := []struct {
+		name        string
+		description string
+		want        string
+	}{
+		{
+			name:        "chinese label inside a paragraph",
+			description: "先统计缺失率。期望信号：缺失集中在某几个文件\n排除条件：全量缺失",
+			want:        "缺失集中在某几个文件",
+		},
+		{
+			name:        "bold chinese label on its own paragraph",
+			description: "汇总证据并收口。\n\n**期望信号**：出现唯一指向性证据\n\n**缺口**：无指标",
+			want:        "出现唯一指向性证据",
+		},
+		{
+			name:        "english label",
+			description: "Check the logs. Expected signal: timeout in upstream calls",
+			want:        "timeout in upstream calls",
+		},
+		{
+			name:        "bold english label with emphasis around the value",
+			description: "**Expected Signal:** **connection refused**",
+			want:        "connection refused",
+		},
+		{
+			name:        "prose mention without a colon is not a hint",
+			description: "检查连接，确认期望信号是否出现。",
+			want:        "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := InlineExpectedSignalHint(tt.description); got != tt.want {
+				t.Fatalf("InlineExpectedSignalHint(%q) = %q, want %q", tt.description, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestArgs_ResolveExpectedSignal_PrefersModelSignalThenDeterministicFallbacks(t *testing.T) {
+	t.Run("custom signal is never overwritten", func(t *testing.T) {
+		got := ResolveExpectedSignal(
+			"custom signal",
+			"check logs\n\n期望信号：description signal",
+			"log_analyst", PlanModeDiagnosis, "Chinese",
+		)
+		if got != "custom signal" {
+			t.Fatalf("ResolveExpectedSignal = %q, want the model-provided custom signal", got)
+		}
+	})
+
+	t.Run("trailing hint is recovered before inline prose", func(t *testing.T) {
+		got := ResolveExpectedSignal(
+			"",
+			"check logs. 期望信号：inline signal\n\n期望信号：persisted signal",
+			"log_analyst", PlanModeDiagnosis, "Chinese",
+		)
+		if got != "persisted signal" {
+			t.Fatalf("ResolveExpectedSignal = %q, want the persisted trailing signal", got)
+		}
+	})
+
+	t.Run("inline hint is recovered from model prose", func(t *testing.T) {
+		got := ResolveExpectedSignal(
+			"",
+			"收口子任务。\n\n**期望信号**：出现唯一指向性证据",
+			"commander", PlanModeDiagnosis, "Chinese",
+		)
+		if got != "出现唯一指向性证据" {
+			t.Fatalf("ResolveExpectedSignal = %q, want the inline signal", got)
+		}
+	})
+
+	t.Run("commander closer gets the structured exit signal for its mode", func(t *testing.T) {
+		diagnosis := ResolveExpectedSignal("", "汇总已有证据并收口", "commander", PlanModeDiagnosis, "Chinese")
+		if diagnosis != ClosingExpectedSignalHint(PlanModeDiagnosis, "Chinese") || !strings.Contains(diagnosis, "diagnosis") {
+			t.Fatalf("diagnosis fallback = %q, want the diagnosis closing signal", diagnosis)
+		}
+		optimization := ResolveExpectedSignal("", "汇总已有证据并收口", "commander", PlanModeOptimization, "Chinese")
+		if optimization != ClosingExpectedSignalHint(PlanModeOptimization, "Chinese") || !strings.Contains(optimization, "optimization_result") {
+			t.Fatalf("optimization fallback = %q, want the optimization_result closing signal", optimization)
+		}
+	})
+
+	t.Run("analyst without any hint gets the generic evidence signal", func(t *testing.T) {
+		got := ResolveExpectedSignal("", "采集数据并判断假设是否成立", "log_analyst", PlanModeDiagnosis, "Chinese")
+		if got != GenericExpectedSignalHint("Chinese") {
+			t.Fatalf("ResolveExpectedSignal = %q, want the generic evidence signal", got)
+		}
+	})
+}
+
+func TestArgs_SubtaskInfo_PlanDescription_GuaranteesOneHintAcrossRounds(t *testing.T) {
+	for _, lang := range []string{"Chinese", "English"} {
+		t.Run(lang, func(t *testing.T) {
+			labels := PlanLabelsFor(lang)
+			info := SubtaskInfo{
+				Title:       "收口",
+				Description: "汇总证据。\n\n**期望信号**：出现结构化结论",
+				Mode:        PlanModeDiagnosis,
+				AssignedTo:  "commander",
+			}
+			first := info.PlanDescription(lang)
+			if got := strings.Count(first, labels.ExpectedSignal+labels.Sep); got != 1 {
+				t.Fatalf("persisted description has %d signal hints, want 1: %q", got, first)
+			}
+			if got := strings.Count(first, labels.AssignedTo+labels.Sep); got != 1 {
+				t.Fatalf("persisted description has %d owner hints, want 1: %q", got, first)
+			}
+
+			replayed := SubtaskInfo{
+				Title:       info.Title,
+				Description: first,
+				Mode:        info.Mode,
+				AssignedTo:  info.AssignedTo,
+			}
+			if again := replayed.PlanDescription(lang); again != first {
+				t.Fatalf("replaying a persisted description changed it:\nfirst: %q\nagain: %q", first, again)
 			}
 		})
 	}

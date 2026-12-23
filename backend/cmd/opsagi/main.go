@@ -130,7 +130,7 @@ func main() {
 		logrus.WithError(err).Fatal("Tenant schema verification failed")
 	}
 
-	queries := database.New(db)
+	queries := database.NewTransactional(db)
 
 	// Pass the same *sql.DB to GORM so both sqlc and GORM share one connection
 	// pool. Previously each opened its own *sql.DB, consuming up to 40
@@ -207,7 +207,7 @@ func main() {
 	// the UI can show whether this build is current; nil means it never runs, and
 	// the UI says so.
 	var updates *update.Service
-	if built, err := update.New(cfg, queries); err != nil {
+	if built, err := update.New(cfg, queries.Queries); err != nil {
 		logrus.WithError(err).Debug("update service integration is not configured")
 	} else {
 		updates = built
@@ -259,7 +259,7 @@ func main() {
 	// human. It runs beside the server for as long as the process does.
 	go controller.StartWatchdog(ctx)
 
-	r := router.NewRouter(queries, orm, cfg, providers, controller, subscriptions, client, updates)
+	r := router.NewRouter(queries.Queries, orm, cfg, providers, controller, subscriptions, client, updates)
 
 	// Launch HTTP/HTTPS server in background goroutine
 	serverErrChan := make(chan error, 1)

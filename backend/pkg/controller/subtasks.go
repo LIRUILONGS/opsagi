@@ -24,6 +24,17 @@ type SubtaskController interface {
 	InvalidateSubtasks(subtaskIDs []int64)
 }
 
+// TransactionalSubtaskStore is an optional capability implemented by a
+// transactional database wrapper. ReplaceTaskSubtasks removes deleteIDs and
+// inserts creates in one transaction, so a failure leaves the previous plan
+// untouched. FlowContext.DB stays a database.Querier; stores that do not
+// implement this interface keep the per-statement fallback.
+type TransactionalSubtaskStore interface {
+	ReplaceTaskSubtasks(ctx context.Context, deleteIDs []int64, creates []database.CreateSubtaskParams) error
+}
+
+var _ TransactionalSubtaskStore = (*database.Transactional)(nil)
+
 type subtaskController struct {
 	mx       *sync.Mutex
 	taskCtx  *TaskContext
@@ -98,9 +109,21 @@ func (stc *subtaskController) GenerateSubtasks(ctx context.Context) error {
 		return fmt.Errorf("invalid subtask plan for task %d: %w", stc.taskCtx.TaskID, err)
 	}
 
-	// TODO: change it to insert subtasks in transaction
-	for _, info := range plan {
-		if err := stc.createPlannedSubtask(ctx, info); err != nil {
+	params, err := stc.plannedSubtaskParams(plan)
+	if err != nil {
+		return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)
+	}
+
+	if store, ok := stc.taskCtx.DB.(TransactionalSubtaskStore); ok {
+		if err := store.ReplaceTaskSubtasks(ctx, nil, params); err != nil {
+			return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)
+		}
+
+		return nil
+	}
+
+	for _, param := range params {
+		if _, err := stc.taskCtx.DB.CreateSubtask(ctx, param); err != nil {
 			return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)
 		}
 	}
@@ -108,24 +131,43 @@ func (stc *subtaskController) GenerateSubtasks(ctx context.Context) error {
 	return nil
 }
 
-func (stc *subtaskController) createPlannedSubtask(ctx context.Context, info tools.SubtaskInfo) error {
-	role, err := tools.RequireRole(info.AssignedTo)
-	if err != nil {
-		return fmt.Errorf("subtask %q: assigned_to 不合法: %w", info.Title, err)
-	}
-	mode := info.Mode
-	if mode == "" {
-		mode = tools.PlanModeDiagnosis
+// plannedSubtaskParams validates every planned role and renders its persisted
+// description before any row is deleted or inserted.
+func (stc *subtaskController) plannedSubtaskParams(plan []tools.SubtaskInfo) ([]database.CreateSubtaskParams, error) {
+	lang := stc.taskCtx.Provider.Language()
+	params := make([]database.CreateSubtaskParams, 0, len(plan))
+
+	for _, info := range plan {
+		role, err := tools.RequireRole(info.AssignedTo)
+		if err != nil {
+			return nil, fmt.Errorf("subtask %q: assigned_to 不合法: %w", info.Title, err)
+		}
+
+		mode := info.Mode
+		if mode == "" {
+			mode = tools.PlanModeDiagnosis
+		}
+
+		params = append(params, database.CreateSubtaskParams{
+			Status:       database.SubtaskStatusCreated,
+			TaskID:       stc.taskCtx.TaskID,
+			Title:        info.Title,
+			Description:  info.PlanDescription(lang),
+			PlanMode:     mode,
+			AssignedRole: role,
+		})
 	}
 
-	_, err = stc.taskCtx.DB.CreateSubtask(ctx, database.CreateSubtaskParams{
-		Status:       database.SubtaskStatusCreated,
-		TaskID:       stc.taskCtx.TaskID,
-		Title:        info.Title,
-		Description:  info.PlanDescription(stc.taskCtx.Provider.Language()),
-		PlanMode:     mode,
-		AssignedRole: role,
-	})
+	return params, nil
+}
+
+func (stc *subtaskController) createPlannedSubtask(ctx context.Context, info tools.SubtaskInfo) error {
+	params, err := stc.plannedSubtaskParams([]tools.SubtaskInfo{info})
+	if err != nil {
+		return err
+	}
+
+	_, err = stc.taskCtx.DB.CreateSubtask(ctx, params[0])
 
 	return err
 }
@@ -204,15 +246,28 @@ func (stc *subtaskController) RefineSubtasks(ctx context.Context) error {
 		return nil
 	}
 
+	params, err := stc.plannedSubtaskParams(plan)
+	if err != nil {
+		return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)
+	}
+
+	if store, ok := stc.taskCtx.DB.(TransactionalSubtaskStore); ok {
+		if err := store.ReplaceTaskSubtasks(ctx, subtaskIDs, params); err != nil {
+			return fmt.Errorf("failed to replace subtasks for task %d: %w", stc.taskCtx.TaskID, err)
+		}
+		stc.InvalidateSubtasks(subtaskIDs)
+
+		return nil
+	}
+
 	err = stc.taskCtx.DB.DeleteSubtasks(ctx, subtaskIDs)
 	if err != nil {
 		return fmt.Errorf("failed to delete subtasks for task %d: %w", stc.taskCtx.TaskID, err)
 	}
 	stc.InvalidateSubtasks(subtaskIDs)
 
-	// TODO: change it to insert subtasks in transaction and union it with delete ones
-	for _, info := range plan {
-		if err := stc.createPlannedSubtask(ctx, info); err != nil {
+	for _, param := range params {
+		if _, err := stc.taskCtx.DB.CreateSubtask(ctx, param); err != nil {
 			return fmt.Errorf("failed to create subtask for task %d: %w", stc.taskCtx.TaskID, err)
 		}
 	}

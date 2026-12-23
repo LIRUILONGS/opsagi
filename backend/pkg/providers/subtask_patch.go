@@ -19,6 +19,15 @@ func applySubtaskOperations(
 	patch tools.SubtaskPatch,
 	logger *logrus.Entry,
 ) ([]tools.SubtaskInfoPatch, error) {
+	return applySubtaskOperationsForLanguage(planned, patch, logger, "")
+}
+
+func applySubtaskOperationsForLanguage(
+	planned []database.Subtask,
+	patch tools.SubtaskPatch,
+	logger *logrus.Entry,
+	lang string,
+) ([]tools.SubtaskInfoPatch, error) {
 	logger.WithFields(logrus.Fields{
 		"planned_count":    len(planned),
 		"operations_count": len(patch.Operations),
@@ -101,7 +110,7 @@ func applySubtaskOperations(
 				if op.ExpectedSignal == "" {
 					signal := tools.ExpectedSignalHint(op.Description)
 					if signal == "" && result[idx].ExpectedSignal == "" {
-						signal = tools.ExpectedSignalHint(previousDescription)
+						signal = tools.RecoverExpectedSignal("", previousDescription)
 					}
 					if signal != "" {
 						result[idx].ExpectedSignal = signal
@@ -231,6 +240,13 @@ func applySubtaskOperations(
 			return nil, fmt.Errorf("subtask %d (%q): assigned_to 不合法: %w", i+1, result[i].Title, err)
 		}
 		result[i].AssignedTo = role
+		result[i].ExpectedSignal = tools.ResolveExpectedSignal(
+			result[i].ExpectedSignal,
+			result[i].Description,
+			result[i].AssignedTo,
+			result[i].Mode,
+			lang,
+		)
 	}
 
 	logger.WithFields(logrus.Fields{
@@ -262,7 +278,7 @@ func subtaskInfoFromPersisted(st database.Subtask) tools.SubtaskInfo {
 		Description:    stripTrailingPlanHints(st.Description),
 		Mode:           st.PlanMode,
 		AssignedTo:     st.AssignedRole,
-		ExpectedSignal: tools.ExpectedSignalHint(st.Description),
+		ExpectedSignal: tools.RecoverExpectedSignal("", st.Description),
 	}
 }
 

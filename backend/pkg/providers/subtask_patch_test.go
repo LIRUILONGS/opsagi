@@ -41,6 +41,7 @@ func subtaskPatchKept(id int64) tools.SubtaskInfoPatch {
 	return tools.SubtaskInfoPatch{ID: id, SubtaskInfo: tools.SubtaskInfo{
 		Title: fmt.Sprintf("Task %d", id), Description: fmt.Sprintf("Description %d", id),
 		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		ExpectedSignal: tools.GenericExpectedSignalHint(""),
 	}}
 }
 
@@ -48,6 +49,7 @@ func subtaskPatchInfo(id int64, title, description string) tools.SubtaskInfoPatc
 	return tools.SubtaskInfoPatch{ID: id, SubtaskInfo: tools.SubtaskInfo{
 		Title: title, Description: description,
 		Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+		ExpectedSignal: tools.GenericExpectedSignalHint(""),
 	}}
 }
 
@@ -399,6 +401,104 @@ func TestSubtaskPatch_DescriptionOnlyModifyKeepsSignalWithoutDuplicatingHint(t *
 	assert.Equal(t, 1, strings.Count(persisted, "Suggested owner:"))
 	assert.Contains(t, persisted, "New body")
 	assert.Contains(t, persisted, "connection refused")
+}
+
+func TestSubtaskPatch_AddWithoutExpectedSignalGetsDeterministicFallback(t *testing.T) {
+	t.Run("generic evidence signal when neither field nor prose carries one", func(t *testing.T) {
+		got, err := applySubtaskOperationsForLanguage(
+			subtaskPatchPlan(),
+			tools.SubtaskPatch{Operations: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpAdd, Title: "Check logs", Description: "Collect evidence around the alert window",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+			}}},
+			subtaskPatchLogger(),
+			"Chinese",
+		)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, tools.GenericExpectedSignalHint("Chinese"), got[0].ExpectedSignal)
+
+		persisted := got[0].PlanDescription("Chinese")
+		assert.Equal(t, 1, strings.Count(persisted, "期望信号："))
+		assert.Equal(t, 1, strings.Count(persisted, "建议执行者："))
+	})
+
+	t.Run("inline signal in new description is recovered", func(t *testing.T) {
+		got, err := applySubtaskOperations(
+			subtaskPatchPlan(),
+			tools.SubtaskPatch{Operations: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpAdd, Title: "Check logs",
+				Description: "Collect evidence.\n\n**期望信号**：出现 timeout 模板",
+				Mode:        tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+			}}},
+			subtaskPatchLogger(),
+		)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "出现 timeout 模板", got[0].ExpectedSignal)
+	})
+
+	t.Run("model-provided custom signal is preserved", func(t *testing.T) {
+		got, err := applySubtaskOperations(
+			subtaskPatchPlan(),
+			tools.SubtaskPatch{Operations: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpAdd, Title: "Check logs", Description: "Collect evidence",
+				Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+				ExpectedSignal: "custom signal",
+			}}},
+			subtaskPatchLogger(),
+		)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "custom signal", got[0].ExpectedSignal)
+	})
+}
+
+func TestSubtaskPatch_RepeatedDescriptionOnlyRefinementKeepsOneSignalAndOwnerHint(t *testing.T) {
+	persisted := "Old body\n\n期望信号：连接被拒绝\n\n建议执行者：log_analyst"
+
+	for round := 0; round < 3; round++ {
+		planned := []database.Subtask{{
+			ID: 1, Title: "Task 1", Description: persisted,
+			PlanMode: tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+		}}
+		got, err := applySubtaskOperations(planned, tools.SubtaskPatch{
+			Operations: []tools.SubtaskOperation{{
+				Op: tools.SubtaskOpModify, ID: subtaskPatchID(1),
+				Description: fmt.Sprintf("New body round %d", round+1),
+			}},
+			Message: "narrow the check",
+		}, subtaskPatchLogger())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "连接被拒绝", got[0].ExpectedSignal)
+
+		persisted = got[0].PlanDescription("Chinese")
+		assert.Equal(t, 1, strings.Count(persisted, "期望信号："), "round %d: %q", round+1, persisted)
+		assert.Equal(t, 1, strings.Count(persisted, "建议执行者："), "round %d: %q", round+1, persisted)
+		assert.Contains(t, persisted, "连接被拒绝")
+	}
+}
+
+func TestSubtaskPatch_ModifyWithoutDescriptionOrSignalPreservesCustomSignal(t *testing.T) {
+	planned := []database.Subtask{{
+		ID: 1, Title: "Task 1",
+		Description: "Old body\n\n期望信号：缺失字段 impact\n\n建议执行者：log_analyst",
+		PlanMode:    tools.PlanModeDiagnosis, AssignedRole: tools.LogAnalystToolName,
+	}}
+	got, err := applySubtaskOperations(planned, tools.SubtaskPatch{
+		Operations: []tools.SubtaskOperation{{
+			Op: tools.SubtaskOpModify, ID: subtaskPatchID(1), Title: "Renamed Task 1",
+		}},
+		Message: "rename only",
+	}, subtaskPatchLogger())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "缺失字段 impact", got[0].ExpectedSignal)
+
+	persisted := got[0].PlanDescription("Chinese")
+	assert.Equal(t, 1, strings.Count(persisted, "期望信号："))
+	assert.Equal(t, 1, strings.Count(persisted, "建议执行者："))
 }
 
 // One bad operation must not throw away a whole refinement.
@@ -929,10 +1029,12 @@ func TestSubtaskPatch_ConvertSubtaskInfoPatch_DropsOnlyTheIDs(t *testing.T) {
 		{
 			Title: "Scan ports", Description: "Scan target ports",
 			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+			ExpectedSignal: tools.GenericExpectedSignalHint(""),
 		},
 		{
 			Title: "Check for SQL injection", Description: "Test web forms for SQL injection",
 			Mode: tools.PlanModeDiagnosis, AssignedTo: tools.LogAnalystToolName,
+			ExpectedSignal: tools.GenericExpectedSignalHint(""),
 		},
 	}, got)
 }

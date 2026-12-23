@@ -405,6 +405,7 @@ func (i SubtaskInfo) PlanDescription(lang string) string {
 	if expectedSignal == "" {
 		expectedSignal = existingSignal
 	}
+	expectedSignal = ResolveExpectedSignal(expectedSignal, description, i.AssignedTo, i.Mode, lang)
 	assignedTo := strings.TrimSpace(i.AssignedTo)
 	if assignedTo == "" {
 		assignedTo = existingOwner
@@ -486,6 +487,179 @@ func ExpectedSignalHint(description string) string {
 	}
 
 	return ""
+}
+
+// InlineExpectedSignalHint recovers an expected-signal label the model wrote
+// inside the description prose instead of the structured field. Only a label
+// followed by a colon counts, so prose that merely mentions "期望信号" is left
+// alone.
+func InlineExpectedSignalHint(description string) string {
+	lines := strings.Split(description, "\n")
+	for i, rawLine := range lines {
+		value, matched := inlineExpectedSignalFromLine(rawLine)
+		if !matched {
+			continue
+		}
+		if value != "" {
+			return value
+		}
+
+		var parts []string
+		for _, next := range lines[i+1:] {
+			next = strings.TrimSpace(next)
+			if next == "" {
+				break
+			}
+			parts = append(parts, next)
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " ")
+		}
+	}
+
+	return ""
+}
+
+func inlineExpectedSignalFromLine(line string) (string, bool) {
+	text := trimInlinePlanLinePrefix(line)
+	lower := strings.ToLower(text)
+
+	bestIdx, bestLen := -1, 0
+	for _, label := range []string{"期望信号", "expected_signal", "expected signal"} {
+		idx := strings.Index(lower, label)
+		if idx < 0 {
+			continue
+		}
+		if bestIdx < 0 || idx < bestIdx {
+			bestIdx, bestLen = idx, len(label)
+		}
+	}
+	if bestIdx < 0 {
+		return "", false
+	}
+
+	rest := strings.TrimSpace(trimPlanEmphasisSuffix(text[bestIdx+bestLen:]))
+	rest = trimPlanEmphasisPrefix(rest)
+	switch {
+	case strings.HasPrefix(rest, "："):
+		rest = rest[len("："):]
+	case strings.HasPrefix(rest, ":"):
+		rest = rest[1:]
+	default:
+		return "", false
+	}
+	rest = strings.TrimSpace(rest)
+	rest = trimPlanEmphasisPrefix(rest)
+	rest = trimPlanEmphasisSuffix(rest)
+
+	return rest, true
+}
+
+func trimInlinePlanLinePrefix(line string) string {
+	text := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	for {
+		switch {
+		case strings.HasPrefix(text, "#"):
+			text = strings.TrimSpace(strings.TrimLeft(text, "#"))
+		case strings.HasPrefix(text, ">"):
+			text = strings.TrimSpace(strings.TrimPrefix(text, ">"))
+		case strings.HasPrefix(text, "- "), strings.HasPrefix(text, "* "), strings.HasPrefix(text, "+ "):
+			text = strings.TrimSpace(text[2:])
+		default:
+			return text
+		}
+	}
+}
+
+func trimPlanEmphasisPrefix(text string) string {
+	text = strings.TrimSpace(text)
+	for {
+		switch {
+		case strings.HasPrefix(text, "**"):
+			text = strings.TrimSpace(text[2:])
+		case strings.HasPrefix(text, "__"):
+			text = strings.TrimSpace(text[2:])
+		default:
+			return text
+		}
+	}
+}
+
+func trimPlanEmphasisSuffix(text string) string {
+	text = strings.TrimSpace(text)
+	for {
+		switch {
+		case strings.HasSuffix(text, "**"):
+			text = strings.TrimSpace(text[:len(text)-2])
+		case strings.HasSuffix(text, "__"):
+			text = strings.TrimSpace(text[:len(text)-2])
+		default:
+			return text
+		}
+	}
+}
+
+// RecoverExpectedSignal returns the first signal carried by the entry itself:
+// the structured field, a trailing persisted hint, or an inline labelled hint
+// in the description. It never invents a fallback.
+func RecoverExpectedSignal(signal, description string) string {
+	if signal = strings.TrimSpace(signal); signal != "" {
+		return signal
+	}
+	if hint := ExpectedSignalHint(description); hint != "" {
+		return hint
+	}
+
+	return InlineExpectedSignalHint(description)
+}
+
+// ResolveExpectedSignal picks the signal to persist for a plan entry. A
+// non-empty model-provided signal is always preserved; otherwise it recovers a
+// hint from the description, then falls back to the structured-exit signal for
+// a commander closer or a generic evidence-collection signal for any other
+// subtask. The fallbacks never assert a technical root cause.
+func ResolveExpectedSignal(signal, description, assignedTo, mode, lang string) string {
+	if resolved := RecoverExpectedSignal(signal, description); resolved != "" {
+		return resolved
+	}
+	if strings.EqualFold(strings.TrimSpace(assignedTo), CommanderRoleName) {
+		return ClosingExpectedSignalHint(mode, lang)
+	}
+
+	return GenericExpectedSignalHint(lang)
+}
+
+// ClosingExpectedSignalHint describes the structured conclusion and
+// verification a commander closing subtask must deliver through its exit tool.
+func ClosingExpectedSignalHint(mode, lang string) string {
+	if mode == PlanModeOptimization {
+		if fallbackSignalInChinese(lang) {
+			return "调用 optimization_result 输出结构化优化结论，明确瓶颈、基线、建议改动、预期收益与验证/复测结果。"
+		}
+		return "Call optimization_result to close with a structured conclusion: bottleneck, baseline, proposed change, expected gain, and measured verification."
+	}
+
+	if fallbackSignalInChinese(lang) {
+		return "调用 diagnosis 输出结构化诊断结论，明确根因、置信度、影响面、证据与未验证缺口。"
+	}
+
+	return "Call diagnosis to close with a structured conclusion: root cause, confidence, blast radius, evidence, and any unverified gaps."
+}
+
+// GenericExpectedSignalHint is the evidence-collection fallback for a plan
+// entry whose model output omitted both expected_signal and any recoverable
+// hint. It asks only for evidence and a verdict on the hypothesis, not for a
+// technical conclusion the evidence has not established.
+func GenericExpectedSignalHint(lang string) string {
+	if fallbackSignalInChinese(lang) {
+		return "采集与该假设直接相关的可复核证据，明确证实、证伪或证据不足，并记录支撑结论的证据与缺口。"
+	}
+
+	return "Collect verifiable evidence directly relevant to this hypothesis, state clearly whether it is confirmed, refuted, or not established by the evidence, and record the supporting evidence or gaps."
+}
+
+func fallbackSignalInChinese(lang string) bool {
+	return isChinese(lang)
 }
 
 // AnalystQuestion is the payload of every delegation: the commander says what

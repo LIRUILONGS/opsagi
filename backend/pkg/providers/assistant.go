@@ -596,7 +596,7 @@ func (ap *assistantProvider) patchAssistantFlowSubtasks(
 
 	logger.WithField("patchable_count", len(patchableSubs)).Debug("built patchable subtask list")
 
-	result, err := applySubtaskOperations(patchableSubs, patch, logger)
+	result, err := applySubtaskOperationsForLanguage(patchableSubs, patch, logger, ap.fp.Language())
 	if err != nil {
 		return fmt.Errorf("failed to apply subtask operations for task %d: %w", taskID, err)
 	}
@@ -631,7 +631,7 @@ func (ap *assistantProvider) patchAssistantFlowSubtasks(
 			Status:       database.SubtaskStatusCreated,
 			TaskID:       taskID,
 			Title:        info.Title,
-			Description:  info.Description,
+			Description:  info.SubtaskInfo.PlanDescription(ap.fp.Language()),
 			PlanMode:     mode,
 			AssignedRole: role,
 		}); err != nil {

@@ -401,7 +401,7 @@ func (fp *flowProvider) performSubtasksRefiner(
 	}
 
 	// Apply the patch operations to the planned subtasks
-	result, err := applySubtaskOperations(plannedSubtasks, subtaskPatch, logger)
+	result, err := applySubtaskOperationsForLanguage(plannedSubtasks, subtaskPatch, logger, fp.language)
 	if err != nil {
 		logger.WithError(err).Error("failed to apply subtask operations")
 		return nil, fmt.Errorf("%w: failed to apply subtask operations: %w", ErrAgentModelCall, err)
