@@ -79,7 +79,13 @@ func NewTaskWorker(
 
 	title, err := flowCtx.Provider.GetTaskTitle(ctx, input)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get task title: %w", err)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("failed to get task title: %w", err)
+		}
+		fallback := fallbackTaskTitle(flowCtx.Provider.Title(), input)
+		logrus.WithContext(ctx).WithError(err).WithField("fallback_title", fallback).
+			Warn("failed to generate task title; using fallback title")
+		title = fallback
 	}
 
 	task, err := flowCtx.DB.CreateTask(ctx, database.CreateTaskParams{
@@ -138,6 +144,22 @@ func NewTaskWorker(
 		completed: false,
 		waiting:   false,
 	}, nil
+}
+
+func fallbackTaskTitle(flowTitle, input string) string {
+	title := strings.Join(strings.Fields(flowTitle), " ")
+	if title == "" {
+		title = strings.Join(strings.Fields(input), " ")
+	}
+	runes := []rune(title)
+	if len(runes) > 150 {
+		title = string(runes[:150])
+	}
+	if title == "" {
+		return "New task"
+	}
+
+	return title
 }
 
 // failCreatedTask closes a task whose creation failed. A creation cut off by Stop

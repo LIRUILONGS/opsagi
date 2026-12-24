@@ -121,10 +121,20 @@ type generatorFakeProvider struct {
 	cancel    context.CancelFunc
 	refineErr error
 	refined   []tools.SubtaskInfo
+	titleErr  error
+	flowTitle string
 }
 
-func (generatorFakeProvider) GetTaskTitle(context.Context, string) (string, error) {
+func (p generatorFakeProvider) GetTaskTitle(context.Context, string) (string, error) {
+	if p.titleErr != nil {
+		return "", p.titleErr
+	}
+
 	return "generated title", nil
+}
+
+func (p generatorFakeProvider) Title() string {
+	return p.flowTitle
 }
 
 // The plan text carries language-dependent hint labels, so a fake without a
@@ -186,6 +196,69 @@ func TestTask_AnAbsentGeneratorPlanIsNotAnExplicitEmptyPlan(t *testing.T) {
 
 	require.ErrorContains(t, err, "no subtasks generated")
 	assert.Empty(t, q.subtasks, "a missing tool result must not turn into an executable request")
+}
+
+func TestTask_TitleGenerationFailureFallsBackToFlowTitle(t *testing.T) {
+	q := &generatorFakeQuerier{}
+	flowCtx := &FlowContext{
+		DB: q, UserID: 3, FlowID: 7,
+		Provider: generatorFakeProvider{
+			plan:      []tools.SubtaskInfo{},
+			titleErr:  errors.New("API returned unexpected status code: 429"),
+			flowTitle: "支付监控面板无数据排查",
+		},
+		Publisher: &cascadeFakePublisher{}, MsgLog: generatorFakeMsgLog{},
+	}
+
+	worker, err := NewTaskWorker(context.Background(), flowCtx, "target-203 支付服务监控面板无数据", nil)
+
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	require.Len(t, q.subtasks, 1)
+	assert.Equal(t, "支付监控面板无数据排查", worker.GetTitle())
+	assert.Equal(t, tools.CommanderRoleName, q.subtasks[0].AssignedRole)
+}
+
+func TestTask_TitleGenerationFailureWithoutFlowTitleUsesInputPreview(t *testing.T) {
+	q := &generatorFakeQuerier{}
+	flowCtx := &FlowContext{
+		DB: q, UserID: 3, FlowID: 7,
+		Provider: generatorFakeProvider{
+			plan:     []tools.SubtaskInfo{},
+			titleErr: errors.New("model returned an empty response"),
+		},
+		Publisher: &cascadeFakePublisher{}, MsgLog: generatorFakeMsgLog{},
+	}
+	input := strings.Repeat("容量水位评估 ", 40)
+
+	worker, err := NewTaskWorker(context.Background(), flowCtx, input, nil)
+
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	require.Len(t, q.subtasks, 1)
+	assert.Equal(t, 150, len([]rune(worker.GetTitle())))
+	assert.True(t, strings.HasPrefix(worker.GetTitle(), "容量水位评估 容量水位评估"))
+	assert.False(t, strings.HasSuffix(worker.GetTitle(), " "))
+}
+
+func TestTask_CancelledTitleGenerationStillFailsTaskCreation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	q := &generatorFakeQuerier{}
+	flowCtx := &FlowContext{
+		DB: q, UserID: 3, FlowID: 7,
+		Provider: generatorFakeProvider{
+			plan:      []tools.SubtaskInfo{},
+			titleErr:  context.Canceled,
+			flowTitle: "must not be used",
+		},
+		Publisher: &cascadeFakePublisher{}, MsgLog: generatorFakeMsgLog{},
+	}
+
+	_, err := NewTaskWorker(ctx, flowCtx, "check the service", nil)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, q.subtasks)
 }
 
 func TestTask_RefinerFailureKeepsTheExistingPlanOnlyForModelFailures(t *testing.T) {

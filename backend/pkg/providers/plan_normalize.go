@@ -282,10 +282,11 @@ func normalizeSubtaskPlanForLanguage(plan []tools.SubtaskInfo, flowType string, 
 		closing.Mode = planDefaultMode(plan, flowType)
 	}
 
-	maxAnalyses := TasksNumberLimit - 1
-	if maxAnalyses < 0 {
-		maxAnalyses = 0
+	maxPlanned := TasksNumberLimit - len(completed)
+	if maxPlanned < 1 {
+		maxPlanned = 1
 	}
+	maxAnalyses := maxPlanned - 1
 	if len(analyses) > maxAnalyses {
 		analyses = analyses[:maxAnalyses]
 	}
