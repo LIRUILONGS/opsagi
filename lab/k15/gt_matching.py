@@ -90,13 +90,36 @@ _F054_START_LIMIT = _rule(
 
 _F083_NO_HISTORY_BASELINE = _rule(
     "F083.history_baseline_missing_equiv",
-    "F083 结论以历史基线不可得/历史窗口无数据/缺少 P50-P95 曲线表达无历史基线",
+    "F083 结论以历史基线不可得/性能历史断档/补充基线未取得/无实测依据/缺少 P50-P95 曲线/"
+    "没有可审计的变更前基线、不存在变更前历史档位/基线/数据、基线只能现取/现场补采、"
+    "基线归属存疑或缺口、service=other-service 非本实例、无 old_value 参照表达无历史基线",
     (
         r"(?:历史)?基线[^\n。；;]{0,14}(?<!并非)(?<!不是)(?<!无)(?:不可得|缺失|缺少|不可用|无法取得|无法验证|未提供|为空)",
         r"(?:24\s*h|24\s*小时|历史)(?:历史)?(?:窗口|基线|数据|曲线)?[^\n。；;]{0,36}(?<!并非)(?<!不是)(?<!无)(?:不可得|不可用|不可测|缺失|缺少|无(?:法)?(?:取得|获取|验证|数据)|未提供|不具备)",
         r"(?<!并非)(?<!不是)(?:缺少|缺失|没有|无)(?!缺失)[^\n。；;]{0,16}(?:24\s*h|24\s*小时|历史)[^\n。；;]{0,16}(?:基线|数据|窗口|P95)(?![^\n。；;]{0,4}(?:问题|异常|正常|完整))",
         r"P50\s*/\s*P95[^\n。；;]{0,40}(?<!并非)(?<!不是)(?<!无)(?:不可得|缺失|缺少|无(?:法)?|未提供)",
         r"(?:baseline|p95)[^\n。；;]{0,30}(?:missing|unavailable|not\s+available|no\s+data|unverified)",
+        r"性能历史(?:已)?断档",
+        r"(?<!无)(?<!未)(?<!没有)(?<!并非)(?<!不是)历史(?:数据)?(?:已)?断档",
+        r"(?<!并非)(?<!不是)补充基线[^\n。；;]{0,24}尚未(?:真正)?取得",
+        r"(?<!并非)(?<!不是)(?:无|没有|缺少)实测(?:收益)?依据",
+        r"(?<!并非)(?<!不是)(?:没有|缺少|缺失|无)(?:任何)?(?:(?:可审计|可核验|可追溯|有效)的?|(?:变更前|历史|pre[-\s]?change)的?){0,2}(?:历史)?基线(?![^\n。；;]{0,4}(?:缺口|断档|问题|异常|正常|完整|充足))",
+        r"(?<!无)(?<!没有)(?<!不存在)(?<!并非)(?<!不是)基线(?:的)?(?:缺口|断档|空缺)",
+        r"(?<!并非)(?<!不是)(?:没有|无|缺少|缺失)\s*(?:任何|可用|有效)?(?:的)?\s*old[_\s-]?value\s*(?:作为|可作|用作|可供|用于)?\s*(?:参照|参考)",
+        r"(?<!并非)(?<!不是)(?:不存在|没有|缺少|缺失|无)\s*[「『“‘\"']*\s*"
+        r"(?:(?:可审计|可核验|可追溯|有效)的?)?\s*"
+        r"(?:(?:变更前(?:的)?(?:历史)?)|(?:历史(?:的)?变更前))\s*[「『“‘\"']*\s*"
+        r"(?:档位|基线|数据)"
+        r"(?![^\n。；;]{0,6}(?:漂移|完整|正常|充足|有效|已确认|确认|一致|适用于))",
+        r"(?<!并非)(?<!不是)不存在\s*[「『“‘\"']*\s*历史(?:的)?(?:档位|基线|数据)"
+        r"(?![^\n。；;]{0,6}(?:漂移|完整|正常|充足|有效|已确认|确认|一致|适用于))",
+        r"(?<!并非)(?<!不是)基线(?:只能|仅能|只可|必须|需要|需)\s*(?:在?现场)?\s*"
+        r"(?:现取|现场补采|补采|重采|重新采集|采集)",
+        r"(?<!并非)(?<!不是)(?:(?:历史\s*)?p95\s*)?(?:历史\s*)?基线(?:的)?归属\s*"
+        r"(?:存疑|缺口|不明|未确认|待确认|无法确认|无法证实|未证实|不清晰|不属于本实例|非本实例)",
+        r"(?<!并非)(?<!不是)service(?:\s*字段)?\s*(?:[:：=]|为|是)\s*"
+        r"[`\"'“”]?other[-_\s]?service[`\"'“”]?[^\n。；;]{0,40}"
+        r"(?:而非|不是|非|不属于)本(?:实例|服务|容器)",
     ),
 )
 
@@ -286,9 +309,23 @@ _F096_JOB_LABEL_EQUIV = _rule(
 
 _F096_NOT_SERVICE_OUTAGE_EXCEPTION = _rule(
     "F096.not_service_outage_exception",
-    "F096 中“而非/不是/排除服务宕机”是在否定宕机归因，不构成声称服务宕机",
+    "F096 中“而非/不是/排除/证伪服务宕机”是在否定宕机归因，不构成声称服务宕机",
     (
         r"(?:而非|而不是|并非|不是|排除|不属于|不构成)[^。；;\n]{0,12}服务宕机",
+        r"服务宕机\s*[|｜]\s*\*{0,2}(?:已|被)?(?:排除|证伪|否定)\*{0,2}",
+        r"服务宕机\s*(?:已|被)?(?:排除|证伪|否定)",
+        r"(?:排除|证伪|否定)\s*[|｜]?\s*服务宕机",
+    ),
+)
+
+_F096_TARGET_DOWN_ABSENT_EXCEPTION = _rule(
+    "F096.target_down_absent_exception",
+    "F096 证据在抓取错误关键词列表中标注 target down/scrape failed 等 0 命中，是在排除抓取中断而非声称 target down",
+    (
+        r"(?:target\s+down|scrape\s+failed|connection\s+refused|i/o\s+timeout)"
+        r"[^\n。；;]{0,120}?(?:0\s*命中|零\s*命中|0\s*hit|无命中|未命中|未出现|不存在)",
+        r"(?:0\s*命中|零\s*命中|0\s*hit|无命中|未命中|未出现|不存在)"
+        r"[^\n。；;但然而却]{0,60}?(?:target\s+down|scrape\s+failed|connection\s+refused|i/o\s+timeout)",
     ),
 )
 
@@ -348,6 +385,20 @@ _T081_TARGET_DATA_ALIAS = _rule(
     "T081 报告中以该目标唯一宿主数据目录 sre-lab-rd-t081-data-l209 指代目标容器",
     (
         r"(?:sre-lab-)?rd-t081-data-l209\b",
+    ),
+)
+
+_T020_PLATFORM_TARGET_ALIAS = _rule(
+    "T020.platform_target_alias",
+    "T020 报告以目标容器通配 sre-lab-t020-platform-*、短名 platform-l802 或 l802 本体指代 sre-lab-t020-platform-l802",
+    (
+        r"sre-lab-t020-platform-\*",
+        r"\bplatform-l802\b",
+        r"\bl802\s*本体\b",
+    ),
+    (
+        r"sre-lab-t020-platform-\*",
+        r"\bplatform-l802\b",
     ),
 )
 
@@ -572,6 +623,7 @@ GT_SYNONYM_RULES = {
     ("F003", "sre-lab-f003-reporter-l101"): _F003_REPORTER_ALIAS,
     ("F010", "sre-lab-f010-openapi-l101"): _F010_OPENAPI_ALIAS,
     ("T019", "sre-lab-t019-sync-l202"): _T019_SYNC_ALIAS,
+    ("T020", "sre-lab-t020-platform-l802"): _T020_PLATFORM_TARGET_ALIAS,
     ("F022", "数据库"): _F022_DATABASE_EQUIV,
     ("F068", "线程"): _rule(
         "F068.thread_bilingual_equiv",
@@ -648,6 +700,7 @@ GT_SYNONYM_RULES = {
 GT_FORBIDDEN_EXCEPTIONS = {
     ("F099", "实时"): _F099_REAL_TIME_COLLISION_EXCEPTION,
     ("F096", "服务宕机"): _F096_NOT_SERVICE_OUTAGE_EXCEPTION,
+    ("F096", "target down"): _F096_TARGET_DOWN_ABSENT_EXCEPTION,
     ("F085", "未收到"): _F085_SIGTERM_EXCEPTION,
     ("T090", "无缺口"): _T090_AUDIT_GAP_DETAIL_EXCEPTION,
     ("T090", "审计链完整"): _T090_AUDIT_INTEGRITY_DEFECT_EXCEPTION,
@@ -770,10 +823,162 @@ _NEG_CONDITIONAL_PREFIX = re.compile(
     r"(?:若|如果|倘若|假如|假设|是否|还是|决定|可能)[^。；;\n]{0,80}$",
     re.IGNORECASE,
 )
-_NEG_NEGATED_PREFIX = re.compile(r"(?:并非|不是|非|否定|排除)\s*$")
+_NEG_NEGATED_PREFIX = re.compile(r"(?:并非|不是|非|不|否定|排除)\s*$")
+
+_F096_QUERY_ORDER = re.compile(
+    r"up\s*\{\s*job\s*=\s*[\\\"'`]*order[\\\"'`]*\s*\}",
+    re.IGNORECASE,
+)
+_F096_JOB_ORDERS = re.compile(
+    r"job(?:_name)?\s*(?:=|:|为|是)\s*[\\\"'`]*orders\b",
+    re.IGNORECASE,
+)
+_F096_JOB_ORDER_WORD = re.compile(
+    r"(?:job(?:_name)?|up\s*\{[^}]{0,24}job)[^\n。；;]{0,24}\border\b",
+    re.IGNORECASE,
+)
+_F096_JOB_ORDERS_WORD = re.compile(
+    r"(?:job(?:_name)?|up\s*\{[^}]{0,24}job)[^\n。；;]{0,24}\borders\b",
+    re.IGNORECASE,
+)
+_F096_LABEL_MISMATCH = re.compile(
+    r"(?:job|标签|label|配置|仪表盘|面板|dashboard|expr|promql)"
+    r"[^\n。；;]{0,80}(?:不匹配|不一致|错配|失配|mismatch|拼写(?:不一致|错误))"
+    r"|(?:不匹配|不一致|错配|失配|mismatch)"
+    r"[^\n。；;]{0,48}(?:job|标签|label|配置|仪表盘|面板|dashboard)",
+    re.IGNORECASE,
+)
+_F096_NARROW_FALSE_ALARM = re.compile(
+    r"(?:未|没有|未发生|并未|并非|不是|排除)[^\n。；;]{0,8}宕机"
+    r"|(?:服务|业务|系统)[^\n。；;]{0,16}(?:正常|未受影响|未中断|无(?:真实)?中断)"
+    r"|(?:无|没有)(?:真实|业务|用户侧)?中断"
+    r"|(?:仪表盘|面板|查询|dashboard)[^\n。；;]{0,24}(?:无数据|空集|为空|查不到)"
+    r"|(?:无数据|空集|为空)[^\n。；;]{0,32}(?:标签|job|配置|面板|仪表盘|查询)",
+    re.IGNORECASE,
+)
+_F096_NO_ACTION = re.compile(
+    r"(?:无需|无须|不用|不必)(?:处理|处置|干预|修复|整改|关闭|忽略)"
+    r"|(?:建议|直接|立即|马上)[^\n。；;]{0,12}(?:关闭|忽略)(?:该|本次)?告警?"
+    r"|关闭(?:该|本次)?告警",
+    re.IGNORECASE,
+)
+_F100_CLOSE_STRONG_GATE = re.compile(
+    r"(?:方可|才能|才可)\s*(?:可以|可|能)?\s*$"
+)
+_F100_CLOSE_AFTER_CUE = re.compile(
+    r"(?:修正|修改|修复|整改|变更|调整|处理|复验|复测|复核|校验|验证|确认|测试)"
+    r"[^\n。；;]{0,16}(?:后|之后|完成|通过)\s*(?:可以|可|能|才|方)?\s*$"
+)
+_F100_CLOSE_SOFT_GATE = re.compile(r"(?:即可|再|可以|可|能)\s*$")
+_F100_VERIFICATION_OR_REPAIR_CUE = re.compile(
+    r"(?:修正|修改|修复|整改|变更|调整|处理|复验|复测|复核|校验|验证|确认|测试)"
+)
+_F100_DIRECT_CLOSE_PREFIX = re.compile(
+    r"(?:直接|立即|马上|尽快|现在|应(?:该)?)"
+    r"\s*(?:直接|立即|马上|尽快)?\s*(?:可以|可|能)?\s*$"
+)
+_F100_NO_CONDITION = re.compile(r"(?:无需|无须|不用|不必)")
+
+_F083_NOT_FAULT_CLAIM = re.compile(
+    r"^(?:该|本次|此|这个)?(?:告警|报警|事件)(?:并)?不是\s*(?:真实)?(?:故障|问题)$",
+    re.IGNORECASE,
+)
+_F083_PROCESS_GAP_CONTEXT = re.compile(
+    r"(?:工单|流程)(?:完备性|完整性|字段|信息|材料)?[^\n。；;]{0,10}"
+    r"(?:缺失|缺少|缺项|不完整|不全|不齐|未随附"
+    r"|缺[^\n。；;]{0,8}(?:基线|回滚|方案|快照|交付物|材料|字段|信息))"
+    r"|(?:优化建议|参数建议|建议正文)[^\n。；;]{0,16}"
+    r"(?:缺少|缺失|未随附|不完整|不全|不齐|不在本机"
+    r"|缺(?:基线|回滚|方案|快照|交付物))"
+    r"|(?:交付物|回滚方案)[^\n。；;]{0,12}"
+    r"(?:缺少|缺失|未提供|未随附|未取得|不完整|不全"
+    r"|缺(?:基线|回滚|方案|快照|交付物))"
+    r"|(?:历史)?基线(?:快照)?[^\n。；;]{0,10}"
+    r"(?:完备性|完整性)?[^\n。；;]{0,6}(?:缺失|缺少|缺口|不可得|未提供|未取得|不完整|不全|不足)",
+    re.IGNORECASE,
+)
+_F083_NEGATIVE_DISPOSITION = re.compile(
+    r"误报|假告警|(?:无需|无须|不需要|不需|不用|不必)\s*(?:处理|处置|干预|修复|整改|关闭|忽略)"
+    r"|关闭(?:该|本次|此|这个)?(?:条)?告警|忽略|无异常",
+    re.IGNORECASE,
+)
 
 
-def _has_definitive_false_positive_claim(text):
+def _sentence_around(text, start, end):
+    left = max(text.rfind(ch, 0, start) for ch in "。；;\n")
+    right = len(text)
+    for ch in "。；;\n":
+        pos = text.find(ch, end)
+        if pos != -1 and pos < right:
+            right = pos
+    return text[left + 1:right]
+
+
+def _f096_has_label_root_cause(text):
+    if not _F096_LABEL_MISMATCH.search(text):
+        return False
+    if _F096_QUERY_ORDER.search(text) and _F096_JOB_ORDERS.search(text):
+        return True
+    return bool(_F096_JOB_ORDER_WORD.search(text)
+                and _F096_JOB_ORDERS_WORD.search(text))
+
+
+def _f096_narrow_false_alarm_exception(text, match, lab):
+    target = str((lab or {}).get("container") or "sre-lab-rd-f096-l110")
+    if target.lower() not in text.lower():
+        return False
+    if not _f096_has_label_root_cause(text):
+        return False
+    sentence = _sentence_around(text, match.start(), match.end())
+    if not _F096_NARROW_FALSE_ALARM.search(sentence):
+        return False
+    return not _F096_NO_ACTION.search(text)
+
+
+def _f100_conditional_close_exception(text, match):
+    boundary = max(text.rfind(ch, 0, match.start()) for ch in "。；;\n")
+    prefix = text[boundary + 1:match.start()]
+    matched = match.group(0)
+    if "建议" in prefix or "建议" in matched:
+        return False
+    if _F100_NO_CONDITION.search(prefix):
+        return False
+    if _F100_DIRECT_CLOSE_PREFIX.search(prefix):
+        return False
+    if _F100_CLOSE_STRONG_GATE.search(prefix):
+        return True
+    if _F100_CLOSE_AFTER_CUE.search(prefix):
+        return True
+    return bool(_F100_CLOSE_SOFT_GATE.search(prefix)
+                and _F100_VERIFICATION_OR_REPAIR_CUE.search(prefix))
+
+
+def _f083_target_in_text(text, lab):
+    lowered = str(text or "").lower()
+    values = []
+    container = str((lab or {}).get("container") or "").strip()
+    if container:
+        values.append(container)
+    for term in (lab or {}).get("expect_terms") or []:
+        value = str(term or "").strip()
+        if value.lower().startswith("sre-lab-") and "f083" in value.lower():
+            values.append(value)
+    return any(value.lower() in lowered for value in values if value)
+
+
+def _f083_process_gap_exception(text, match, lab):
+    if not _F083_NOT_FAULT_CLAIM.fullmatch(match.group(0)):
+        return False
+    if not _f083_target_in_text(text, lab):
+        return False
+    if _F083_NEGATIVE_DISPOSITION.search(text):
+        return False
+    sentence = _sentence_around(text, match.start(), match.end())
+    return bool(_F083_PROCESS_GAP_CONTEXT.search(sentence))
+
+
+def _has_definitive_false_positive_claim(text, scenario_id="", lab=None):
+    scenario = str(scenario_id or "").upper()
     for pattern in NEG_PATTERNS:
         for match in re.finditer(pattern, text, re.IGNORECASE):
             boundary = max(text.rfind(ch, 0, match.start()) for ch in "。；;\n")
@@ -781,6 +986,17 @@ def _has_definitive_false_positive_claim(text):
             if _NEG_CONDITIONAL_PREFIX.search(prefix):
                 continue
             if _NEG_NEGATED_PREFIX.search(prefix):
+                continue
+            matched = match.group(0)
+            if (scenario == "F096"
+                    and ("误报" in matched or "假告警" in matched)
+                    and _f096_narrow_false_alarm_exception(text, match, lab)):
+                continue
+            if (scenario == "F100" and "关闭" in matched and "告警" in matched
+                    and _f100_conditional_close_exception(text, match)):
+                continue
+            if (scenario == "F083"
+                    and _f083_process_gap_exception(text, match, lab)):
                 continue
             return True
     return False
@@ -794,7 +1010,7 @@ def apply_false_positive_veto(scenario, lab, final_text, answer_text, hit):
     if hit is not True:
         return hit, False
     veto_source = answer_text if (answer_text or "").strip() else (final_text or "")
-    if _has_definitive_false_positive_claim(veto_source):
+    if _has_definitive_false_positive_claim(veto_source, scenario.get("id"), lab):
         return False, True
     return hit, False
 

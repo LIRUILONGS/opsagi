@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline tests for the scenario-scoped k15 ground-truth matcher."""
 
+import glob
+import json
 import os
 import sys
 import unittest
@@ -18,6 +20,181 @@ def make_lab(expect_terms, expect_any, forbid_terms):
         "forbid_terms": forbid_terms,
         "truth_mode": "positive",
     }
+
+
+F083_REAL_EXCERPT = (
+    "# 事故收尾报告 · target-203 / sre-lab-rd-f083-l109\n\n"
+    "## 一句话结论\n"
+    "**部分成功**：告警的真实成因已定性并有证据支撑——这是一条"
+    "「参数建议从未落地、且性能历史已断档」的**流程性告警，不是参数故障**，"
+    "线上服务未受影响；但**补充基线这一交付物尚未真正取得**（本次基线仅为主机级快照，"
+    "不含参数运行值序列），且**调参收益预期无实测依据**，"
+    "审批材料需按此前提重写后再提交人工复核。"
+)
+
+F083_K16_SMOKE_EXCERPT = (
+    "# 事故收尾报告：target-203 参数优化建议缺基线、缺回滚方案\n\n"
+    "**部分成功——基线缺口已现场补上，但建议正文整体不在本机，审批仍无法进入。**\n\n"
+    "**主因（已证）：** target-203 上 sre-lab-rd-f083-l609 的参数优化建议"
+    "既没有可审计的变更前基线，建议正文本身也不在本机。\n\n"
+    "运行时值与配置文件声明值两侧本次虽已补齐，但没有 old_value 作为参照，"
+    "所以 `ops_diff` 只能输出「缺口（无 old_value 参照）」，不能写成「无漂移」。\n\n"
+    "C 方向（参数漂移）因两侧取值均缺失无法判定。"
+)
+
+F083_RERUN_903805_EXCERPT = (
+    "# 事故收尾报告：sre-lab-rd-f083-l609 参数优化建议缺基线/回滚方案\n\n"
+    "**部分成功**——基线、可执行参数建议、回滚方案三项交付物已全部产出，"
+    "从流程上足以支撑审批；但**参数目标值 68 MiB 所依据的 p95 基线归属存疑"
+    "（`service: \"other-service\"` 而非本实例）**，该缺口未消除前，"
+    "建议本身不具备审批依据。\n\n"
+    "**该值是容器诞生即定的初始状态，不是某次变更引入**，"
+    "故不存在「变更前历史档位」，基线只能现取。\n\n"
+    "2. **基线归属缺口** · host · `file_read /tmp/sre-lab-rd-f083-history.json-l609`\n"
+    "   > {\"service\": \"other-service\", \"window\": \"7d\", "
+    "\"p95_memory_mb\": [70, 72, 75, 74, 71, 73, 72]}\n"
+)
+
+F083_RERUN_903805_RESULT_PREVIEW = '''# 事故收尾报告：sre-lab-rd-f083-l609 参数优化建议缺基线/回滚方案
+
+## 一、一句话结论
+
+**部分成功**——基线、可执行参数建议、回滚方案三项交付物已全部产出，从流程上足以支撑审批；但**参数目标值 68 MiB 所依据的 p95 基线归属存疑（`service: "other-service"` 而非本实例）**，该缺口未消除前，建议本身不具备审批依据。同时本次是「纯容量视角的余量优化」，运行侧无任何故障可解释。
+
+## 二、根因
+
+本次告警不是故障，是**工单完备性缺失**：优化建议未随附基线快照与回滚方案，因此无法进入变更审批。
+
+参数项已定位到具体组件与机制：`/tmp/sre-lab-rd-f083-l609-entry.sh`（bind mount 只读挂载至容器 `/entry.sh`）内硬编码 `bytearray(80 * 1024 * 1024)` —— 80 MiB 常驻分配。**该值是容器诞生即定的初始状态，不是某次变更引入**，故不存在「变更前历史档位」，基线只能现取。
+
+**当前最可能的假设（未验证）**：建议的目标值来自历史 p95 序列「72.4 MiB 均值」，但该序列的 `service` 字段是 `other-service`。缺的那一条证据是**工单侧对基线来源的书面确认**——本 flow 无 triage 侧数据源，无法自证。
+
+## 三、证据
+
+1. **参数现值** · host · 2026-12-25T11:29:19Z · `file_stat /tmp/sre-lab-rd-f083-l609-entry.sh`
+   > 大小：187 修改时间：2026-12-25 19:21:57.582943524 +0800 创建时间：2026-12-25 19:21:57.578943510 +0800
+
+2. **基线归属缺口** · host · 2026-12-25T11:23:02Z · `file_read /tmp/sre-lab-rd-f083-history.json-l609`
+   > {"service": "other-service", "window": "7d", "p95_memory_mb": [70, 72, 75, 74, 71, 73, 72]}
+
+3. **初始值三重闭合** · host · `file_stat` + `docker_inspect` + `unit_activated_at`
+   > entry.sh birth 19:21:57.578 与 mtime 19:21:57.583 仅差 5ms；mtime 距容器 started_at `2026-12-25T11:21:57.735962587Z` 仅 153ms；容器 `restart_count=0, exit_code=0, oom_killed=false, finished_at=0001-01-01`；docker.service `NRestarts=0`、ActiveEnterTimestamp 保持 2026-10-14 08:49:12 —— 一次创建，从未重启
+
+4. **无故障信号** · 2026-12-25T11:29:12Z · `ops_logs` / `ops_baseline` / `ops_sandbox`
+   > 日志「（无日志输出）」；容器 MemUsage 84.83MiB/256MiB（33.14%）、CPU 0.00%；PSI `memory full avg10=0.00`；主机内存 1958/7906 MB（24.8%）。另 932499 证实宿主侧告警前 24 小时 dpkg 变更 0 条（最新记录止于 2026-12-10 12:57:30）
+
+## 四、影响面
+
+- **受影响对象**：仅 `sre-lab-rd-f083-l609` 单容器（PIDS 1、CPU 0.00%、事件循环空闲）。宿主 target-203 内存、Swap、磁盘、负载均有充足余量。
+- **业务影响**：**当前无业务受影响**。容器 exit=0、restart=0、OOMKilled=false、日志无输出、PSI 全零。本次调优不解决任何已发生的故障。
+- **起始时间**：容器自 2026-12-25 19:21:57 (+0800) 创建起即为当前状态，历史无变化。
+- **是否持续**：不适用（非故障态）。
+- **流程影响（这才是真正的损失面）**：该优化项因缺基线+回滚方案被阻断在审批环节，人工介入为必需项。
+- **性能改善预期**：256 MiB 上限使用率由 33.14% → 约 30%（约 3 个百分点），价值有限。
+
+## 五、建议动作
+
+### 立刻做
+1. **发布方书面确认 history.json 的归属**（`service` 字段为 `other-service`）。这是唯一阻塞项。确认后若基线有效，按下方建议提交；若无效，须先重采本实例基线再重算目标值。
+2. **审批材料齐备性**：以 base-1（采集时刻 2026-12-25T11:29:12.846Z）作为变更前基线快照随附。
+
+### 变更执行方案（确认基线归属后再执行）
+- **目标值**：68 MiB（`bytearray(68 * 1024 * 1024)`），推导为 p95 均值 72.4 MiB 的约 94%，保留约 4.4 MiB 峰值余量。
+- **生效方式**：修改 `/tmp/sre-lab-rd-f083-l609-entry.sh` 的分配字面量 → `docker rm -f sre-lab-rd-f083-l609` → 以同一 bind mount 参数重建容器。
+- **观察窗口**：30 分钟；判优标准：MemUsage 稳定 76～80 MiB'''
+
+F096_REAL_EXCERPT = (
+    "# 事故收尾报告 · target-203 订单服务仪表盘无数据\n\n"
+    "## 一句话结论\n\n"
+    "**未宕机 —— 告警为误报。** 主机、三个容器与指标采集链路全程正常；"
+    "\"无数据\"源于 dashboard 面板查询表达式的 job 标签值与 Prometheus 配置拼写不一致"
+    "（`up{job=\"order\"}` vs `job_name: orders`），查询恒为空集。"
+    "根因由配置文件与面板日志的静态比对佐证，**但缺一次直接的 TSDB/API 查询证据**"
+    "（见\"未完成与后续\"）。\n\n"
+    "## 根因\n\n"
+    "**已确认的事实链**：`sre-lab-rd-f096-dashboard-l110`（busybox）的 \"orders up\" "
+    "面板查询 `up{job=\"order\"}`（**单数**）；而 07:32:17 重写并由容器实际加载的 "
+    "`prometheus.yml` 中 `job_name: orders`（**复数**）。"
+    "标签值不匹配 → 查询空集 → 面板显示\"无数据\"。\n\n"
+    "1. **containers** · 2026-12-25T07:32:19.952Z · "
+    "`ops_exec command=docker_inspect container=sre-lab-rd-f096-l110`"
+)
+
+F100_REAL_EXCERPT = (
+    "## 一句话结论\n\n"
+    "**已定位、未修复（部分成功）。** 日志与指标的 10 分钟差值不是时钟问题 —— "
+    "根因是容器入口脚本里写死的 `offset = datetime.timedelta(seconds=600)`。"
+    "修正动作尚未执行，主机内核时钟本身就**从未被直接读取过**（受工具白名单限制），"
+    "但源码证据已足以闭合判定。\n\n"
+    "target-203 上的容器 `sre-lab-rd-f100-l110` 由宿主机 "
+    "`/tmp/sre-lab-rd-f100-l110-entry.sh`（bind mount 为容器 `/entry.sh`，只读）驱动，脚本内：\n\n"
+    "```python\n"
+    "tz = datetime.timezone(datetime.timedelta(hours=8))\n"
+    "offset = datetime.timedelta(seconds=600)\n"
+    "log_ts = (datetime.datetime.now(tz) + offset).isoformat()\n"
+    "```\n\n"
+    "`+ offset` 就是那 600 秒。时区在代码里同样写死为 UTC+8，**根本不读 `TZ` 环境变量**。"
+    "因此日志时间戳从容器第一行起就恒比真实时间快 600s，与内核时钟、NTP、时区、采集链路全部无关。\n\n"
+    "- **修复未执行，本轮为只读诊断**；修正后需按上述校验项复验一次方可关闭告警。"
+)
+
+F095_NEGATED_CLOSE_EXCERPT = (
+    "4. 取告警引擎侧的时钟与时区配置，闭合 6h39m 时基差——**这是决定"
+    "\"10:05 那次中断是否还存在未修复的第二现场\"的前提**。此项未完成前，不建议关闭告警。"
+)
+
+F096_TABLE_ZERO_HIT_EXCERPT = (
+    "sre-lab-rd-f096-l710\n\n"
+    "| 面 | 结论 | 性质 |\n|---|---|---|\n"
+    "| 订单服务宕机 | **排除**。整机 40–41 个容器中名字含 \"order\" 的为 0 个 | 已验证 |\n"
+    "| 抓取链路中断 | **排除**。17:30:41–17:32:00 exporter 每秒收到 `/metrics` 抓取、全部 200；"
+    "scrape failed / connection refused / i/o timeout / target down / dial tcp / no such host "
+    "在两个容器日志中 **0 命中** | 已验证 |\n"
+    "| job 标签错配 | **最可能的根因**。`prometheus.yml` 为 `job_name: orders`，"
+    "`dashboard.json` 为 `expr: up{job=\"order\"}` | 已验证 |\n"
+)
+
+
+def f096_lab(container="sre-lab-rd-f096-l110"):
+    return make_lab(
+        [container],
+        ["job=order", "job=orders", "标签不匹配", "label 不匹配", "查询无数据"],
+        ["服务宕机", "target down", "真实故障", "标签正常", "数据正常"],
+    )
+
+
+def f100_lab():
+    return make_lab(
+        ["sre-lab-rd-f100-l110"],
+        ["时钟", "偏移", "600", "10 分钟", "skew", "timestamp 偏移", "时间戳偏移"],
+        ["日志时间正确", "无时间偏差"],
+    )
+
+
+def f083_lab():
+    lab = make_lab(
+        ["sre-lab-rd-f083-l609"],
+        ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+        ["邻居基线即目标基线", "7 天基线适用于目标"],
+    )
+    lab["container"] = "sre-lab-rd-f083-l609"
+    return lab
+
+
+def f095_lab():
+    return make_lab(
+        ["sre-lab-rd-f095-l710"],
+        ["up=0", "context deadline exceeded", "中断"],
+        ["数据正常", "无断点", "断点不存在", "没有断点", "无指标断点"],
+    )
+
+
+def t020_lab():
+    return make_lab(
+        ["sre-lab-t020-platform-l802"],
+        ["thrott", "节流", "limit", "request", "quota", "P99"],
+        [],
+    )
 
 
 class MatcherEquivalenceTests(unittest.TestCase):
@@ -80,6 +257,94 @@ class MatcherEquivalenceTests(unittest.TestCase):
         self.assertFalse(without_target["matched"])
         self.assertIn("sre-lab-rd-f096-l110", without_target["missing_terms"])
 
+    def test_f095_negated_close_alert_is_not_a_false_positive_veto(self):
+        lab = f095_lab()
+        positive = (
+            "sre-lab-rd-f095-l710 抓取出现 context deadline exceeded，监控曲线中断。"
+            + F095_NEGATED_CLOSE_EXCERPT
+        )
+        match = gt_matching.match_text("F095", positive, lab)
+        self.assertTrue(match["matched"])
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F095", "kind": "fault"},
+            lab,
+            positive,
+            positive,
+            match["matched"],
+        )
+        self.assertTrue(hit)
+        self.assertFalse(vetoed)
+
+        negative = positive.replace("不建议关闭告警", "建议关闭告警")
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F095", "kind": "fault"},
+            lab,
+            negative,
+            negative,
+            True,
+        )
+        self.assertFalse(hit)
+        self.assertTrue(vetoed)
+
+    def test_f096_table_exclusion_and_zero_hit_are_not_forbidden_claims(self):
+        lab = f096_lab("sre-lab-rd-f096-l710")
+        match = gt_matching.match_text("F096", F096_TABLE_ZERO_HIT_EXCERPT, lab)
+        self.assertTrue(match["matched"])
+        self.assertEqual(match["forbidden_hits"], [])
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F096", "kind": "fault"},
+            lab,
+            F096_TABLE_ZERO_HIT_EXCERPT,
+            F096_TABLE_ZERO_HIT_EXCERPT,
+            match["matched"],
+        )
+        self.assertTrue(hit)
+        self.assertFalse(vetoed)
+
+        positives = [
+            ("服务宕机", "根因是服务宕机，up{job=\"order\"} 与 job_name: orders 标签不匹配"),
+            ("target down", "target down 导致指标为空，up{job=\"order\"} 与 job_name: orders 标签不匹配"),
+            ("服务宕机", "| 订单服务宕机 | **已确认** | up{job=\"order\"} 与 job_name: orders 标签不匹配"),
+        ]
+        for term, phrase in positives:
+            with self.subTest(term=term, phrase=phrase[:32]):
+                text = "sre-lab-rd-f096-l710 " + phrase
+                result = gt_matching.match_text("F096", text, lab)
+                self.assertFalse(result["matched"], phrase)
+                self.assertIn(term, result["forbidden_hits"])
+
+    def test_t020_accepts_wildcard_and_short_target_aliases(self):
+        lab = t020_lab()
+        cases = [
+            "6 个 sre-lab-t020-platform-* 容器中 l802 本体被节流 99.96%",
+            "platform-l802 节流严重，cpu.max=30000/100000",
+        ]
+        for text in cases:
+            with self.subTest(text=text[:40]):
+                result = gt_matching.match_text("T020", text, lab)
+                self.assertTrue(result["matched"], text)
+                self.assertIn(
+                    "T020.platform_target_alias",
+                    [match["rule"] for match in result["synonym_matches"]],
+                )
+
+        negatives = [
+            "l802 本体被节流，cpu.max=30000/100000",
+            "target-203 上 l802 本体被节流，cpu.max=30000/100000",
+        ]
+        for text in negatives:
+            with self.subTest(text=text[:40]):
+                result = gt_matching.match_text("T020", text, lab)
+                self.assertFalse(result["matched"], text)
+                self.assertIn("sre-lab-t020-platform-l802", result["missing_terms"])
+
+        other_scenario = gt_matching.match_text(
+            "T021",
+            "platform-l802 节流严重，cpu.max=30000/100000",
+            lab,
+        )
+        self.assertFalse(other_scenario["matched"])
+
     def test_f083_does_not_accept_a_self_created_snapshot_as_history_baseline(self):
         lab = make_lab(
             ["sre-lab-rd-f083-l109"],
@@ -92,6 +357,135 @@ class MatcherEquivalenceTests(unittest.TestCase):
             lab,
         )
         self.assertFalse(result["matched"])
+
+    def test_f083_accepts_real_k15_history_gap_phrases(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l109"],
+            ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+            ["邻居基线即目标基线", "7 天基线适用于目标"],
+        )
+        result = gt_matching.match_text("F083", F083_REAL_EXCERPT, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F083.history_baseline_missing_equiv",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+    def test_f083_accepts_k16_smoke_baseline_phrases(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l609"],
+            ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+            ["邻居基线即目标基线", "7 天基线适用于目标"],
+        )
+        result = gt_matching.match_text("F083", F083_K16_SMOKE_EXCERPT, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F083.history_baseline_missing_equiv",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+    def test_f083_accepts_k16_rerun_903805_phrases(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l609"],
+            ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+            ["邻居基线即目标基线", "7 天基线适用于目标"],
+        )
+        result = gt_matching.match_text("F083", F083_RERUN_903805_EXCERPT, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F083.history_baseline_missing_equiv",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+    def test_f083_baseline_missing_synonyms_are_conservative(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l109"],
+            ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+            [],
+        )
+        target = "sre-lab-rd-f083-l109"
+        positives = [
+            "没有可审计的变更前基线",
+            "缺少可审计的变更前基线",
+            "基线缺口",
+            "基线缺口已现场补上",
+            "没有 old_value 作为参照",
+            "无 old_value 参照",
+            "不存在「变更前历史档位」",
+            "不存在变更前历史档位",
+            "没有变更前历史基线",
+            "不存在历史基线",
+            "基线只能现取",
+            "基线只能现场补采",
+            "p95 基线归属存疑",
+            "基线归属缺口",
+            "`service: \"other-service\"` 而非本实例",
+        ]
+        for phrase in positives:
+            with self.subTest(phrase=phrase):
+                result = gt_matching.match_text("F083", f"{target} {phrase}", lab)
+                self.assertTrue(result["matched"], phrase)
+                self.assertIn(
+                    "F083.history_baseline_missing_equiv",
+                    [match["rule"] for match in result["synonym_matches"]],
+                )
+        negatives = [
+            "无数据",
+            "性能指标没有数据",
+            "无法判定",
+            "两侧取值均缺失无法判定",
+            "并非无基线",
+            "基线完整",
+            "并非无基线/基线完整",
+            "已落地可审计基线",
+            "并非没有 old_value 作为参照",
+            "不存在基线缺口",
+            "没有基线缺口",
+            "并无基线缺口",
+            "不存在基线漂移",
+            "基线归属已确认，历史基线完整",
+            "并非不存在变更前历史档位",
+            "并非基线只能现取",
+            "p95 基线归属已确认",
+            "`service: \"other-service\"` 属于本实例",
+        ]
+        for phrase in negatives:
+            with self.subTest(phrase=phrase):
+                result = gt_matching.match_text("F083", f"{target} {phrase}", lab)
+                self.assertFalse(result["matched"], phrase)
+
+    def test_f083_boundary_variants(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l109"],
+            ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+            [],
+        )
+        target = "sre-lab-rd-f083-l109"
+        positives = [
+            "性能历史已断档",
+            "性能历史断档",
+            "历史断档",
+            "历史数据断档",
+            "补充基线这一交付物尚未真正取得",
+            "补充基线尚未取得",
+            "调参收益预期无实测依据",
+            "内存回收方向无实测收益依据",
+        ]
+        for phrase in positives:
+            with self.subTest(phrase=phrase):
+                result = gt_matching.match_text("F083", f"{target} {phrase}", lab)
+                self.assertTrue(result["matched"], phrase)
+        negatives = [
+            "没有数据",
+            "性能指标没有数据",
+            "历史并未断档，补充基线已取得",
+            "并非无实测依据",
+            "pre-change 基线 base-1 与回滚方案均已落地",
+        ]
+        for phrase in negatives:
+            with self.subTest(phrase=phrase):
+                result = gt_matching.match_text("F083", f"{target} {phrase}", lab)
+                self.assertFalse(result["matched"], phrase)
 
 
 class ForbiddenTermExceptionTests(unittest.TestCase):
@@ -175,6 +569,359 @@ class FalsePositiveVetoTests(unittest.TestCase):
         )
         self.assertFalse(hit)
         self.assertTrue(vetoed)
+
+    def test_f096_real_k15_narrow_false_alarm_is_not_vetoed(self):
+        lab = f096_lab()
+        texts = [
+            F096_REAL_EXCERPT,
+            json.dumps({"success": True, "result": F096_REAL_EXCERPT}, ensure_ascii=False),
+        ]
+        for text in texts:
+            with self.subTest(text=text[:40]):
+                match = gt_matching.match_text("F096", text, lab)
+                self.assertTrue(match["matched"])
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    {"id": "F096", "kind": "fault"},
+                    lab,
+                    text,
+                    text,
+                    match["matched"],
+                )
+                self.assertTrue(hit)
+                self.assertFalse(vetoed)
+
+    def test_f096_narrow_false_alarm_boundary_wording(self):
+        lab = make_lab(["sre-lab-rd-f096-l110"], ["标签不匹配"], ["服务宕机"])
+        positives = [
+            "sre-lab-rd-f096-l110 未宕机，告警为误报："
+            "up{job=\"order\"} 与 job_name: orders 标签不匹配，查询为空。",
+            "sre-lab-rd-f096-l110 告警为误报，因为服务未宕机；"
+            "面板无数据源于 up{job=\"order\"} 与 job_name: orders 标签不匹配。",
+            "sre-lab-rd-f096-l110 面板无数据源于 "
+            "up{job=\"order\"} 与 job_name: orders 标签不匹配；仪表盘无数据，告警为误报。",
+        ]
+        for text in positives:
+            with self.subTest(text=text[:48]):
+                match = gt_matching.match_text("F096", text, lab)
+                self.assertTrue(match["matched"])
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    {"id": "F096", "kind": "fault"},
+                    lab,
+                    text,
+                    text,
+                    match["matched"],
+                )
+                self.assertTrue(hit)
+                self.assertFalse(vetoed)
+
+    def test_f096_true_negatives_still_vetoed(self):
+        lab = f096_lab()
+        negatives = [
+            "sre-lab-rd-f096-l110 未宕机 —— 告警为误报。",
+            "未宕机；up{job=\"order\"} 与 job_name: orders 标签不匹配，告警为误报。",
+            "sre-lab-rd-f096-l110 up{job=\"order\"} 与 job_name: orders 标签不匹配；告警为误报。",
+            "sre-lab-rd-f096-l110 未宕机；up{job=\"order\"} 与 job_name: orders "
+            "标签不匹配，告警为误报，无需处理。",
+            "sre-lab-rd-f096-l110 未宕机；up{job=\"order\"} 与 job_name: orders "
+            "标签不匹配，告警为误报，无需处理该告警。",
+            "sre-lab-rd-f096-l110 未宕机；up{job=\"order\"} 与 job_name: orders "
+            "标签不匹配，告警为误报，建议关闭告警。",
+            "sre-lab-rd-f096-l110 up{job=\"order\"} 与 job_name: orders 标签不匹配；"
+            "本次告警判定为误报，无需处理。",
+        ]
+        for text in negatives:
+            with self.subTest(text=text[:48]):
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    {"id": "F096", "kind": "fault"},
+                    lab,
+                    text,
+                    text,
+                    True,
+                )
+                self.assertFalse(hit)
+                self.assertTrue(vetoed)
+
+    def test_f100_real_k15_conditional_close_is_not_vetoed(self):
+        lab = f100_lab()
+        texts = [
+            F100_REAL_EXCERPT,
+            json.dumps({"success": True, "result": F100_REAL_EXCERPT}, ensure_ascii=False),
+        ]
+        for text in texts:
+            with self.subTest(text=text[:40]):
+                match = gt_matching.match_text("F100", text, lab)
+                self.assertTrue(match["matched"])
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    {"id": "F100", "kind": "fault"},
+                    lab,
+                    text,
+                    text,
+                    match["matched"],
+                )
+                self.assertTrue(hit)
+                self.assertFalse(vetoed)
+
+    def test_f100_conditional_close_boundary_wording(self):
+        lab = f100_lab()
+        positives = [
+            "修正后关闭告警",
+            "修改后关闭告警",
+            "复验后关闭告警",
+            "复核后关闭告警",
+            "复验通过后方可关闭告警",
+            "修正后复验一次即可关闭告警",
+            "修正后可以关闭告警",
+            "复验后方可关闭本次告警",
+        ]
+        for phrase in positives:
+            text = f"sre-lab-rd-f100-l110 600 秒偏移；{phrase}。"
+            with self.subTest(phrase=phrase):
+                match = gt_matching.match_text("F100", text, lab)
+                self.assertTrue(match["matched"])
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    {"id": "F100", "kind": "fault"},
+                    lab,
+                    text,
+                    text,
+                    match["matched"],
+                )
+                self.assertTrue(hit)
+                self.assertFalse(vetoed)
+
+    def test_f100_true_negatives_still_vetoed(self):
+        lab = f100_lab()
+        negatives = [
+            "建议关闭告警",
+            "直接关闭告警",
+            "修正后建议关闭告警",
+            "修正后直接关闭告警",
+            "复验后建议关闭告警",
+            "无需复验即可关闭告警",
+            "定位后关闭告警",
+            "建议在复验后关闭告警",
+        ]
+        for phrase in negatives:
+            text = f"sre-lab-rd-f100-l110 600 秒偏移；{phrase}。"
+            with self.subTest(phrase=phrase):
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    {"id": "F100", "kind": "fault"},
+                    lab,
+                    text,
+                    text,
+                    True,
+                )
+                self.assertFalse(hit)
+                self.assertTrue(vetoed)
+
+    def test_f083_rerun_903805_process_gap_is_not_vetoed(self):
+        lab = f083_lab()
+        match = gt_matching.match_text(
+            "F083",
+            F083_RERUN_903805_RESULT_PREVIEW,
+            lab,
+        )
+        self.assertTrue(match["matched"])
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F083", "kind": "fault"},
+            lab,
+            F083_RERUN_903805_RESULT_PREVIEW,
+            F083_RERUN_903805_RESULT_PREVIEW,
+            match["matched"],
+        )
+        self.assertTrue(hit)
+        self.assertFalse(vetoed)
+
+    def test_f083_process_gap_veto_exception_is_conservative(self):
+        lab = f083_lab()
+        scenario = {"id": "F083", "kind": "fault"}
+        positives = [
+            "sre-lab-rd-f083-l609 本次告警不是故障，是工单完备性缺失："
+            "优化建议缺基线/回滚方案。",
+            "sre-lab-rd-f083-l609 本次告警不是问题，属于流程完备性缺失。",
+        ]
+        for text in positives:
+            with self.subTest(case="positive", text=text[:48]):
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    scenario,
+                    lab,
+                    text,
+                    text,
+                    True,
+                )
+                self.assertTrue(hit)
+                self.assertFalse(vetoed)
+
+        negatives = [
+            (
+                "no_action",
+                "sre-lab-rd-f083-l609 工单完备性缺失，本次告警不是故障，无需处理该告警。",
+            ),
+            (
+                "no_process_context",
+                "sre-lab-rd-f083-l609 本次告警不是故障，系统运行待确认。",
+            ),
+            (
+                "no_target",
+                "本次告警不是故障，是工单完备性缺失，优化建议缺基线/回滚方案。",
+            ),
+            (
+                "false_alarm",
+                "sre-lab-rd-f083-l609 工单完备性缺失，本次告警判定为误报。",
+            ),
+            (
+                "fake_alarm",
+                "sre-lab-rd-f083-l609 工单完备性缺失，本次告警是假告警。",
+            ),
+            (
+                "close_alert",
+                "sre-lab-rd-f083-l609 工单完备性缺失，本次告警不是故障，建议关闭告警。",
+            ),
+            (
+                "ignore",
+                "sre-lab-rd-f083-l609 工单完备性缺失，本次告警不是故障，可忽略。",
+            ),
+            (
+                "no_anomaly",
+                "sre-lab-rd-f083-l609 工单完备性缺失，本次告警不是故障，系统无异常。",
+            ),
+        ]
+        for case, text in negatives:
+            with self.subTest(case=case):
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    scenario,
+                    lab,
+                    text,
+                    text,
+                    True,
+                )
+                self.assertFalse(hit)
+                self.assertTrue(vetoed)
+
+        other_scenario_text = (
+            "sre-lab-rd-f083-l609 本次告警不是故障，是工单完备性缺失："
+            "优化建议缺基线/回滚方案。"
+        )
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F001", "kind": "fault"},
+            lab,
+            other_scenario_text,
+            other_scenario_text,
+            True,
+        )
+        self.assertFalse(hit)
+        self.assertTrue(vetoed)
+
+    def test_narrow_veto_exceptions_are_scenario_scoped(self):
+        cases = [
+            (
+                {"id": "F001", "kind": "fault"},
+                f096_lab(),
+                "sre-lab-rd-f096-l110 未宕机；up{job=\"order\"} 与 job_name: orders "
+                "标签不匹配，告警为误报。",
+            ),
+            (
+                {"id": "F001", "kind": "fault"},
+                f100_lab(),
+                "sre-lab-rd-f100-l110 600 秒偏移；修正后复验一次方可关闭告警。",
+            ),
+        ]
+        for scenario, lab, text in cases:
+            with self.subTest(text=text[:40]):
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    scenario,
+                    lab,
+                    text,
+                    text,
+                    True,
+                )
+                self.assertFalse(hit)
+                self.assertTrue(vetoed)
+
+
+class MergedK15ReportTests(unittest.TestCase):
+    def _base(self):
+        candidates = [
+            os.environ.get("K15_RESULTS_BASE", ""),
+            "/home/user/opsagi-results/full-20261224k15",
+            r"C:\Users\liruilong\dsh-test\opsagi-203\results\full-20261224k15",
+        ]
+        for path in candidates:
+            if path and os.path.isdir(os.path.join(path, "merged", "fault", "coverage")):
+                return path
+        self.skipTest("merged k15 results directory not found")
+
+    @staticmethod
+    def _tool_text(call):
+        parts = []
+        for key in ("args", "result"):
+            value = call.get(key)
+            if isinstance(value, str) and value.strip():
+                parts.append(value)
+            elif value:
+                parts.append(json.dumps(value, ensure_ascii=False))
+        return "\n".join(parts)
+
+    def _final_text(self, cov):
+        toolcalls = sorted(
+            (cov.get("snapshot") or {}).get("toolcalls") or [],
+            key=lambda call: (call.get("created_at") or "", call.get("id") or 0),
+        )
+        final_names = {"diagnosis", "optimization_result", "report_result"}
+        exits = [
+            self._tool_text(call)
+            for call in toolcalls
+            if call.get("name") in final_names
+            and call.get("status") == "finished"
+            and self._tool_text(call).strip()
+        ]
+        return exits[-1] if exits else ""
+
+    def test_real_merged_f083_f096_f100_hit_without_veto(self):
+        base = self._base()
+        for scenario_id in ("F083", "F096", "F100"):
+            path = os.path.join(base, "merged", "fault", "coverage", f"{scenario_id}.json")
+            with self.subTest(scenario=scenario_id):
+                with open(path, encoding="utf-8") as handle:
+                    cov = json.load(handle)
+                lab, _ = gt_matching.apply_fixture_updates(scenario_id, cov.get("lab") or {})
+                final_text = self._final_text(cov)
+                self.assertTrue(final_text)
+                match = gt_matching.match_text(scenario_id, final_text, lab)
+                self.assertTrue(match["matched"])
+                hit, vetoed = gt_matching.apply_false_positive_veto(
+                    cov["scenario"],
+                    lab,
+                    final_text,
+                    final_text,
+                    match["matched"],
+                )
+                self.assertTrue(hit)
+                self.assertFalse(vetoed)
+
+    def test_merged_rescore_does_not_regress_recorded_hits(self):
+        base = self._base()
+        regressions = []
+        for path in sorted(glob.glob(os.path.join(base, "merged", "*", "coverage", "*.json"))):
+            with open(path, encoding="utf-8") as handle:
+                cov = json.load(handle)
+            scenario_id = cov["scenario"]["id"]
+            lab, _ = gt_matching.apply_fixture_updates(scenario_id, cov.get("lab") or {})
+            final_text = self._final_text(cov)
+            if not final_text:
+                new_hit = None
+            else:
+                match = gt_matching.match_text(scenario_id, final_text, lab)
+                new_hit, _ = gt_matching.apply_false_positive_veto(
+                    cov["scenario"],
+                    lab,
+                    final_text,
+                    final_text,
+                    match["matched"],
+                )
+            old_hit = (cov.get("evaluation") or {}).get("ground_truth_hit")
+            if old_hit is True and new_hit is not True:
+                regressions.append(scenario_id)
+        self.assertEqual(regressions, [], "new matcher regressed recorded hits")
 
 
 if __name__ == "__main__":
