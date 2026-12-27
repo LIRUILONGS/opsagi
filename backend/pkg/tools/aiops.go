@@ -194,6 +194,27 @@ type EvidenceItem struct {
 // the required item fields is what lets the model repair it in one round.
 type EvidenceItems []EvidenceItem
 
+// EvidenceFlowCall is a completed tool call available as reproducibility
+// evidence. Role is the assigned_role of the subtask that executed it.
+type EvidenceFlowCall struct {
+	Name      string
+	Args      string
+	Result    string
+	Role      string
+	SubtaskID int64
+}
+
+// EvidenceFlowContext carries the current flow snapshot used for checks that
+// need more than the SET of executed tool names. Nil FactIDs or an unloaded
+// SubtaskRoles map leaves the check disabled when the read failed.
+type EvidenceFlowContext struct {
+	ExecutedTools      map[string]bool
+	Calls              []EvidenceFlowCall
+	FactIDs            map[int64]struct{}
+	SubtaskRoles       map[int64]string
+	SubtaskRolesLoaded bool
+}
+
 func (items *EvidenceItems) UnmarshalJSON(data []byte) error {
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" || trimmed == "null" {
@@ -705,30 +726,34 @@ func citedTools(query string) []string {
 	return cited
 }
 
-// citedRole reports whether a query opens with one of the analyst role names.
+// citedRoleName reports which analyst role a query opens with.
 // A commander closing a diagnosis may quote a specialist's reading as
 // "change_analyst: ..." rather than naming the tool that specialist ran. The
 // reading is still traceable to a role, and refusing it used to kill the whole
 // diagnosis after the model repeated the same phrasing through every retry.
-func citedRole(query string) bool {
+func citedRoleName(query string) string {
 	trimmed := strings.ToLower(strings.TrimSpace(query))
-	for role := range roleCapabilities {
+	for _, role := range roleOrder {
 		if !strings.HasPrefix(trimmed, role) {
 			continue
 		}
 		rest := trimmed[len(role):]
 		if rest == "" {
-			return true
+			return role
 		}
 		// A longer identifier that merely starts with a role name is not a role
 		// citation: change_analyst_v2 is a different, unknown thing.
 		if rest[0] == '_' || rest[0] >= 'a' && rest[0] <= 'z' || rest[0] >= '0' && rest[0] <= '9' {
 			continue
 		}
-		return true
+		return role
 	}
 
-	return false
+	return ""
+}
+
+func citedRole(query string) bool {
+	return citedRoleName(query) != ""
 }
 
 // quoteField puts a submitted value back into the error that refuses it. Without
@@ -830,6 +855,602 @@ func ValidateEvidenceAgainstExecutedTools(evidence []EvidenceItem, executedTools
 	}
 
 	return nil
+}
+
+// EvidenceNeedsFactIDs reports whether any item cites a fact whose numeric ID
+// must be checked against the current flow's task and subtask records.
+func EvidenceNeedsFactIDs(evidence []EvidenceItem) bool {
+	for _, item := range evidence {
+		if item.IsFactQuery() {
+			return true
+		}
+	}
+
+	return false
+}
+
+// EvidenceNeedsRoleAttribution reports whether any item opens with a role name
+// whose subtask and tool-call attribution must be checked.
+func EvidenceNeedsRoleAttribution(evidence []EvidenceItem) bool {
+	for _, item := range evidence {
+		if !item.IsFactQuery() && citedRoleName(item.Query) != "" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ValidateEvidenceAgainstFlow enforces reproducibility against the current
+// flow's tool calls, fact IDs, subtask roles and ops_baseline labels.
+func ValidateEvidenceAgainstFlow(evidence []EvidenceItem, flow EvidenceFlowContext) error {
+	if err := ValidateEvidenceAgainstExecutedTools(evidence, flow.ExecutedTools); err != nil {
+		return err
+	}
+
+	for i, item := range evidence {
+		if item.IsFactQuery() {
+			if err := validateFlowFactQuery(i, item, flow.FactIDs); err != nil {
+				return err
+			}
+			continue
+		}
+		if role := citedRoleName(item.Query); role != "" {
+			if err := validateFlowRoleEvidence(i, item, role, flow); err != nil {
+				return err
+			}
+		}
+		if err := validateFlowBaselineLabel(i, item, flow.Calls); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateFlowFactQuery(index int, item EvidenceItem, knownIDs map[int64]struct{}) error {
+	if knownIDs == nil {
+		return nil
+	}
+	rawID := factQueryID(item.Query)
+	if id, err := strconv.ParseInt(rawID, 10, 64); err == nil {
+		if _, ok := knownIDs[id]; ok {
+			return nil
+		}
+	}
+
+	return Refuse(
+		"evidence[%d].query=%q 引用了本 flow 不存在的事实编号：fact:<id> 必须是当前 flow 真实 task/subtask 的 id，不能写 0/1/2 之类的序号。请用 subtask_list 查看真实编号后原样引用，或改为引用已成功执行的工具调用（例如 ops_logs source=<容器名> lines=200）。只改这一条，同一次调用里的其余字段原样保留",
+		index, quoteField(item.Query),
+	)
+}
+
+func validateFlowRoleEvidence(index int, item EvidenceItem, role string, flow EvidenceFlowContext) error {
+	if !flow.SubtaskRolesLoaded {
+		return nil
+	}
+
+	if subtaskID, actualRole, ok := mismatchedRoleSubtask(item.Query, role, flow.SubtaskRoles); ok {
+		return Refuse(
+			"evidence[%d].query 以 %s 角色引用子任务 %d（原文：%s），但该子任务实际由 %s 执行：请按真实执行角色改写，或直接引用实际工具调用。只改这一条，同一次调用里的其余字段原样保留",
+			index, role, subtaskID, quoteField(item.Query), actualRole,
+		)
+	}
+
+	roleHasSubtask := false
+	for _, assigned := range flow.SubtaskRoles {
+		normalized := strings.ToLower(strings.TrimSpace(assigned))
+		if normalized == "" {
+			continue
+		}
+		if normalized == role {
+			roleHasSubtask = true
+			break
+		}
+	}
+	if !roleHasSubtask {
+		return Refuse(
+			"evidence[%d].query 以 %s 角色引用证据（原文：%s），但本 flow 没有 %s 的子任务记录：请改为真实执行角色，或直接引用实际调用过的工具和参数（例如 ops_logs source=<容器名> lines=200）。只改这一条，同一次调用里的其余字段原样保留",
+			index, role, quoteField(item.Query), role,
+		)
+	}
+
+	containers := flowContainersMentioned(item.Query, flow.Calls)
+	toolFilter := flowRelevantTools(item.Query)
+	if len(containers) > 0 {
+		for _, container := range containers {
+			actualRoles := rolesForContainer(flow.Calls, container, toolFilter)
+			if len(actualRoles) == 0 && len(toolFilter) > 0 {
+				actualRoles = rolesForContainer(flow.Calls, container, nil)
+			}
+			if len(actualRoles) == 0 {
+				continue
+			}
+			if !slices.Contains(actualRoles, role) {
+				return Refuse(
+					"evidence[%d].query 以 %s 角色引用容器 %s（原文：%s），但本 flow 中该容器的实际取证角色是 %s：请改为真实执行角色，或直接引用实际调用过的工具和参数（例如 ops_logs source=%s lines=200）。只改这一条，同一次调用里的其余字段原样保留",
+					index, role, container, quoteField(item.Query), strings.Join(actualRoles, " / "), container,
+				)
+			}
+		}
+		return nil
+	}
+
+	if len(toolFilter) == 0 {
+		return nil
+	}
+	actualRoles := make(map[string]struct{})
+	attributed := 0
+	for _, call := range flow.Calls {
+		callRole := strings.ToLower(strings.TrimSpace(call.Role))
+		if callRole == "" || !slices.Contains(toolFilter, call.Name) {
+			continue
+		}
+		attributed++
+		actualRoles[callRole] = struct{}{}
+	}
+	if attributed == 0 {
+		return nil
+	}
+	if _, ok := actualRoles[role]; ok {
+		return nil
+	}
+	return Refuse(
+		"evidence[%d].query 以 %s 角色引用 %s（原文：%s），但本 flow 中该工具的实际执行角色是 %s：请改为真实执行角色，或直接引用实际工具调用。只改这一条，同一次调用里的其余字段原样保留",
+		index, role, strings.Join(toolFilter, " / "), quoteField(item.Query), strings.Join(sortedStringSet(actualRoles), " / "),
+	)
+}
+
+func mismatchedRoleSubtask(query, role string, subtaskRoles map[int64]string) (int64, string, bool) {
+	ids := make([]int64, 0, len(subtaskRoles))
+	for id := range subtaskRoles {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+	lower := strings.ToLower(query)
+	for _, id := range ids {
+		assigned := strings.ToLower(strings.TrimSpace(subtaskRoles[id]))
+		if assigned == "" || assigned == role {
+			continue
+		}
+		if containsEvidenceIdentifier(lower, strconv.FormatInt(id, 10)) {
+			return id, assigned, true
+		}
+	}
+
+	return 0, "", false
+}
+
+func flowContainersMentioned(query string, calls []EvidenceFlowCall) []string {
+	known := make(map[string]string)
+	for _, call := range calls {
+		for _, container := range evidenceCallContainerFields(call) {
+			lower := strings.ToLower(container)
+			if _, ok := known[lower]; !ok {
+				known[lower] = container
+			}
+		}
+	}
+	if len(known) == 0 {
+		return nil
+	}
+
+	variants := expandEvidenceBraces(query)
+	matched := make([]string, 0)
+	for lower, name := range known {
+		for _, variant := range variants {
+			if containsEvidenceIdentifier(strings.ToLower(variant), lower) {
+				matched = append(matched, name)
+				break
+			}
+		}
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if len(matched[i]) != len(matched[j]) {
+			return len(matched[i]) > len(matched[j])
+		}
+		return matched[i] < matched[j]
+	})
+
+	return matched
+}
+
+func evidenceCallContainerFields(call EvidenceFlowCall) []string {
+	var args map[string]any
+	if err := json.Unmarshal([]byte(call.Args), &args); err != nil {
+		return nil
+	}
+
+	containers := make([]string, 0, 2)
+	for _, key := range []string{"source", "container"} {
+		value, ok := args[key].(string)
+		if !ok {
+			continue
+		}
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			containers = append(containers, trimmed)
+		}
+	}
+
+	return containers
+}
+
+func flowRelevantTools(query string) []string {
+	if tools := citedTools(query); len(tools) > 0 {
+		return tools
+	}
+	if strings.Contains(query, "日志") {
+		return []string{OpsLogsToolName}
+	}
+	if strings.Contains(query, "基线") {
+		return []string{OpsBaselineToolName}
+	}
+	if strings.Contains(query, "容器状态") {
+		return []string{OpsContainersToolName}
+	}
+	if strings.Contains(query, "指标") {
+		return []string{PromQueryToolName}
+	}
+
+	return nil
+}
+
+func rolesForContainer(calls []EvidenceFlowCall, container string, toolFilter []string) []string {
+	roles := make(map[string]struct{})
+	lowerContainer := strings.ToLower(container)
+	for _, call := range calls {
+		callRole := strings.ToLower(strings.TrimSpace(call.Role))
+		if callRole == "" {
+			continue
+		}
+		if len(toolFilter) > 0 && !slices.Contains(toolFilter, call.Name) {
+			continue
+		}
+		if !evidenceCallMentionsContainer(call, lowerContainer) {
+			continue
+		}
+		roles[callRole] = struct{}{}
+	}
+
+	return sortedStringSet(roles)
+}
+
+func evidenceCallMentionsContainer(call EvidenceFlowCall, lowerContainer string) bool {
+	for _, container := range evidenceCallContainerFields(call) {
+		if strings.EqualFold(container, lowerContainer) {
+			return true
+		}
+	}
+	if containsEvidenceIdentifier(strings.ToLower(call.Args), lowerContainer) {
+		return true
+	}
+
+	return containsEvidenceIdentifier(strings.ToLower(call.Result), lowerContainer)
+}
+
+func sortedStringSet(values map[string]struct{}) []string {
+	out := make([]string, 0, len(values))
+	for value := range values {
+		if value != "" {
+			out = append(out, value)
+		}
+	}
+	sort.Strings(out)
+
+	return out
+}
+
+type baselineSample struct {
+	Label    string
+	SampleID string
+}
+
+var baselineCollectedLabel = regexp.MustCompile(`已采集基线\s+"([^"]+)"`)
+
+func validateFlowBaselineLabel(index int, item EvidenceItem, calls []EvidenceFlowCall) error {
+	if !slices.Contains(citedTools(item.Query), OpsBaselineToolName) {
+		return nil
+	}
+	claimed, found := baselineLabelInQuery(item.Query)
+	if !found || claimed == "" {
+		return nil
+	}
+
+	samples := baselineSamplesFromCalls(calls)
+	if len(samples) == 0 {
+		return Refuse(
+			"evidence[%d].query 写了 ops_baseline label=%q（原文：%s），但本 flow 没有成功的 ops_baseline 调用可核对 label：请先采集基线并原样引用返回的真实 label 或采样编号。只改这一条，同一次调用里的其余字段原样保留",
+			index, quoteField(claimed), quoteField(item.Query),
+		)
+	}
+
+	sampleIDs := baselineSampleIDsInQuery(item.Query)
+	hasMatchedSample := false
+	hasConcreteSampleLabel := false
+	for _, sampleID := range sampleIDs {
+		for _, sample := range samples {
+			if sample.SampleID == "" || !strings.EqualFold(sample.SampleID, sampleID) {
+				continue
+			}
+			hasMatchedSample = true
+			if sample.Label == "" {
+				continue
+			}
+			hasConcreteSampleLabel = true
+			if sample.Label == claimed {
+				return nil
+			}
+		}
+	}
+	if hasMatchedSample && hasConcreteSampleLabel {
+		return baselineLabelRefusal(index, item, claimed, samples)
+	}
+
+	for _, sample := range samples {
+		if sample.Label == claimed {
+			return nil
+		}
+	}
+
+	return baselineLabelRefusal(index, item, claimed, samples)
+}
+
+func baselineLabelRefusal(index int, item EvidenceItem, claimed string, samples []baselineSample) error {
+	return Refuse(
+		"evidence[%d].query 里的 ops_baseline label=%q 不是本 flow 实际调用 label（原文：%s）：实际采集记录是 %s。label 必须原样引用，不能改写标签或把采样编号当 label；需要对比时写真实 label 或采样编号 base-N。只改这一条，同一次调用里的其余字段原样保留",
+		index, quoteField(claimed), quoteField(item.Query), formatBaselineSamples(samples),
+	)
+}
+
+func baselineSamplesFromCalls(calls []EvidenceFlowCall) []baselineSample {
+	samples := make([]baselineSample, 0)
+	seen := make(map[string]struct{})
+	for _, call := range calls {
+		if call.Name != OpsBaselineToolName {
+			continue
+		}
+		var args struct {
+			Label string `json:"label"`
+		}
+		label := ""
+		if json.Unmarshal([]byte(call.Args), &args) == nil {
+			label = strings.TrimSpace(args.Label)
+		}
+		sampleID := baselineSampleIDFromResult(call.Result)
+		if label == "" {
+			if match := baselineCollectedLabel.FindStringSubmatch(call.Result); len(match) >= 2 {
+				label = strings.TrimSpace(match[1])
+			}
+		}
+		if label == "" && sampleID == "" {
+			continue
+		}
+		key := label + "\x00" + sampleID
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		samples = append(samples, baselineSample{Label: label, SampleID: sampleID})
+	}
+
+	return samples
+}
+
+func baselineSampleIDFromResult(result string) string {
+	idx := strings.Index(result, "采样编号")
+	if idx < 0 {
+		return ""
+	}
+	ids := baselineSampleIDsInQuery(result[idx+len("采样编号"):])
+	if len(ids) == 0 {
+		return ""
+	}
+
+	return ids[0]
+}
+
+func baselineSampleIDsInQuery(query string) []string {
+	lower := strings.ToLower(query)
+	ids := make([]string, 0, 1)
+	seen := make(map[string]struct{})
+	for offset := 0; offset < len(lower); {
+		rel := strings.Index(lower[offset:], "base-")
+		if rel < 0 {
+			break
+		}
+		start := offset + rel
+		end := start + len("base-")
+		for end < len(lower) && lower[end] >= '0' && lower[end] <= '9' {
+			end++
+		}
+		if end == start+len("base-") {
+			offset = start + len("base-")
+			continue
+		}
+		if evidenceIdentifierBoundaryBefore(lower, start) && evidenceIdentifierBoundaryAfter(lower, end) {
+			id := lower[start:end]
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
+		offset = end
+	}
+
+	return ids
+}
+
+func baselineLabelInQuery(query string) (string, bool) {
+	lower := strings.ToLower(query)
+	for offset := 0; offset < len(lower); {
+		rel := strings.Index(lower[offset:], "label")
+		if rel < 0 {
+			return "", false
+		}
+		start := offset + rel
+		end := start + len("label")
+		if start > 0 && evidenceIdentifierByte(lower[start-1]) {
+			offset = end
+			continue
+		}
+		pos := end
+		for pos < len(query) && (query[pos] == ' ' || query[pos] == '\t') {
+			pos++
+		}
+		if pos >= len(query) || query[pos] != '=' {
+			offset = end
+			continue
+		}
+		pos++
+		for pos < len(query) && (query[pos] == ' ' || query[pos] == '\t') {
+			pos++
+		}
+		if pos >= len(query) {
+			return "", true
+		}
+		if query[pos] == '"' || query[pos] == '\'' {
+			quote := query[pos]
+			pos++
+			valueStart := pos
+			for pos < len(query) && query[pos] != quote {
+				pos++
+			}
+			return strings.TrimSpace(query[valueStart:pos]), true
+		}
+		value := query[pos:]
+		if cut := strings.IndexAny(value, " \t\r\n,，;；()（）[]【】。"); cut >= 0 {
+			value = value[:cut]
+		}
+		return strings.TrimRight(strings.TrimSpace(value), ",，;；、)）]】。"), true
+	}
+
+	return "", false
+}
+
+func formatBaselineSamples(samples []baselineSample) string {
+	parts := make([]string, 0, len(samples))
+	for _, sample := range samples {
+		switch {
+		case sample.Label != "" && sample.SampleID != "":
+			parts = append(parts, fmt.Sprintf("%q（%s）", sample.Label, sample.SampleID))
+		case sample.Label != "":
+			parts = append(parts, fmt.Sprintf("%q", sample.Label))
+		case sample.SampleID != "":
+			parts = append(parts, sample.SampleID)
+		}
+	}
+	if len(parts) > 6 {
+		parts = append(parts[:6], "…")
+	}
+
+	return strings.Join(parts, "、")
+}
+
+func expandEvidenceBraces(text string) []string {
+	const maxVariants = 32
+	open := strings.IndexByte(text, '{')
+	if open < 0 {
+		return []string{text}
+	}
+	depth := 0
+	close := -1
+	for i := open; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				close = i
+			}
+		}
+		if close >= 0 {
+			break
+		}
+	}
+	if close < 0 {
+		return []string{text}
+	}
+	options := splitBraceOptions(text[open+1 : close])
+	if len(options) < 2 {
+		return []string{text}
+	}
+	prefix, suffix := text[:open], text[close+1:]
+	variants := make([]string, 0, len(options))
+	for _, option := range options {
+		for _, expanded := range expandEvidenceBraces(prefix + option + suffix) {
+			variants = append(variants, expanded)
+			if len(variants) >= maxVariants {
+				return variants
+			}
+		}
+	}
+
+	return variants
+}
+
+func splitBraceOptions(content string) []string {
+	parts := make([]string, 0, 2)
+	depth, start := 0, 0
+	for i := 0; i < len(content); i++ {
+		switch content[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, content[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, content[start:])
+
+	return parts
+}
+
+func containsEvidenceIdentifier(text, ident string) bool {
+	if ident == "" {
+		return false
+	}
+	for offset := 0; offset < len(text); {
+		rel := strings.Index(text[offset:], ident)
+		if rel < 0 {
+			return false
+		}
+		start := offset + rel
+		end := start + len(ident)
+		if evidenceIdentifierBoundaryBefore(text, start) && evidenceIdentifierBoundaryAfter(text, end) {
+			return true
+		}
+		offset = start + 1
+	}
+
+	return false
+}
+
+func evidenceIdentifierBoundaryBefore(text string, start int) bool {
+	if start <= 0 {
+		return true
+	}
+
+	return !evidenceIdentifierByte(text[start-1])
+}
+
+func evidenceIdentifierBoundaryAfter(text string, end int) bool {
+	if end >= len(text) {
+		return true
+	}
+
+	return !evidenceIdentifierByte(text[end])
+}
+
+func evidenceIdentifierByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.'
 }
 
 func leadingEvidenceTool(query string) string {

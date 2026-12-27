@@ -442,13 +442,100 @@ func (fp *flowProvider) validateEvidenceAgainstFlowToolUsage(ctx context.Context
 	}
 
 	executed := make(map[string]bool, len(calls))
+	flowCalls := make([]tools.EvidenceFlowCall, 0, len(calls))
 	for _, call := range calls {
-		if name := strings.TrimSpace(call.Name); name != "" {
+		name := strings.TrimSpace(call.Name)
+		if name != "" {
 			executed[name] = true
+		}
+		if name == "" || call.Status != "" && call.Status != database.ToolcallStatusFinished {
+			continue
+		}
+		var subtaskID int64
+		if call.SubtaskID.Valid {
+			subtaskID = call.SubtaskID.Int64
+		}
+		flowCalls = append(flowCalls, tools.EvidenceFlowCall{
+			Name:      name,
+			Args:      string(call.Args),
+			Result:    call.Result,
+			SubtaskID: subtaskID,
+		})
+	}
+
+	needFacts := tools.EvidenceNeedsFactIDs(evidence)
+	needRoles := tools.EvidenceNeedsRoleAttribution(evidence)
+
+	var taskIDs map[int64]struct{}
+	if needFacts {
+		tasks, taskErr := fp.db.GetFlowTasks(ctx, fp.flowID)
+		if taskErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			logrus.WithContext(ctx).WithError(taskErr).WithField("flow_id", fp.flowID).
+				Warn("failed to load flow tasks for evidence validation; skipping fact-id check")
+			needFacts = false
+		} else {
+			taskIDs = make(map[int64]struct{}, len(tasks))
+			for _, task := range tasks {
+				taskIDs[task.ID] = struct{}{}
+			}
 		}
 	}
 
-	return tools.ValidateEvidenceAgainstExecutedTools(evidence, executed)
+	var (
+		subtaskRoles       map[int64]string
+		subtaskRolesLoaded bool
+	)
+	if needFacts || needRoles {
+		subtasks, subtaskErr := fp.db.GetFlowSubtasks(ctx, fp.flowID)
+		if subtaskErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			logrus.WithContext(ctx).WithError(subtaskErr).WithField("flow_id", fp.flowID).
+				Warn("failed to load flow subtasks for evidence validation; skipping checks that depend on subtask records")
+			needFacts = false
+			needRoles = false
+		} else {
+			if needFacts {
+				if taskIDs == nil {
+					taskIDs = make(map[int64]struct{}, len(subtasks))
+				}
+				for _, subtask := range subtasks {
+					taskIDs[subtask.ID] = struct{}{}
+				}
+			}
+			if needRoles {
+				subtaskRoles = make(map[int64]string, len(subtasks))
+				for _, subtask := range subtasks {
+					subtaskRoles[subtask.ID] = strings.TrimSpace(subtask.AssignedRole)
+				}
+				subtaskRolesLoaded = true
+			}
+		}
+	}
+
+	var factIDs map[int64]struct{}
+	if needFacts {
+		factIDs = taskIDs
+	}
+	if subtaskRolesLoaded {
+		for i := range flowCalls {
+			if flowCalls[i].SubtaskID > 0 {
+				flowCalls[i].Role = subtaskRoles[flowCalls[i].SubtaskID]
+			}
+		}
+	}
+
+	return tools.ValidateEvidenceAgainstFlow(evidence, tools.EvidenceFlowContext{
+		ExecutedTools:      executed,
+		Calls:              flowCalls,
+		FactIDs:            factIDs,
+		SubtaskRoles:       subtaskRoles,
+		SubtaskRolesLoaded: subtaskRolesLoaded,
+	})
 }
 
 // recordCallRepair appends the refusal and the corrected arguments to the agent's

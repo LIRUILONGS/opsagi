@@ -2,6 +2,8 @@ package providers
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -238,12 +240,32 @@ func TestToolEvidenceFromChain_TruncatesWithoutBreakingUTF8(t *testing.T) {
 type performerFlowToolcallQuerier struct {
 	database.Querier
 
-	calls []database.Toolcall
-	err   error
+	calls       []database.Toolcall
+	tasks       []database.Task
+	subtasks    []database.Subtask
+	err         error
+	tasksErr    error
+	subtasksErr error
 }
 
 func (q *performerFlowToolcallQuerier) GetFlowToolcalls(context.Context, int64) ([]database.Toolcall, error) {
 	return q.calls, q.err
+}
+
+func (q *performerFlowToolcallQuerier) GetFlowTasks(context.Context, int64) ([]database.Task, error) {
+	if q.tasksErr != nil {
+		return nil, q.tasksErr
+	}
+
+	return q.tasks, q.err
+}
+
+func (q *performerFlowToolcallQuerier) GetFlowSubtasks(context.Context, int64) ([]database.Subtask, error) {
+	if q.subtasksErr != nil {
+		return nil, q.subtasksErr
+	}
+
+	return q.subtasks, q.err
 }
 
 func TestPerformer_ValidateEvidenceAgainstFlowToolUsage(t *testing.T) {
@@ -260,10 +282,13 @@ func TestPerformer_ValidateEvidenceAgainstFlowToolUsage(t *testing.T) {
 
 	fp := newFlowProvider()
 	fp.flowID = 42
-	fp.db = &performerFlowToolcallQuerier{calls: []database.Toolcall{
-		{Name: tools.OpsLogsToolName},
-		{Name: tools.OpsExecToolName},
-	}}
+	fp.db = &performerFlowToolcallQuerier{
+		calls: []database.Toolcall{
+			{Name: tools.OpsLogsToolName},
+			{Name: tools.OpsExecToolName},
+		},
+		tasks: []database.Task{{ID: 42}},
+	}
 
 	require.NoError(t, fp.validateEvidenceAgainstFlowToolUsage(context.Background(), ev("ops_logs source=opslab-broken lines=200")))
 	require.NoError(t, fp.validateEvidenceAgainstFlowToolUsage(context.Background(), ev("ops_exec command=file_read path=/tmp/diagnosis.json")))
@@ -279,4 +304,54 @@ func TestPerformer_ValidateEvidenceAgainstFlowToolUsage(t *testing.T) {
 	fp.db = &performerFlowToolcallQuerier{err: errors.New("database temporarily unavailable")}
 	require.NoError(t, fp.validateEvidenceAgainstFlowToolUsage(context.Background(), ev("prom_query query=up")),
 		"a transient toolcall read failure must not block an otherwise valid conclusion")
+
+	fp.db = &performerFlowToolcallQuerier{
+		calls: []database.Toolcall{{Name: tools.OpsLogsToolName}},
+		tasks: []database.Task{{ID: 42}},
+	}
+	err = fp.validateEvidenceAgainstFlowToolUsage(context.Background(), ev("fact:0"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "不存在的事实编号")
+	assert.Contains(t, err.Error(), "subtask_list")
+
+	fp.db = &performerFlowToolcallQuerier{
+		calls: []database.Toolcall{{
+			Name:      tools.OpsLogsToolName,
+			Status:    database.ToolcallStatusFinished,
+			Args:      json.RawMessage(`{"source":"sre-lab-t039-edge-a-l804"}`),
+			Result:    "target-203 sre-lab-t039-edge-a-l804 logs",
+			SubtaskID: sql.NullInt64{Int64: 934441, Valid: true},
+		}},
+		subtasks: []database.Subtask{{ID: 934441, AssignedRole: tools.TriageToolName}},
+	}
+	err = fp.validateEvidenceAgainstFlowToolUsage(context.Background(),
+		ev("log_analyst（前序 934441 委派）读取 sre-lab-t039-{edge-a,edge-b,upstream}-l804 容器日志"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "triage")
+	assert.Contains(t, err.Error(), "log_analyst")
+	require.NoError(t, fp.validateEvidenceAgainstFlowToolUsage(context.Background(),
+		ev("triage: ops_logs source=sre-lab-t039-edge-a-l804 lines=100")))
+
+	fp.db = &performerFlowToolcallQuerier{
+		calls:       []database.Toolcall{{Name: tools.OpsLogsToolName}},
+		subtasksErr: errors.New("subtask read temporarily unavailable"),
+	}
+	require.NoError(t, fp.validateEvidenceAgainstFlowToolUsage(context.Background(),
+		ev("log_analyst（前序 934441 委派）读取 sre-lab-t039-edge-a-l804 容器日志")),
+		"a transient subtask read failure must not block an otherwise valid conclusion")
+
+	fp.db = &performerFlowToolcallQuerier{
+		calls: []database.Toolcall{{
+			Name:   tools.OpsBaselineToolName,
+			Status: database.ToolcallStatusFinished,
+			Args:   json.RawMessage(`{"label":"incident-window-snapshot"}`),
+			Result: `已采集基线 "incident-window-snapshot"（采样编号 base-1，目标 target-203，主机 debian）`,
+		}},
+	}
+	err = fp.validateEvidenceAgainstFlowToolUsage(context.Background(), ev("ops_baseline label=before-change（base-1）"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "incident-window-snapshot")
+	assert.Contains(t, err.Error(), "before-change")
+	require.NoError(t, fp.validateEvidenceAgainstFlowToolUsage(context.Background(),
+		ev("ops_baseline label=incident-window-snapshot（base-1）")))
 }

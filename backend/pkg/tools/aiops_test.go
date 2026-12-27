@@ -404,6 +404,164 @@ func TestValidateEvidenceAgainstExecutedTools(t *testing.T) {
 	})
 }
 
+func TestValidateEvidenceAgainstFlow(t *testing.T) {
+	t.Parallel()
+
+	ev := func(query string) []EvidenceItem {
+		return []EvidenceItem{{
+			Source:    "logs",
+			Query:     query,
+			Timestamp: "2026-12-27T10:00:00Z",
+			Excerpt:   "real output",
+		}}
+	}
+
+	t.Run("fact ids must exist in the current flow", func(t *testing.T) {
+		flow := EvidenceFlowContext{FactIDs: map[int64]struct{}{900: {}, 934441: {}}}
+		require.NoError(t, ValidateEvidenceAgainstFlow(ev("fact:900"), flow))
+		require.NoError(t, ValidateEvidenceAgainstFlow(ev("fact:934441"), flow))
+
+		err := ValidateEvidenceAgainstFlow(ev("fact:0"), flow)
+		require.Error(t, err)
+		text, refused := refusalText(err)
+		require.True(t, refused)
+		assert.Contains(t, text, "不存在的事实编号")
+		assert.Contains(t, text, "subtask_list")
+
+		require.NoError(t, ValidateEvidenceAgainstFlow(ev("fact:0"), EvidenceFlowContext{}),
+			"an unavailable ID snapshot must not block the conclusion")
+	})
+
+	t.Run("role prefixes must match the executing role", func(t *testing.T) {
+		flow := EvidenceFlowContext{
+			ExecutedTools: map[string]bool{OpsLogsToolName: true},
+			Calls: []EvidenceFlowCall{
+				{Name: OpsLogsToolName, Args: `{"source":"sre-lab-f035-edge-l704"}`, Role: LogAnalystToolName, SubtaskID: 500},
+				{Name: OpsLogsToolName, Args: `{"source":"sre-lab-f036-edge-l704"}`, Role: CommanderRoleName, SubtaskID: 200},
+				{Name: OpsLogsToolName, Args: `{"source":"sre-lab-t039-edge-a-l804"}`, Role: TriageToolName, SubtaskID: 300},
+				{Name: OpsLogsToolName, Args: `{"source":"sre-lab-t039-edge-b-l804"}`, Role: TriageToolName, SubtaskID: 300},
+				{Name: OpsLogsToolName, Args: `{"source":"sre-lab-t039-upstream-l804"}`, Role: CommanderRoleName, SubtaskID: 400},
+			},
+			SubtaskRoles: map[int64]string{
+				200: CommanderRoleName,
+				300: TriageToolName,
+				400: CommanderRoleName,
+				500: LogAnalystToolName,
+				600: ChangeAnalystToolName,
+			},
+			SubtaskRolesLoaded: true,
+		}
+
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("triage: ops_logs source=sre-lab-t039-edge-a-l804 lines=100"), flow))
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("change_analyst: 72小时内变更分析"), flow))
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("log_analyst 读取 sre-lab-f035-edge-l704 容器日志"), flow))
+
+		err := ValidateEvidenceAgainstFlow(
+			ev("log_analyst: ops_logs source=sre-lab-f036-edge-l704 lines=500 与 client-l704 对比"), flow)
+		require.Error(t, err)
+		text, refused := refusalText(err)
+		require.True(t, refused)
+		assert.Contains(t, text, "sre-lab-f036-edge-l704")
+		assert.Contains(t, text, "commander")
+		assert.Contains(t, text, "log_analyst")
+
+		err = ValidateEvidenceAgainstFlow(
+			ev("log_analyst（前序 300 委派）读取 sre-lab-t039-{edge-a,edge-b,upstream}-l804 容器日志"), flow)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "子任务 300")
+		assert.Contains(t, err.Error(), "triage")
+
+		err = ValidateEvidenceAgainstFlow(
+			ev("log_analyst 读取 sre-lab-t039-{edge-a,edge-b,upstream}-l804 容器日志"), flow)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "sre-lab-t039-upstream-l804")
+		assert.Contains(t, err.Error(), "commander")
+
+		noAnalyst := EvidenceFlowContext{
+			SubtaskRoles:       map[int64]string{200: CommanderRoleName, 300: TriageToolName},
+			SubtaskRolesLoaded: true,
+		}
+		err = ValidateEvidenceAgainstFlow(ev("log_analyst: 72小时内变更分析"), noAnalyst)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "没有 log_analyst 的子任务")
+
+		noLogCallsByAnalyst := EvidenceFlowContext{
+			ExecutedTools: map[string]bool{OpsLogsToolName: true},
+			Calls: []EvidenceFlowCall{
+				{Name: OpsLogsToolName, Role: CommanderRoleName, SubtaskID: 200},
+			},
+			SubtaskRoles:       map[int64]string{200: CommanderRoleName, 500: LogAnalystToolName},
+			SubtaskRolesLoaded: true,
+		}
+		err = ValidateEvidenceAgainstFlow(ev("log_analyst: ops_logs 容器日志总览"), noLogCallsByAnalyst)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "实际执行角色是 commander")
+
+		require.NoError(t, ValidateEvidenceAgainstFlow(ev("log_analyst: 72小时内变更分析"), EvidenceFlowContext{}),
+			"an unavailable subtask snapshot must not block the conclusion")
+	})
+
+	t.Run("ops_baseline labels must match an actual call", func(t *testing.T) {
+		flow := EvidenceFlowContext{
+			ExecutedTools: map[string]bool{OpsBaselineToolName: true},
+			Calls: []EvidenceFlowCall{
+				{Name: OpsBaselineToolName, Args: `{"label":"incident-window-snapshot"}`, Result: `已采集基线 "incident-window-snapshot"（采样编号 base-1，目标 target-203，主机 debian）`},
+				{Name: OpsBaselineToolName, Args: `{"label":"commander-base-3"}`, Result: `已采集基线 "commander-base-3"（采样编号 base-3，目标 target-203，主机 debian）`},
+				{Name: OpsBaselineToolName, Args: `{}`, Result: `已采集基线 "sample-123456"（采样编号 base-4，目标 target-203，主机 debian）`},
+				{Name: OpsBaselineToolName, Args: `{"label":"io-after-1511"}`, Result: `已采集基线 "io-after-1511"（采样编号 base-2，目标 target-203，主机 debian）`},
+			},
+		}
+
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("ops_baseline label=incident-window-snapshot（base-1）"), flow))
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev(`ops_baseline target=target-203 label="commander-base-3"`), flow))
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("ops_baseline label=sample-123456"), flow))
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("ops_baseline label=incident-window-snapshot (base-1) 与 ops_diff before=base-1 after=base-2"), flow),
+			"referencing another sample for comparison must not reject the cited label")
+		require.NoError(t, ValidateEvidenceAgainstFlow(
+			ev("ops_baseline target=target-203"), flow))
+
+		err := ValidateEvidenceAgainstFlow(
+			ev("ops_baseline label=before-change（base-1）"), flow)
+		require.Error(t, err)
+		text, refused := refusalText(err)
+		require.True(t, refused)
+		assert.Contains(t, text, "before-change")
+		assert.Contains(t, text, "incident-window-snapshot")
+		assert.Contains(t, text, "base-1")
+
+		err = ValidateEvidenceAgainstFlow(
+			ev("ops_baseline target=target-203 label=base-1"), flow)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "incident-window-snapshot")
+		assert.Contains(t, err.Error(), "commander-base-3")
+
+		err = ValidateEvidenceAgainstFlow(
+			ev("ops_baseline label=wrong-label (base-1) 与 ops_diff before=base-1 after=base-2"), flow)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "wrong-label")
+
+		err = ValidateEvidenceAgainstFlow(
+			ev("ops_baseline label=anything"),
+			EvidenceFlowContext{ExecutedTools: map[string]bool{OpsBaselineToolName: true}})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "没有成功的 ops_baseline")
+	})
+
+	t.Run("reports which flow snapshots are required", func(t *testing.T) {
+		assert.True(t, EvidenceNeedsFactIDs(ev("fact:1")))
+		assert.False(t, EvidenceNeedsFactIDs(ev("ops_logs source=x")))
+		assert.True(t, EvidenceNeedsRoleAttribution(ev("log_analyst: 72小时内变更分析")))
+		assert.False(t, EvidenceNeedsRoleAttribution(ev("ops_logs source=x")))
+	})
+}
+
 func TestAIOps_Diagnosis_RenderKeepsTheEvidenceVerbatim(t *testing.T) {
 	diagnosis := validDiagnosis()
 
