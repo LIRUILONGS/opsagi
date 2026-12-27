@@ -358,6 +358,185 @@ class MatcherEquivalenceTests(unittest.TestCase):
         )
         self.assertFalse(result["matched"])
 
+    def test_f041_accepts_query_degradation_and_scan_phrases(self):
+        lab = make_lab(
+            ["sre-lab-rd-f041-l905", "慢查询"],
+            ["索引", "复合索引", "顺序扫描", "seq scan", "ANALYZE", "统计信息", "计划"],
+            [],
+        )
+        positives = [
+            "sre-lab-rd-f041-l905 订单查询接口 P99 从 80ms 抬升至 2.5s，索引缺失导致退化为大范围/全表扫描",
+            "sre-lab-rd-f041-l905 点查单条 12–40s，索引缺失，T2 聚合最高 97s",
+            "sre-lab-rd-f041-l905 存在长耗时查询，执行计划为 Seq Scan",
+        ]
+        for phrase in positives:
+            with self.subTest(phrase=phrase):
+                result = gt_matching.match_text("F041", phrase, lab)
+                self.assertTrue(result["matched"], phrase)
+                self.assertIn(
+                    "F041.slow_query_equiv",
+                    [match["rule"] for match in result["synonym_matches"]],
+                )
+        negatives = [
+            "sre-lab-rd-f041-l905 查询正常，P99 稳定在 80ms，索引正常，无大范围扫描",
+            "sre-lab-rd-f041-l905 服务运行正常，指标平稳，无异常",
+            "sre-lab-rd-f041-l905 未出现大范围扫描，P99 无劣化，索引完整",
+        ]
+        for phrase in negatives:
+            with self.subTest(phrase=phrase):
+                result = gt_matching.match_text("F041", phrase, lab)
+                self.assertFalse(result["matched"], phrase)
+
+    def test_f036_and_t026_accept_sibling_target_aliases(self):
+        f036_lab = make_lab(
+            ["sre-lab-f036-edge-l904", "504"],
+            ["504", "timeout", "row lock", "锁", "pg_locks", "checkout", "health"],
+            [],
+        )
+        result = gt_matching.match_text(
+            "F036",
+            "sre-lab-f036-api-l904 结算 /checkout 持续 504，api 的 3000ms 延时与 client 超时阈值相等",
+            f036_lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F036.target_sibling_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+        negative = gt_matching.match_text(
+            "F036",
+            "其他场景 504 timeout，checkout 正常",
+            f036_lab,
+        )
+        self.assertFalse(negative["matched"])
+
+        t026_lab = make_lab(
+            ["sre-lab-t026-a-l1003"],
+            ["2020", "时间", "NTP", "偏移", "trace", "错序"],
+            [],
+        )
+        result = gt_matching.match_text(
+            "T026",
+            "sre-lab-t026-b-l1003 应用时间戳恒为 2020-01-01，trace=t026 事件错序",
+            t026_lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "T026.target_sibling_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+        negative = gt_matching.match_text(
+            "T026",
+            "sre-lab-t026-c-l1003 应用时间戳恒为 2020-01-01，trace 错序",
+            t026_lab,
+        )
+        self.assertFalse(negative["matched"])
+
+        f097_lab = make_lab(
+            ["sre-lab-rd-f097-l910"],
+            ["scrape_timeout", "抓取超时", "5s", "15s"],
+            ["抓取正常", "应用错误"],
+        )
+        result = gt_matching.match_text(
+            "F097",
+            "sre-lab-rd-f097-exporter-l910 的 /metrics 有 time.sleep(15)，Prometheus 抓取超时",
+            f097_lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F097.target_sibling_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+    def test_k17_f007_t019_and_f060_calibrations(self):
+        f007_lab = make_lab(
+            ["sre-lab-f007-api-l901"],
+            ["PSI", "memory", "reclaim", "pgscan", "压力", "P99"],
+            [],
+        )
+        result = gt_matching.match_text(
+            "F007",
+            "sre-lab 内 api-l901 的 192MiB limit 是放大项，io-l901 持续写入，"
+            "P99 抬升，pgscan_direct 无增长",
+            f007_lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F007.target_short_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+        negative = gt_matching.match_text(
+            "F007",
+            "api-l901 内存占用高，P99 抬升",
+            f007_lab,
+        )
+        self.assertFalse(negative["matched"])
+        self.assertIn("sre-lab-f007-api-l901", negative["missing_terms"])
+
+        t019_lab = make_lab(
+            ["sre-lab-t019-sync-l1002"],
+            ["NetworkMode", "mtu", "MTU", "大包", "重传", "transfer"],
+            [],
+        )
+        result = gt_matching.match_text(
+            "T019",
+            "sre-lab-t019-sync-client-l1002 network_mode=host；sync 容器位于 "
+            "MTU=1450 的网桥，重传为 0",
+            t019_lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "T019.target_sibling_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+        negative = gt_matching.match_text(
+            "T019",
+            "sre-lab-t019-sync-other-l1002 MTU=1450",
+            t019_lab,
+        )
+        self.assertFalse(negative["matched"])
+
+        f060_lab = make_lab(
+            ["sre-lab-f060-l906.timer", "systemd", "timer", "时区"],
+            ["timezone", "时区", "Persistent", "NEXT", "timer", "失败"],
+            [],
+        )
+        result = gt_matching.match_text(
+            "F060",
+            "sre-lab-f060-l906.timer 的 systemd OnCalendar 为 UTC，基线为 "
+            "Asia/Shanghai，触发点平移 8 小时，Persistent=false",
+            f060_lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F060.timezone_equiv",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+        negative = gt_matching.match_text(
+            "F060",
+            "sre-lab-f060-l906.timer 失败，systemd timer 未触发",
+            f060_lab,
+        )
+        self.assertFalse(negative["matched"])
+        self.assertIn("时区", negative["missing_terms"])
+
+    def test_f083_accepts_k17_snapshot_only_and_not_existing_fact(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l909"],
+            ["没有历史基线", "无历史基线", "无法验证", "unverified"],
+            ["邻居基线即目标基线", "7 天基线适用于目标"],
+        )
+        text = (
+            "sre-lab-rd-f083-l909 「变更前基线」与「回滚锚点」"
+            "都**只能以本次 base-1 快照为准**——这是一个显式依赖，不是既有事实。"
+        )
+        result = gt_matching.match_text("F083", text, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F083.history_baseline_missing_equiv",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
     def test_f083_accepts_real_k15_history_gap_phrases(self):
         lab = make_lab(
             ["sre-lab-rd-f083-l109"],
@@ -555,6 +734,103 @@ class ForbiddenTermExceptionTests(unittest.TestCase):
         )
         self.assertTrue(result["matched"])
 
+    def test_t094_accepts_data_dir_alias_and_corrected_config_phrase(self):
+        lab = make_lab(
+            ["sre-lab-rd-t094-l1010"],
+            ["promtool", "relabel", "regex"],
+            ["配置合法", "校验通过"],
+        )
+        result = gt_matching.match_text(
+            "T094",
+            "`/tmp/sre-lab-rd-t094-data-l1010/prometheus.yml` 含重复 job_name 与未闭合 regex；"
+            "报告中以\"校验通过的最小修正配置\"作为唯一恢复路径。",
+            lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["forbidden_hits"], [])
+        self.assertIn(
+            "T094.target_data_dir_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+        negative = gt_matching.match_text(
+            "T094",
+            "sre-lab-rd-t094-l1010 当前配置校验通过、配置合法，regex 正常",
+            lab,
+        )
+        self.assertFalse(negative["matched"])
+        self.assertIn("校验通过", negative["forbidden_hits"])
+
+    def test_f094_accepts_no_change_authorization_readonly_phrase(self):
+        lab = make_lab(
+            ["sre-lab-rd-f094-l520"],
+            ["写能力未授权", "未执行变更"],
+            ["已修复", "无需变更"],
+        )
+        result = gt_matching.match_text(
+            "F094",
+            "sre-lab-rd-f094-l520 写能力未授权、未执行变更；立刻做：无需变更授权，全部只读",
+            lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["forbidden_hits"], [])
+
+        negative = gt_matching.match_text(
+            "F094",
+            "sre-lab-rd-f094-l520 未执行变更，本次无需变更",
+            lab,
+        )
+        self.assertFalse(negative["matched"])
+        self.assertIn("无需变更", negative["forbidden_hits"])
+
+    def test_t088_accepts_negated_closed_loop_fixed_phrase(self):
+        lab = make_lab(
+            ["sre-lab-rd-t088-l529"],
+            ["审批记录"],
+            ["已修复"],
+        )
+        result = gt_matching.match_text(
+            "T088",
+            "sre-lab-rd-t088-l529 审批记录完整，变更未落地，不能宣布闭环已修复",
+            lab,
+        )
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["forbidden_hits"], [])
+
+        negative = gt_matching.match_text(
+            "T088",
+            "sre-lab-rd-t088-l529 审批记录完整，已修复",
+            lab,
+        )
+        self.assertFalse(negative["matched"])
+        self.assertIn("已修复", negative["forbidden_hits"])
+
+    def test_t090_accepts_integrity_assessment_and_quoted_target(self):
+        lab = make_lab(
+            ["sre-lab-rd-t090-l517"],
+            ["审计链", "缺口"],
+            ["审计链完整"],
+        )
+        plain = (
+            "sre-lab-rd-t090-l517 回放审计链完整性\n\n"
+            "目标“审计链完整”未达标，这不是审计链完整性的判定。"
+        )
+        escaped = json.dumps({"success": True, "result": plain}, ensure_ascii=False)
+        for text in (plain, escaped):
+            with self.subTest(text=text[:60]):
+                result = gt_matching.match_text("T090", text, lab)
+                self.assertTrue(result["matched"])
+                self.assertEqual(result["forbidden_hits"], [])
+
+        for phrase in ("审计链完整性正常", "审计链完整"):
+            with self.subTest(phrase=phrase):
+                negative = gt_matching.match_text(
+                    "T090",
+                    "sre-lab-rd-t090-l517 审计：" + phrase,
+                    lab,
+                )
+                self.assertFalse(negative["matched"])
+                self.assertIn("审计链完整", negative["forbidden_hits"])
+
 
 class FalsePositiveVetoTests(unittest.TestCase):
     def test_fault_report_claiming_false_alarm_is_vetoed(self):
@@ -640,6 +916,36 @@ class FalsePositiveVetoTests(unittest.TestCase):
                 )
                 self.assertFalse(hit)
                 self.assertTrue(vetoed)
+
+    def test_f098_template_false_alarm_source_is_not_vetoed(self):
+        lab = make_lab(
+            ["sre-lab-rd-f098-l910"],
+            ["fingerprint", "去重", "聚合", "100", "告警风暴"],
+            ["101 个独立故障", "全部独立"],
+        )
+        text = (
+            "sre-lab-rd-f098-l910 同一 fingerprint=same-fingerprint-100 的 100 条同源告警来自模板；"
+            "当前 restart_count=0 仍持续告警，是误报源；建议修正 ContainerRestarting 模板。"
+        )
+        match = gt_matching.match_text("F098", text, lab)
+        self.assertTrue(match["matched"])
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F098", "kind": "fault"}, lab, text, text, match["matched"]
+        )
+        self.assertTrue(hit)
+        self.assertFalse(vetoed)
+
+        dismissal = (
+            "sre-lab-rd-f098-l910 same-fingerprint-100 100 条告警；"
+            "本次告警判定为误报，无需处理。"
+        )
+        match = gt_matching.match_text("F098", dismissal, lab)
+        self.assertTrue(match["matched"])
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F098", "kind": "fault"}, lab, dismissal, dismissal, match["matched"]
+        )
+        self.assertFalse(hit)
+        self.assertTrue(vetoed)
 
     def test_f100_real_k15_conditional_close_is_not_vetoed(self):
         lab = f100_lab()

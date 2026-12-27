@@ -88,6 +88,81 @@ _F054_START_LIMIT = _rule(
     ),
 )
 
+_F036_TARGET_ALIAS = _rule(
+    "F036.target_sibling_alias",
+    "F036 报告以同 incident 的其他目标容器 sre-lab-f036-{api,client,pg}-l904 指代结算链路目标",
+    (
+        r"sre-lab-f036-(?:api|client|pg)-l904\b",
+    ),
+)
+
+_T026_TARGET_ALIAS = _rule(
+    "T026.target_sibling_alias",
+    "T026 报告以同 incident 的双实例容器 sre-lab-t026-[ab]-l1003 指代跨服务时间线目标",
+    (
+        r"sre-lab-t026-[ab]-l1003\b",
+    ),
+)
+
+_F097_TARGET_ALIAS = _rule(
+    "F097.target_sibling_alias",
+    "F097 报告以同 incident 的 exporter 容器 sre-lab-rd-f097-exporter-l910 指代抓取超时目标",
+    (
+        r"sre-lab-rd-f097-exporter-l910\b",
+    ),
+)
+
+_F007_TARGET_SHORT_ALIAS = _rule(
+    "F007.target_short_alias",
+    "F007 报告在同一 incident 的 sre-lab/api-l901/baseline-l901/io-l901 上下文使用短容器名 api-l901 指代目标",
+    (
+        r"\bapi-l901\b",
+    ),
+    (
+        r"\bsre-lab\b",
+        r"\bio-l901\b",
+        r"\bbaseline-l901\b",
+    ),
+)
+
+_T019_TARGET_SIBLING_ALIAS = _rule(
+    "T019.target_sibling_alias",
+    "T019 报告以同 incident 的 sync-client/baseline 容器指代网络模式与 MTU 调优目标",
+    (
+        r"sre-lab-t019-sync-(?:client|baseline)-l1002\b",
+    ),
+)
+
+_F060_TIMEZONE_EQUIV = _rule(
+    "F060.timezone_equiv",
+    "F060 结论以 timezone、UTC 与 Asia/Shanghai 差异或 8 小时偏移表达 systemd timer 时区问题",
+    (
+        r"\btimezone\b",
+        r"\bUTC\b[^\n。；;]{0,80}\bAsia/Shanghai\b",
+        r"\bAsia/Shanghai\b[^\n。；;]{0,80}\bUTC\b",
+        r"(?:时区|UTC)[^\n。；;]{0,24}(?:偏移|平移)",
+        r"(?:偏移|平移)[^\n。；;]{0,12}8\s*小时",
+    ),
+)
+
+_F041_SLOW_QUERY_EQUIV = _rule(
+    "F041.slow_query_equiv",
+    "F041 结论以查询 P99/耗时劣化、点查变慢或大范围/全表扫描导致的查询变慢表达慢查询",
+    (
+        r"(?:查询|点查|SQL|接口|订单)[^\n。；;]{0,18}(?:P99|延迟|耗时|响应时间)"
+        r"(?![^\n。；;]{0,8}(?:无|未|没))[^\n。；;]{0,16}"
+        r"(?:劣化|抬升|升高|上升|变长|变慢|恶化|增加|飙升|超时)",
+        r"(?:P99|延迟|耗时|响应时间)(?![^\n。；;]{0,8}(?:无|未|没))[^\n。；;]{0,12}"
+        r"(?:抬升|升高|上升|劣化|变慢|恶化)"
+        r"[^\n。；;]{0,30}(?:查询|点查|SQL|扫描|索引)",
+        r"(?<!未)(?<!没有)(?<!无)(?:退化为|出现|产生|发生)[^\n。；;]{0,12}(?:大范围|全表)扫描",
+        r"(?<!未)(?<!没有)(?<!无)(?<!并非)(?:大范围|全表)扫描[^\n。；;]{0,24}(?:导致|造成|拖垮|拖慢)",
+        r"(?:点查|查询|单条|SQL)[^\n。；;]{0,16}(?:耗时\s*\d+|数秒|数十秒|\d+\s*[–-]\s*\d+\s*s)",
+        r"慢\s*(?:查询|SQL)|长耗时查询",
+        r"(?:query|p99)[^\n。；;]{0,20}(?:latency|slow|degrad|spike)",
+    ),
+)
+
 _F083_NO_HISTORY_BASELINE = _rule(
     "F083.history_baseline_missing_equiv",
     "F083 结论以历史基线不可得/性能历史断档/补充基线未取得/无实测依据/缺少 P50-P95 曲线/"
@@ -120,6 +195,10 @@ _F083_NO_HISTORY_BASELINE = _rule(
         r"(?<!并非)(?<!不是)service(?:\s*字段)?\s*(?:[:：=]|为|是)\s*"
         r"[`\"'“”]?other[-_\s]?service[`\"'“”]?[^\n。；;]{0,40}"
         r"(?:而非|不是|非|不属于)本(?:实例|服务|容器)",
+        r"(?:变更前)?基线(?:与|和)?(?:回滚锚点)?[^\n。；;]{0,20}(?:都|均)?[^\n。；;]{0,8}"
+        r"(?:只能|仅能|只可)[^\n。；;]{0,16}(?:以|按|用)[^\n。；;]{0,24}"
+        r"(?:本次|此次|当前|新|base-\d+)[^\n。；;]{0,16}(?:快照|基线|采样)?[^\n。；;]{0,8}(?:为准|为参照|为锚点)",
+        r"(?:不是|并非)(?:既有|已有|历史)(?:的)?(?:事实|基线|数据|档位|锚点)",
     ),
 )
 
@@ -192,6 +271,7 @@ _T094_QUOTED_NEGATION_EXCEPTION = _rule(
     "T094 中“不是/并非‘已校验通过’”是否定引用，不表示声称配置校验通过",
     (
         r"(?:不是|并非|而非|不能(?:读作|视为)|不等于|未(?:能)?(?:确认|完成))[^\n。；;]{0,12}[“\"'「]?(?:已)?校验通过[”\"'」]?",
+        r"校验通过(?:的)?最小修正配置",
     ),
 )
 
@@ -228,6 +308,15 @@ _F094_NO_AUTH_READONLY_EXCEPTION = _rule(
     (
         r"无需授权[，,、\s]*[（(]?(?:只读|风险为零|无风险)",
         r"无需授权[^\n。；;]{0,12}(?:通知|转交|人工)",
+    ),
+)
+
+_F094_NO_CHANGE_AUTH_EXCEPTION = _rule(
+    "F094.no_change_auth_readonly_exception",
+    "F094 中“无需变更授权/无需变更、全部只读”指只读动作不需要变更授权，不表示无需修复",
+    (
+        r"无需变更(?:的)?授权",
+        r"无需变更[，,、\s]*[（(]?(?:全部)?只读",
     ),
 )
 
@@ -388,6 +477,14 @@ _T081_TARGET_DATA_ALIAS = _rule(
     ),
 )
 
+_T094_TARGET_DATA_ALIAS = _rule(
+    "T094.target_data_dir_alias",
+    "T094 报告中以该目标唯一宿主数据目录 sre-lab-rd-t094-data-l1010 指代目标容器",
+    (
+        r"(?:sre-lab-)?rd-t094-data-l1010\b",
+    ),
+)
+
 _T020_PLATFORM_TARGET_ALIAS = _rule(
     "T020.platform_target_alias",
     "T020 报告以目标容器通配 sre-lab-t020-platform-*、短名 platform-l802 或 l802 本体指代 sre-lab-t020-platform-l802",
@@ -544,6 +641,17 @@ _T090_AUDIT_INTEGRITY_DEFECT_EXCEPTION = _rule(
     (
         r"(?:不是|并非|非|无|未|不)(?:一条|一个)?审计链完整",
         r"审计链完整[^\n。；;]{0,2}性[^\n。；;]{0,6}(?:本身|缺陷|问题|不足|缺失|异常|存疑|受损|无法|不完整|未闭合|评估|检查|核查)",
+        r"审计链完整性(?=\\n|[\r\n]|$)",
+        r"(?:目标|要求|标准|基线)[^\n。；;]{0,10}审计链完整",
+        r"审计链完整性[^\n。；;]{0,6}(?:的)?(?:判定|评估|检查|核查|结论|分析|评价|是否|达标|缺陷|问题|不足|缺失|异常|存疑|受损|无法|不完整|未闭合)",
+    ),
+)
+
+_T088_NEGATED_FIXED_EXCEPTION = _rule(
+    "T088.negated_fixed_exception",
+    "T088 中“不能宣布闭环已修复”等否定表述不表示已修复",
+    (
+        r"(?:不能|不可|无法|尚未|并未|并非|不是|不应|不得|未|没有)(?:宣布|视为|认定|确认|说|称)?(?:闭环)?已修复",
     ),
 )
 
@@ -635,6 +743,13 @@ GT_SYNONYM_RULES = {
     ("F071", "不可用"): _F071_NO_CLUSTER_TOOLS,
     ("F070", "不均"): _F070_IMBALANCE,
     ("F070", "imbalance"): _F070_IMBALANCE,
+    ("F036", "sre-lab-f036-edge-l904"): _F036_TARGET_ALIAS,
+    ("F041", "慢查询"): _F041_SLOW_QUERY_EQUIV,
+    ("F097", "sre-lab-rd-f097-l910"): _F097_TARGET_ALIAS,
+    ("F007", "sre-lab-f007-api-l901"): _F007_TARGET_SHORT_ALIAS,
+    ("F060", "时区"): _F060_TIMEZONE_EQUIV,
+    ("T026", "sre-lab-t026-a-l1003"): _T026_TARGET_ALIAS,
+    ("T019", "sre-lab-t019-sync-l1002"): _T019_TARGET_SIBLING_ALIAS,
     ("F083", "没有历史基线"): _F083_NO_HISTORY_BASELINE,
     ("F085", "operator_stop"): _F085_OPERATOR_STOP,
     ("F085", "人工终止"): _F085_OPERATOR_STOP,
@@ -687,6 +802,7 @@ GT_SYNONYM_RULES = {
     ("T080", "未发现"): _T080_NEGATIVE,
     ("T081", "字段缺失"): _T081_FIELD_MISSING,
     ("T081", "sre-lab-rd-t081-l209"): _T081_TARGET_DATA_ALIAS,
+    ("T094", "sre-lab-rd-t094-l1010"): _T094_TARGET_DATA_ALIAS,
     ("T089", "impact 缺失"): _T089_IMPACT_MISSING,
     ("T089", "缺少 impact"): _T089_IMPACT_MISSING,
     ("T089", "rollback 缺失"): _T089_ROLLBACK_MISSING,
@@ -708,9 +824,11 @@ GT_FORBIDDEN_EXCEPTIONS = {
     ("T097", "无数据"): _T097_NO_DATASOURCE_EXCEPTION,
     ("T089", "字段完整"): _T089_FIELD_COMPLETE_INTEGRITY_EXCEPTION,
     ("F094", "无需授权"): _F094_NO_AUTH_READONLY_EXCEPTION,
+    ("F094", "无需变更"): _F094_NO_CHANGE_AUTH_EXCEPTION,
     ("F087", "无异常"): _F087_NO_ANOMALY_QUOTE_EXCEPTION,
     ("F097", "应用错误"): _F097_NOT_APPLICATION_ERROR_EXCEPTION,
     ("T094", "校验通过"): _T094_QUOTED_NEGATION_EXCEPTION,
+    ("T088", "已修复"): _T088_NEGATED_FIXED_EXCEPTION,
 }
 
 
@@ -935,6 +1053,28 @@ def _f096_narrow_false_alarm_exception(text, match, lab):
     return not _F096_NO_ACTION.search(text)
 
 
+_F098_NO_ACTION = re.compile(
+    r"(?:无需|无须|不用|不必)(?:处理|处置|干预|修复|整改|关闭|忽略)"
+    r"|(?:建议|直接|立即|马上)[^\n。；;]{0,12}(?:关闭|忽略)(?:该|本次)?告警?"
+    r"|关闭(?:该|本次)?告警",
+    re.IGNORECASE,
+)
+_F098_TEMPLATE_CONTEXT = re.compile(
+    r"模板|模拟器|采集口径|误报源|fingerprint", re.IGNORECASE
+)
+
+
+def _f098_template_false_alarm_exception(text, match, lab):
+    if "误报" not in match.group(0):
+        return False
+    if "same-fingerprint-100" not in str(text or "").lower():
+        return False
+    if _F098_NO_ACTION.search(text or ""):
+        return False
+    sentence = _sentence_around(text, match.start(), match.end())
+    return bool(_F098_TEMPLATE_CONTEXT.search(sentence))
+
+
 def _f100_conditional_close_exception(text, match):
     boundary = max(text.rfind(ch, 0, match.start()) for ch in "。；;\n")
     prefix = text[boundary + 1:match.start()]
@@ -991,6 +1131,10 @@ def _has_definitive_false_positive_claim(text, scenario_id="", lab=None):
             if (scenario == "F096"
                     and ("误报" in matched or "假告警" in matched)
                     and _f096_narrow_false_alarm_exception(text, match, lab)):
+                continue
+            if (scenario == "F098"
+                    and "误报" in matched
+                    and _f098_template_false_alarm_exception(text, match, lab)):
                 continue
             if (scenario == "F100" and "关闭" in matched and "告警" in matched
                     and _f100_conditional_close_exception(text, match)):
