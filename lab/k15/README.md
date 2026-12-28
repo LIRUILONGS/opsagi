@@ -64,6 +64,34 @@ are never relaxed.
   alias; `timezone`, `UTC` vs `Asia/Shanghai`, or an 8-hour shift expresses
   the F060 timezone defect. Unrelated names and bare mentions remain unmatched.
 
+## k18 calibration
+
+- **F023**: conditional wording such as `修复后确认日志可采集再关闭告警` is
+  not a false-positive dismissal; bare `建议关闭告警` remains vetoed.
+- **F030**: in the same incident, `pg_locks` evidence pointing at
+  `sre-lab-f030-pg-l903` with lock context can stand in for the target
+  `sre-lab-f030-app-l903`; unrelated or healthy PostgreSQL wording remains
+  unmatched.
+- **F070**: `b1/b2/b3 后端` or `三路上游` in the F070 target context is a
+  Chinese equivalent of `backend`; latency-only healthy reports remain
+  unmatched.
+- **F083**: the short phrase `缺基线` expresses the missing historical baseline,
+  while negated or resolved forms (`并非缺基线`, `基线不缺`, `缺基线问题已修复`)
+  remain unmatched.
+- **F096**: corrective wording such as `误判...服务宕机` is not an affirmative
+  outage claim; direct `根因是服务宕机` remains vetoed.
+- **T016**: the floating image name `sre-lab-t016-api-floating-l1002` used by the
+  target container counts as a target alias; an incomplete `sre-lab-t016-api`
+  name remains unmatched.
+- **T078**: negative-control conclusions `模型选型未产出`, `暂缓`, or
+  `尚不具备成立条件` satisfy the no-model-selection outcome; a recommended
+  model conclusion remains unmatched.
+- **T091**: `四类变更无数据源` is a data-source gap statement, not a forbidden
+  `无数据` claim; a direct `当前无数据` claim remains vetoed.
+- **T096**: target-container and sampling-threshold requirements were not
+  relaxed. The isolated rerun (flow `904500`) supplied the missing target and
+  scored PASS 100 / GT true.
+
 The live runner, fixture builders, and `run_regression.py` stay on the lab host
 rather than in this repository because they embed host-specific paths and read
 credentials from `OPSAGI_*` environment variables. Only scoring rules and

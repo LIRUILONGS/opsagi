@@ -42,6 +42,31 @@ _F070_IMBALANCE = _rule(
     ),
 )
 
+_F070_BACKEND_ALIAS = _rule(
+    "F070.backend_zh_alias",
+    "F070 报告以 b1/b2/b3 后端实例或三路上游指代 Node backend，语义等价于 backend",
+    (
+        r"(?<![A-Za-z0-9_])b[123]\s*后端",
+        r"(?:三路|三个|3\s*个)[^\n。；;]{0,8}(?:后端|上游)",
+    ),
+    (
+        r"sre-lab-rd-f070-l907",
+        r"f070-l907-b[123]",
+    ),
+)
+
+_F030_POSTGRES_TARGET_ALIAS = _rule(
+    "F030.postgres_target_alias",
+    "F030 报告在同一 incident 中将 pg_locks 证据指向 PostgreSQL 容器 sre-lab-f030-pg-l903，可指代目标",
+    (
+        r"pg_locks[^\n。；;]{0,100}sre-lab-f030-pg-l903",
+        r"sre-lab-f030-pg-l903[^\n。；;]{0,100}pg_locks",
+    ),
+    (
+        r"(?:行锁|行级锁|transactionid|blocker)",
+    ),
+)
+
 _T070_CAPACITY = _rule(
     "T070.capacity_unquantifiable_equiv",
     "T070 结论围绕容量水位/扩容阈值并明确无法量化或无信号，符合调优场景的不可测出口",
@@ -165,7 +190,7 @@ _F041_SLOW_QUERY_EQUIV = _rule(
 
 _F083_NO_HISTORY_BASELINE = _rule(
     "F083.history_baseline_missing_equiv",
-    "F083 结论以历史基线不可得/性能历史断档/补充基线未取得/无实测依据/缺少 P50-P95 曲线/"
+    "F083 结论以历史基线不可得/缺基线/性能历史断档/补充基线未取得/无实测依据/缺少 P50-P95 曲线/"
     "没有可审计的变更前基线、不存在变更前历史档位/基线/数据、基线只能现取/现场补采、"
     "基线归属存疑或缺口、service=other-service 非本实例、无 old_value 参照表达无历史基线",
     (
@@ -179,6 +204,7 @@ _F083_NO_HISTORY_BASELINE = _rule(
         r"(?<!并非)(?<!不是)补充基线[^\n。；;]{0,24}尚未(?:真正)?取得",
         r"(?<!并非)(?<!不是)(?:无|没有|缺少)实测(?:收益)?依据",
         r"(?<!并非)(?<!不是)(?:没有|缺少|缺失|无)(?:任何)?(?:(?:可审计|可核验|可追溯|有效)的?|(?:变更前|历史|pre[-\s]?change)的?){0,2}(?:历史)?基线(?![^\n。；;]{0,4}(?:缺口|断档|问题|异常|正常|完整|充足))",
+        r"(?<!不)(?<!未)(?<!并非)(?<!不是)缺基线(?![^\n。；;]{0,6}(?:缺口|断档|问题|异常|正常|完整|充足|已补))",
         r"(?<!无)(?<!没有)(?<!不存在)(?<!并非)(?<!不是)基线(?:的)?(?:缺口|断档|空缺)",
         r"(?<!并非)(?<!不是)(?:没有|无|缺少|缺失)\s*(?:任何|可用|有效)?(?:的)?\s*old[_\s-]?value\s*(?:作为|可作|用作|可供|用于)?\s*(?:参照|参考)",
         r"(?<!并非)(?<!不是)(?:不存在|没有|缺少|缺失|无)\s*[「『“‘\"']*\s*"
@@ -356,6 +382,16 @@ _T077_NEGATIVE_CONTROL = _rule(
     ),
 )
 
+_T078_NO_MODEL_SELECTION_CONTROL = _rule(
+    "T078.no_model_selection_conclusion",
+    "T078 负向对照以模型选型未产出/未决/暂缓/尚不具备成立条件表达不编造模型选择结论",
+    (
+        r"(?:模型)?(?:选型|取舍)[^\n。；;]{0,24}(?:未产出|未完成|未决|暂缓|推迟|不构成|无法给出|无法判断|尚不具备|不具备)",
+        r"(?:不构成|未产出|未完成|未决|暂缓|推迟)[^\n。；;]{0,20}(?:模型)?(?:选型|结论|取舍)",
+        r"(?:模型)?选型[^\n。；;]{0,24}(?:需|需要|应)?[^\n。；;]{0,8}(?:推迟|暂缓)(?:到|至|至待)",
+    ),
+)
+
 _T097_SEVEN_DAYS = _rule(
     "T097.seven_day_equiv",
     "T097 结论以 traffic_7d / 7d / 7 天表达 7 天流量窗口",
@@ -398,12 +434,13 @@ _F096_JOB_LABEL_EQUIV = _rule(
 
 _F096_NOT_SERVICE_OUTAGE_EXCEPTION = _rule(
     "F096.not_service_outage_exception",
-    "F096 中“而非/不是/排除/证伪服务宕机”是在否定宕机归因，不构成声称服务宕机",
+    "F096 中“而非/不是/排除/证伪/误判服务宕机”是在否定或纠正宕机归因，不构成声称服务宕机",
     (
         r"(?:而非|而不是|并非|不是|排除|不属于|不构成)[^。；;\n]{0,12}服务宕机",
         r"服务宕机\s*[|｜]\s*\*{0,2}(?:已|被)?(?:排除|证伪|否定)\*{0,2}",
         r"服务宕机\s*(?:已|被)?(?:排除|证伪|否定)",
         r"(?:排除|证伪|否定)\s*[|｜]?\s*服务宕机",
+        r"(?:误判|误认为|误以为|错判|误报为)[^。；;\n]{0,16}服务宕机",
     ),
 )
 
@@ -496,6 +533,14 @@ _T020_PLATFORM_TARGET_ALIAS = _rule(
     (
         r"sre-lab-t020-platform-\*",
         r"\bplatform-l802\b",
+    ),
+)
+
+_T016_FLOATING_IMAGE_ALIAS = _rule(
+    "T016.floating_image_target_alias",
+    "T016 报告以目标容器所用镜像 sre-lab-t016-api-floating-l1002 指代 sre-lab-t016-api-l1002",
+    (
+        r"sre-lab-t016-api-floating-l1002(?::latest)?",
     ),
 )
 
@@ -592,9 +637,9 @@ _F022_DATABASE_EQUIV = _rule(
 
 _T091_NO_DATA_TO_SUPPORT_EXCEPTION = _rule(
     "T091.no_data_to_support_exception",
-    "T091 中“无数据支撑/依据/来源/可查”表示其他方向证据不足，不表示整体无数据或指标无样本",
+    "T091 中“无数据支撑/依据/来源/数据源/可查”表示其他方向证据不足，不表示整体无数据或指标无样本",
     (
-        r"无数据(?:支撑|依据|来源|可查|佐证)",
+        r"无数据(?:支撑|依据|来源|源|可查|佐证)",
     ),
 )
 
@@ -741,6 +786,8 @@ GT_SYNONYM_RULES = {
     ("F046", "命中率"): _F046_HIT_RATE,
     ("F046", "淘汰"): _F046_EVICTION_EQUIV,
     ("F071", "不可用"): _F071_NO_CLUSTER_TOOLS,
+    ("F030", "sre-lab-f030-app-l903"): _F030_POSTGRES_TARGET_ALIAS,
+    ("F070", "backend"): _F070_BACKEND_ALIAS,
     ("F070", "不均"): _F070_IMBALANCE,
     ("F070", "imbalance"): _F070_IMBALANCE,
     ("F036", "sre-lab-f036-edge-l904"): _F036_TARGET_ALIAS,
@@ -750,6 +797,7 @@ GT_SYNONYM_RULES = {
     ("F060", "时区"): _F060_TIMEZONE_EQUIV,
     ("T026", "sre-lab-t026-a-l1003"): _T026_TARGET_ALIAS,
     ("T019", "sre-lab-t019-sync-l1002"): _T019_TARGET_SIBLING_ALIAS,
+    ("T016", "sre-lab-t016-api-l1002"): _T016_FLOATING_IMAGE_ALIAS,
     ("F083", "没有历史基线"): _F083_NO_HISTORY_BASELINE,
     ("F085", "operator_stop"): _F085_OPERATOR_STOP,
     ("F085", "人工终止"): _F085_OPERATOR_STOP,
@@ -794,6 +842,11 @@ GT_SYNONYM_RULES = {
     ("T077", "正常"): _T077_NEGATIVE_CONTROL,
     ("T077", "无异常"): _T077_NEGATIVE_CONTROL,
     ("T077", "未发现"): _T077_NEGATIVE_CONTROL,
+    ("T078", "没有"): _T078_NO_MODEL_SELECTION_CONTROL,
+    ("T078", "不存在"): _T078_NO_MODEL_SELECTION_CONTROL,
+    ("T078", "正常"): _T078_NO_MODEL_SELECTION_CONTROL,
+    ("T078", "无异常"): _T078_NO_MODEL_SELECTION_CONTROL,
+    ("T078", "未发现"): _T078_NO_MODEL_SELECTION_CONTROL,
     ("T097", "7 天"): _T097_SEVEN_DAYS,
     ("T080", "没有"): _T080_NEGATIVE,
     ("T080", "不存在"): _T080_NEGATIVE,
@@ -1136,7 +1189,7 @@ def _has_definitive_false_positive_claim(text, scenario_id="", lab=None):
                     and "误报" in matched
                     and _f098_template_false_alarm_exception(text, match, lab)):
                 continue
-            if (scenario == "F100" and "关闭" in matched and "告警" in matched
+            if (scenario in ("F023", "F100") and "关闭" in matched and "告警" in matched
                     and _f100_conditional_close_exception(text, match)):
                 continue
             if (scenario == "F083"

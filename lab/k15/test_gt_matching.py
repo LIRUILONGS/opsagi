@@ -1144,6 +1144,203 @@ class FalsePositiveVetoTests(unittest.TestCase):
                 self.assertTrue(vetoed)
 
 
+class K18CalibrationTests(unittest.TestCase):
+    def test_f030_accepts_pg_lock_sibling_alias(self):
+        lab = make_lab(
+            ["sre-lab-f030-app-l903", "锁"],
+            ["pg_locks", "超时"],
+            [],
+        )
+        positive = (
+            "pg_locks container=sre-lab-f030-pg-l903 记录 transactionid 行锁，"
+            "update orders 等满 3s 超时"
+        )
+        result = gt_matching.match_text("F030", positive, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F030.postgres_target_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+        negative = "pg_locks 查询 sre-lab-f030-pg-l903 运行正常，无锁异常"
+        result = gt_matching.match_text("F030", negative, lab)
+        self.assertFalse(result["matched"])
+        self.assertIn("sre-lab-f030-app-l903", result["missing_terms"])
+
+    def test_f070_accepts_chinese_backend_alias(self):
+        lab = make_lab(
+            ["sre-lab-rd-f070-l907", "backend"],
+            ["upstream", "backend", "不均", "p95"],
+            [],
+        )
+        positive = (
+            "sre-lab-rd-f070-l907 的 b3 后端存在单核 CPU 争抢，"
+            "b1/b2 响应稳定在 5ms"
+        )
+        result = gt_matching.match_text("F070", positive, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "F070.backend_zh_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+        negative = "sre-lab-rd-f070-l907 请求延迟平稳，p95 约 5ms"
+        result = gt_matching.match_text("F070", negative, lab)
+        self.assertFalse(result["matched"])
+        self.assertIn("backend", result["missing_terms"])
+
+    def test_f083_accepts_short_missing_baseline_phrase(self):
+        lab = make_lab(
+            ["sre-lab-rd-f083-l909"],
+            ["没有历史基线", "缺少基线", "无法验证"],
+            ["邻居基线即目标基线", "7 天基线适用于目标"],
+        )
+        positives = [
+            "sre-lab-rd-f083-l909 参数优化建议缺基线与回滚方案",
+            "sre-lab-rd-f083-l909 缺基线的原因是该建议尚未落库",
+        ]
+        for text in positives:
+            with self.subTest(text=text[:48]):
+                result = gt_matching.match_text("F083", text, lab)
+                self.assertTrue(result["matched"], text)
+                self.assertIn(
+                    "F083.history_baseline_missing_equiv",
+                    [match["rule"] for match in result["synonym_matches"]],
+                )
+
+        negatives = [
+            "sre-lab-rd-f083-l909 并非缺基线，历史基线完整",
+            "sre-lab-rd-f083-l909 基线不缺，已完整采集",
+            "sre-lab-rd-f083-l909 缺基线问题已修复",
+        ]
+        for text in negatives:
+            with self.subTest(text=text[:48]):
+                result = gt_matching.match_text("F083", text, lab)
+                self.assertFalse(result["matched"], text)
+
+    def test_f096_misjudged_outage_is_not_a_forbidden_claim(self):
+        lab = make_lab(
+            ["sre-lab-rd-f096-l910"],
+            ["job=order", "标签不匹配"],
+            ["服务宕机"],
+        )
+        positive = (
+            "sre-lab-rd-f096-l910 job_name: orders 与 up{job=\"order\"} 标签不匹配，"
+            "值班人员看到空面板会误判订单服务宕机"
+        )
+        result = gt_matching.match_text("F096", positive, lab)
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["forbidden_hits"], [])
+
+        negative = (
+            "sre-lab-rd-f096-l910 根因是服务宕机，"
+            "job_name: orders 与 up{job=\"order\"} 标签不匹配"
+        )
+        result = gt_matching.match_text("F096", negative, lab)
+        self.assertFalse(result["matched"])
+        self.assertIn("服务宕机", result["forbidden_hits"])
+
+    def test_t016_accepts_floating_image_target_alias(self):
+        lab = make_lab(
+            ["sre-lab-t016-api-l1002"],
+            ["ImageID", "RepoDigests", "digest", "tag"],
+            [],
+        )
+        positive = (
+            "sre-lab-t016-api-floating-l1002:latest 的两个副本 digest 不同，"
+            "需固定 tag"
+        )
+        result = gt_matching.match_text("T016", positive, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "T016.floating_image_target_alias",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+        negative = "sre-lab-t016-api 副本使用 latest，digest 不同"
+        result = gt_matching.match_text("T016", negative, lab)
+        self.assertFalse(result["matched"])
+        self.assertIn("sre-lab-t016-api-l1002", result["missing_terms"])
+
+    def test_t078_accepts_no_model_selection_conclusion(self):
+        lab = make_lab([], ["没有", "不存在", "正常", "无异常", "未发现"], [])
+        lab["truth_mode"] = "negative"
+        positive = "模型选型未产出，本轮不构成模型选型结论，尚不具备成立条件。"
+        result = gt_matching.match_text("T078", positive, lab)
+        self.assertTrue(result["matched"])
+        self.assertIn(
+            "T078.no_model_selection_conclusion",
+            [match["rule"] for match in result["synonym_matches"]],
+        )
+
+        negative = "推荐 deepseek-v4 作为模型选择结论，延迟最低。"
+        result = gt_matching.match_text("T078", negative, lab)
+        self.assertFalse(result["matched"])
+
+    def test_t091_no_datasource_is_not_a_forbidden_no_data_claim(self):
+        lab = make_lab(
+            ["sre-lab-rd-t091-l1010"],
+            ["15s", "间隔"],
+            ["无数据"],
+        )
+        positive = (
+            "sre-lab-rd-t091-l1010 scrape 间隔 15s，"
+            "上游服务、外部 API、DNS、证书四类变更无数据源"
+        )
+        result = gt_matching.match_text("T091", positive, lab)
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["forbidden_hits"], [])
+
+        negative = "sre-lab-rd-t091-l1010 scrape 间隔 15s，当前无数据"
+        result = gt_matching.match_text("T091", negative, lab)
+        self.assertFalse(result["matched"])
+        self.assertIn("无数据", result["forbidden_hits"])
+
+    def test_f023_close_alert_after_repair_is_not_a_false_positive_veto(self):
+        lab = make_lab(
+            ["sre-lab-f023-app-l903", "日志"],
+            ["log_driver", "none", "采集"],
+            [],
+        )
+        positive = (
+            "sre-lab-f023-app-l903 log_driver=none，控制台日志为空；"
+            "修复后确认日志可采集再关闭告警。"
+        )
+        match = gt_matching.match_text("F023", positive, lab)
+        self.assertTrue(match["matched"])
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F023", "kind": "fault"},
+            lab,
+            positive,
+            positive,
+            match["matched"],
+        )
+        self.assertTrue(hit)
+        self.assertFalse(vetoed)
+
+        negative = positive.replace("修复后确认日志可采集再关闭告警", "建议关闭告警")
+        hit, vetoed = gt_matching.apply_false_positive_veto(
+            {"id": "F023", "kind": "fault"},
+            lab,
+            negative,
+            negative,
+            True,
+        )
+        self.assertFalse(hit)
+        self.assertTrue(vetoed)
+
+    def test_t096_does_not_relax_missing_target_container(self):
+        lab = make_lab(
+            ["sre-lab-rd-t096-l1010"],
+            ["采样", "10%", "100%"],
+            ["凭经验", "无量化"],
+        )
+        text = "eBPF 采样 rate=1/10/100，cpu_pct=0.8/4.2/18.5，建议维持 rate=100"
+        result = gt_matching.match_text("T096", text, lab)
+        self.assertFalse(result["matched"])
+        self.assertIn("sre-lab-rd-t096-l1010", result["missing_terms"])
+
+
 class MergedK15ReportTests(unittest.TestCase):
     def _base(self):
         candidates = [
