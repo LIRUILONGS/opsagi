@@ -58,3 +58,12 @@ __pycache__/
 
 # OS
 Thumbs.db
+
+# Local debugging / scratch artifacts
+/_tmp_*
+/_edit_*.py
+/_inspect_*.py
+/_p.patch
+/backend/_tmp_*.log
+*.bak-*
+/opsagi-linux-amd64.*

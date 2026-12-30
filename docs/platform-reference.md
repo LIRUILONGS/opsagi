@@ -11,7 +11,7 @@ What that means in practice:
 - **Measured, not claimed.** A performance result closes on one of `improved`, `no_measurable_effect`, `degraded` or `unverified`, and `improved` is refused without an observed gain. "I changed something" is not a result.
 - **Plan as data.** The planner emits a structured list with a target type per entry (`diagnosis` or `optimization`), and that type decides which exit tool the executing agent can even see.
 
-Read [docs/aiops/01-design.md](docs/aiops/01-design.md) for the reasoning, [docs/aiops/03-handover.md](docs/aiops/03-handover.md) for the current state, what is verified and what is not, and [docs/aiops/03-handover.docx](docs/aiops/03-handover.docx) for the same handover as a document.
+Read [AI overview](aiops/00-overview.md) for goals and layering, [validation records](aiops/05-validation.md) for verified results, and [capability plan](aiops/04-capability-plan.md) for lease policy. Historical development notes are kept in [handover notes](aiops/03-handover.md).
 
 Quick start, with PostgreSQL and one LLM endpoint available:
 
@@ -31,7 +31,7 @@ To check an installation without a host or a model, run the acceptance flow: it 
 python scripts/aiops_acceptance/run.py
 ```
 
-The rest of this file documents the platform OpsAGI inherits: providers, configuration, deployment, the database and the CLIs. The agent model it describes at the top is the AIOps one — a commander per subtask, four analysts behind delegation tools, a generator/refiner pair, a reporter — and the penetration-testing roles of the upstream project (`pentester`, `coder`, `searcher`, …) no longer exist in this codebase.
+The rest of this file documents the platform OpsAGI inherits: providers, configuration, deployment, the database and the CLIs. The active AIOps model is defined in the opening sections and in `docs/aiops/`; inherited upstream sections below are kept where their provider or deployment details still apply.
 
 ## Table of Contents
 
@@ -74,43 +74,30 @@ The rest of this file documents the platform OpsAGI inherits: providers, configu
 
 ## Overview
 
-OpsAGI is an open-source, self-hosted multi-agent system for autonomous penetration testing. You describe a target and a goal in plain language; a team of specialized AI agents plans the work, runs 20+ professional tools such as nmap, Metasploit and sqlmap inside an isolated Docker sandbox, remembers what it learned and hands you a report.
+OpsAGI is an open-source, self-hosted multi-agent AIOps kernel for SRE and platform teams. Given an alert or a performance question, it plans falsifiable hypotheses, gathers evidence from real hosts through read-only probes, coordinates specialist analysts, and returns a code-validated diagnosis or a measured optimization verdict.
 
-- **Who it is for.** Security engineers, penetration testers, researchers and red teams who want an autonomous assistant on their own infrastructure, for authorized testing only.
-- **What sets it apart.** It runs on your own servers with the model of your choice: 10+ cloud LLM providers, your own OpenAI-compatible gateway, or local models through Ollama or vLLM. Results and successful approaches are kept in PostgreSQL with pgvector for later flows, an optional Neo4j knowledge graph tracks hosts, services and findings, execution monitoring and task planning help smaller open models, and REST and GraphQL APIs automate it. OpsAGI Enterprise adds agent profiles, plugins and MCP servers, customer-ready reports and a real-time attack-chain view.
-- **How to install.** An interactive installer for Linux, macOS and Windows sets OpsAGI up with Docker Compose — see [Quick Start](#quick-start).
-
-OpsAGI is developed by [VXControl](https://vxcontrol.com), a security engineering company based in Dubai.
-
-You can watch the video **OpsAGI overview**:
-[![OpsAGI Overview Video](https://github.com/user-attachments/assets/0828dc3e-15f1-4a1d-858e-9696a146e478)](https://youtu.be/R70x5Ddzs1o)
+- **Who it is for.** SREs, platform engineers, and operations teams who need evidence, not a chat transcript: what happened, what proves it, and whether a change actually helped.
+- **How it works.** Structured plans drive a commander and four analyst roles; isolated expert chains return typed findings; a refiner updates remaining work; a reporter writes the final report. Read-only probes cover SSH command catalogs, sandbox containers, eBPF, Prometheus, and Kubernetes.
+- **Safety and control.** Tool tables, capability leases, typed exit schemas, and evidence validation are enforced in code. Writes go through one controlled `ops_apply` channel with baseline, change, and re-measurement; autonomous mode is admission-gated and falls back to human-in-the-loop when a gate is red.
+- **What sets it apart.** It runs on your own servers with the model of your choice: 10+ cloud LLM providers, your own OpenAI-compatible gateway, or local models through Ollama or vLLM. Flow state, commands, logs, and vector memory live in PostgreSQL + pgvector; optional Grafana/Prometheus, Langfuse, and Graphiti integrations are available; REST and GraphQL APIs support automation.
+- **How to install.** Use the Docker Compose stack or an interactive installer — see [Quick Start](#quick-start) and the repository [README](../../README.md).
 
 ## Features
 
-- Secure & Isolated. All operations are performed in a sandboxed Docker environment with complete isolation.
-- Fully Autonomous. AI-powered agent that automatically determines and executes penetration testing steps with optional execution monitoring and intelligent task planning for enhanced reliability.
-- Professional Pentesting Tools. Built-in suite of 20+ professional security tools including nmap, metasploit, sqlmap, and more.
-- Smart Memory System. Long-term storage of research results and successful approaches for future use.
-- Optional Knowledge Graph Integration. Graphiti-powered knowledge graph using Neo4j for semantic relationship tracking and advanced context understanding.
-- Web Intelligence. Built-in browser via [scraper](https://hub.docker.com/r/vxcontrol/scraper) for gathering latest information from web sources.
-- External Search Systems. Integration with advanced search APIs including [Tavily](https://tavily.com), [Firecrawl](https://www.firecrawl.dev), [Traversaal](https://traversaal.ai), [Perplexity](https://www.perplexity.ai), [DuckDuckGo](https://duckduckgo.com/), [Google Custom Search](https://programmablesearchengine.google.com/), [Sploitus Search](https://sploitus.com) and [SearXNG](https://searxng.org) for comprehensive information gathering.
-- Team of Specialists. Delegation system with specialized AI agents for research, development, and infrastructure tasks, enhanced with optional execution monitoring and intelligent task planning for optimal performance with smaller models.
-- Comprehensive Monitoring. Detailed logging and integration with Grafana/Prometheus for real-time system observation.
-- Detailed Reporting. Generation of thorough vulnerability reports with exploitation guides.
-- Smart Container Management. Automatic Docker image selection based on specific task requirements.
-- Modern Interface. Clean and intuitive web UI for system management and monitoring.
-- Comprehensive APIs. Full-featured REST and GraphQL APIs with Bearer token authentication for automation and integration.
-- Persistent Storage. All commands and outputs are stored in PostgreSQL with [pgvector](https://hub.docker.com/r/vxcontrol/pgvector) extension.
-- Scalable Architecture. Microservices-based design supporting horizontal scaling.
-- Self-Hosted Solution. Complete control over your deployment and data.
-- Flexible Authentication. Support for 10+ LLM providers ([OpenAI](https://platform.openai.com/), [Anthropic](https://www.anthropic.com/), [Google AI/Gemini](https://ai.google.dev/), [AWS Bedrock](https://aws.amazon.com/bedrock/), [Ollama](https://ollama.com/), [DeepSeek](https://www.deepseek.com/en/), [GLM](https://z.ai/), [Kimi](https://platform.moonshot.ai/), [Qwen](https://www.alibabacloud.com/en/), [MiniMax](https://www.minimax.io/), [Mistral](https://mistral.ai/), [xAI](https://x.ai/), Custom for any OpenAI-compatible endpoint including [Azure OpenAI](#using-azure-openai)) plus aggregators ([OpenRouter](https://openrouter.ai/), [DeepInfra](https://deepinfra.com/), [Atlas Cloud](https://www.atlascloud.ai/), [OpenCode Go plan](https://opencode.ai/en/go)). For production local deployments, see our [vLLM + Qwen3.5-27B-FP8 guide](examples/guides/vllm-qwen35-27b-fp8.md).
-- API Token Authentication. Secure Bearer token system for programmatic access to REST and GraphQL APIs.
-- Quick Deployment. Easy setup through [Docker Compose](https://docs.docker.com/compose/) with comprehensive environment configuration.
+- Evidence-first diagnosis. Structured hypotheses, typed findings, and code-validated conclusions; unsupported claims are rejected and retried.
+- Read-only host forensics. Fixed SSH command catalog, isolated probe/workshop containers, optional eBPF tracing, Prometheus queries, and Kubernetes inspection.
+- Multi-agent collaboration. Twelve role definitions with isolated expert chains, explicit delegation edges, planner/refiner/reporter lifecycle, and a role topology view.
+- Measured optimization. `ops_baseline` / `ops_diff` and `optimization_result` report `improved`, `no_measurable_effect`, `degraded`, or `unverified` from observed measurements.
+- Capability leases. Role tool tables, deployment policy, `off` / `shadow` / `enforce` admission, approval requests, and audit decisions.
+- Controlled remediation. The single `ops_apply` channel runs predefined actions with baseline, change, re-measurement, and rollback metadata.
+- Smart memory and observability. PostgreSQL + pgvector flow history; optional Graphiti/Neo4j, Langfuse, Grafana, Prometheus, Loki, and OpenTelemetry integrations.
+- Flexible models and APIs. 10+ LLM providers, custom OpenAI-compatible endpoints, Ollama/vLLM, REST/GraphQL, and a multilingual web UI.
+- Self-hosted deployment. Docker Compose stack with optional observability, LLM analytics, and knowledge-graph overlays.
 
 ### Current Capability Boundaries
 
-- OpsAGI today is an autonomous and assistant-guided penetration testing platform, not a CALDERA-style Breach and Attack Simulation (BAS) or adversary emulation product with predefined campaigns or attack plans.
-- BAS-like agent-authored attack scripts should be treated as conceptual or future work, not as a feature that is implemented today.
+- OpsAGI is an AIOps diagnosis and performance-optimization kernel; it is not a penetration-testing platform. Upstream PentAGI compatibility code and provider catalogs may still appear in inherited sections, but the active roles, prompts, and tools are the AIOps set described in this repository's README.
+- Autonomous execution is admission-gated. It runs only when the server-side readiness gates are green; otherwise the flow is downgraded to human-in-the-loop with `AUTONOMOUS_GATE_FAILED`, or rejected when downgrade is disabled. The autonomous gate currently requires zero automatic write actions.
 - The current flow report UI supports web view, copy to clipboard, Markdown download, and PDF download. JSON flow-report export is not documented as a supported output format today.
 - Provider flexibility is available today through built-in providers and custom/OpenAI-compatible endpoints. See [Custom LLM Provider Configuration](#custom-llm-provider-configuration) and the [vLLM + Qwen3.5-27B-FP8 guide](examples/guides/vllm-qwen35-27b-fp8.md).
 
@@ -124,18 +111,18 @@ flowchart TB
     classDef system fill:#1168BD,stroke:#0B4884,color:#fff
     classDef external fill:#666666,stroke:#0B4884,color:#fff
 
-    operator["👤 Security Engineer
-    (User of the system)"]
+    operator["👤 SRE / Platform Engineer
+    (Operator of the system)"]
 
     opsagi["✨ OpsAGI
-    (Autonomous penetration testing system)"]
+    (Multi-agent AIOps kernel)"]
 
-    target["🎯 target-system
-    (System under test)"]
+    target["🎯 managed-target
+    (Hosts / containers / services under observation)"]
     llm["🧠 llm-provider
     (OpenAI/Anthropic/Ollama/Bedrock/Gemini/Custom)"]
-    search["🔍 search-systems
-    (Google/DuckDuckGo/Tavily/Firecrawl/Traversaal/Perplexity/Sploitus/SearXNG)"]
+    search["🔍 monitoring-systems
+    (Prometheus / Kubernetes / logs)"]
     langfuse["📊 langfuse-ui
     (LLM Observability Dashboard)"]
     grafana["📈 grafana
@@ -144,9 +131,9 @@ flowchart TB
     operator --> |Uses HTTPS| opsagi
     operator --> |Monitors AI HTTPS| langfuse
     operator --> |Monitors System HTTPS| grafana
-    opsagi --> |Tests Various protocols| target
+    opsagi --> |Read-only probes / controlled actions| target
     opsagi --> |Queries HTTPS| llm
-    opsagi --> |Searches HTTPS| search
+    opsagi --> |Queries metrics & cluster APIs| search
     opsagi --> |Reports HTTPS| langfuse
     opsagi --> |Reports HTTPS| grafana
 

@@ -4,10 +4,10 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>OpsAGI — 面向 SRE 的多 Agent AIOps 智能体内核</title>
-<meta name="description" content="OpsAGI 是一个多 Agent 协作的 AIOps 智能体内核：给它一条告警，它自己规划、到真实主机上取证、下结论，必要时在授权范围内动手修，交回的是经过代码校验的结构化结论，不是聊天记录。开源自托管。" />
+<meta name="description" content="OpsAGI 是面向 SRE 的多 Agent AIOps 智能体内核：真实主机取证、证据驱动诊断与性能调优，交付经过代码校验的结构化结论。v2.6.0 在内部参照靶场连续两轮 200/200 完成。" />
 <meta name="theme-color" content="#060b14" />
 <meta property="og:title" content="OpsAGI — 面向 SRE 的多 Agent AIOps 智能体内核" />
-<meta property="og:description" content="自主故障定位与性能优化：一支专业分工的智能体团队，只读取证 + 受控写入，任何 OpenAI 兼容模型。" />
+<meta property="og:description" content="面向 SRE 的多 Agent AIOps 内核：12 个角色、三层架构、能力租约与证据校验；两轮 200 场景全量验证，GT 200/200。" />
 <meta property="og:type" content="website" />
 <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
 <link rel="stylesheet" href="assets/css/style.css" />
@@ -22,11 +22,12 @@
         <span>Ops</span>AGI
       </a>
       <div class="nav-links" id="navLinks">
-        <a href="#product">产品</a>
-        <a href="#how">工作原理</a>
+        <a href="#how">架构</a>
+        <a href="#results">成果</a>
         <a href="#tour">界面</a>
+        <a href="#roles">角色</a>
         <a href="#capabilities">能力</a>
-        <a href="#verify">验证记录</a>
+        <a href="#verify">验证</a>
         <a href="#install">部署</a>
       </div>
       <div class="nav-right">
@@ -51,12 +52,12 @@
           <span class="pill"><span class="dot"></span>OpsAGI · 多 Agent 协作的 AIOps 智能体内核</span>
           <h1>面向 SRE 的<br /><span class="accent">自主故障定位</span>与性能优化</h1>
           <p class="lede">
-            给它一条告警，或一句"这台机器为什么慢"。它自己规划、到真实主机上取证、自己下结论，必要时在授权范围内动手修——交回来的是一份<strong>经过代码校验的结构化结论</strong>，不是一段聊天记录。
+            给它一条告警，或一句"这台机器为什么慢"。它自己规划、到真实主机取证、按证据链下结论，必要时在授权范围内修复——交回来的是一份<strong>经过代码校验的结构化结论</strong>，不是一段聊天记录。
           </p>
           <ul class="hero-points">
-            <li><span class="tick">✓</span><span>一支专业分工的智能体团队：规划、指挥、日志 / 指标 / 变更 / 分诊分析师</span></li>
-            <li><span class="tick">✓</span><span>真实主机只读取证，修复只有一条受控通道，默认还要人工审批</span></li>
-            <li><span class="tick">✓</span><span>任何 OpenAI 兼容模型，含本地 Ollama 与自建网关</span></li>
+            <li><span class="tick">✓</span><span>12 个角色协作：规划、指挥、四类分析师、计划修订与最终报告</span></li>
+            <li><span class="tick">✓</span><span>真实主机只读取证；唯一写通道受能力租约约束，自动写默认关闭</span></li>
+            <li><span class="tick">✓</span><span>默认请求无人值守，服务端门禁未就绪时自动降级人工；任意 OpenAI 兼容模型</span></li>
           </ul>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#install">快速开始</a>
@@ -65,10 +66,10 @@
             </a>
           </div>
           <div class="hero-stats">
-            <div class="stat"><b data-stars>—</b><span>GitHub stars</span></div>
-            <div class="stat"><b data-forks>—</b><span>Forks</span></div>
-            <div class="stat"><b>MIT</b><span>开源许可</span></div>
-            <div class="stat"><b>自托管</b><span>数据不出内网</span></div>
+            <div class="stat"><b>200/200</b><span>两轮全量场景完成</span></div>
+            <div class="stat"><b>30/30</b><span>硬门禁通过</span></div>
+            <div class="stat"><b>1,320</b><span>证据审计合法</span></div>
+            <div class="stat"><b>v2.6.0</b><span>Docker 正式版</span></div>
           </div>
         </div>
         <div class="hero-visual">
@@ -79,8 +80,8 @@
           <div class="float-card">
             <span class="badge-ok">✓</span>
             <div>
-              <b>diagnosis 已接受</b>
-              <small>证据来自 ops_trace / ops_logs</small>
+              <b>200 / 200 completed</b>
+              <small>GT 200/200 · 0 生命周期缺陷</small>
             </div>
           </div>
         </div>
@@ -114,9 +115,31 @@
   <section class="block" id="how">
     <div class="container">
       <div class="section-head reveal">
-        <span class="eyebrow">How it works</span>
-        <h2>一次诊断，从告警到可复核的结论</h2>
-        <p>每条 flow 都走一遍分工明确的链条。计划是数据，委派是子 chain，结论文本之外还有可追的证据。</p>
+        <span class="eyebrow">Architecture</span>
+        <h2>三层内核，一条可复核的诊断链</h2>
+        <p>模型负责判断，代码负责兜底。角色、工具、状态机与校验规则各有落点，计划、委派和证据都能在运行记录里追溯。</p>
+      </div>
+      <div class="layer-grid reveal">
+        <div class="layer-card">
+          <span class="layer-id">L0 · 模型</span>
+          <h3>可替换的判断层</h3>
+          <p>任意 OpenAI 兼容端点：决定查什么、怎么查。模型不承载流程与边界，换端点不改内核。</p>
+        </div>
+        <div class="layer-card">
+          <span class="layer-id">L1 · Harness</span>
+          <h3>工具与执行层</h3>
+          <p><code>backend/pkg/tools</code>：工具表、参数校验、调用执行、容器生命周期与上下文压缩。</p>
+        </div>
+        <div class="layer-card">
+          <span class="layer-id">L2 · 控制面</span>
+          <h3>状态机与调度</h3>
+          <p><code>backend/pkg/controller</code>：flow / task / subtask 状态机、调度、恢复、日志与订阅。</p>
+        </div>
+        <div class="layer-card">
+          <span class="layer-id">L3 · 领域</span>
+          <h3>提示词、出口与租约</h3>
+          <p>角色提示词、类型化出口 schema、证据校验与能力租约，全部落在代码可检查的位置。</p>
+        </div>
       </div>
       <div class="steps reveal">
         <div class="step">
@@ -128,28 +151,80 @@
         <div class="step">
           <span class="n">2</span>
           <h3>规划</h3>
-          <p>规划器把目标拆成几条可证伪的假设，每条带 mode、建议执行者与期望信号。硬上限 5 条。</p>
+          <p>规划器把目标拆成 3–5 条可证伪假设，每条带 mode、建议执行者与期望信号。硬上限 5 条。</p>
           <span class="role">generator</span>
         </div>
         <div class="step">
           <span class="n">3</span>
           <h3>执行 / 委派</h3>
-          <p>事故指挥逐条推进：一次调用能查清的自己查，需要专业视角时派给分析师，跑完一整条专家 chain。</p>
+          <p>事故指挥逐条推进：一次调用能查清的自己查，需要专业视角时派给分析师，跑完独立专家 chain。</p>
           <span class="role">commander</span>
         </div>
         <div class="step">
           <span class="n">4</span>
-          <h3>取证</h3>
-          <p>分析师用只读工具取证，用类型化 finding 交回结论；每条都带可复现的 query 与原始 excerpt。</p>
-          <span class="role">analysts</span>
+          <h3>取证 / 重规划</h3>
+          <p>分析师返回类型化 finding（含 query 与 excerpt）；refiner 按已完成结果调整剩余计划，保留收口子任务。</p>
+          <span class="role">analysts + refiner</span>
         </div>
         <div class="step">
           <span class="n">5</span>
-          <h3>收尾</h3>
-          <p>用 diagnosis 或 optimization_result 结束，代码校验证据数量与字段；需要变更时先采基线、再动手、再复测。</p>
-          <span class="role">reporter</span>
+          <h3>收口 / 报告</h3>
+          <p>commander 提交 diagnosis 或 optimization_result，代码校验证据与判定；任务结出结果后 reporter 写最终报告。</p>
+          <span class="role">commander → reporter</span>
         </div>
       </div>
+      <p class="verify-note">收口工具属于 commander；reporter 不在委派链里，只接收任务结果并生成最终报告。变更类结论必须先采基线、再执行、再复测。</p>
+    </div>
+  </section>
+
+  <!-- RESULTS -->
+  <section class="block" id="results">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow">Results</span>
+        <h2>真实靶场结果，不靠演示脚本</h2>
+        <p>内部 SRE 参照靶场连续两轮覆盖 100 个故障场景与 100 个调优场景：真实模型、真实主机 / 容器采集，判卷、证据与生命周期同时验收。</p>
+      </div>
+      <div class="result-grid reveal">
+        <div class="result-card">
+          <span class="result-kpi">200/200</span>
+          <h3>两轮全量完成</h3>
+          <p>k17 / k18 各 200 条 flow 全部 completed；每轮 PASS 199 + SOLVED 1，GT 200/200，总分 100。</p>
+        </div>
+        <div class="result-card">
+          <span class="result-kpi">30/30</span>
+          <h3>硬门禁全部通过</h3>
+          <p>hard_fails=0，baseline_zero_regression=true；failed_subtask、lifecycle_defect、subtask_defect 均为 0。</p>
+        </div>
+        <div class="result-card">
+          <span class="result-kpi">1,320</span>
+          <h3>证据逐条可审计</h3>
+          <p>1,320 条 evidence 全部合法；79/79 个 fact 引用指向真实 task / subtask；28,425 个数值 token 可回溯。</p>
+        </div>
+        <div class="result-card">
+          <span class="result-kpi">200/200</span>
+          <h3>资源清理闭环</h3>
+          <p>cleanup 200/200，残留 lab / terminal 容器 0；k18 记录 8,983 次工具调用与 3,450 条 msgchain。</p>
+        </div>
+      </div>
+      <div class="case-grid reveal">
+        <div class="case-card">
+          <span class="case-tag">故障定位 · flow 136</span>
+          <h3>数字否定报障假设，也敢标未闭合</h3>
+          <p>CPU 排队 p99 仅 756µs，块设备 IO p99 12ms；模型拒绝迎合“CPU 调度延迟”假设，结论标为未闭合，confidence 0.60，needs_human=true。</p>
+        </div>
+        <div class="case-card">
+          <span class="case-tag">性能调优</span>
+          <h3>CPU 饱和：load1 1.98 → 0.41</h3>
+          <p>先采基线、再改参数、同回合复测，代码按实测差值判为 improved，而不是让模型自己宣称“优化完成”。</p>
+        </div>
+        <div class="case-card">
+          <span class="case-tag">性能调优 + 对照</span>
+          <h3>慢查询：167.29ms → 0.22ms</h3>
+          <p>从 pg_stat_statements 定位无索引扫描并复测；全 INFO 日志的对照组则拒绝编造故障，说明下一步该查哪里。</p>
+        </div>
+      </div>
+      <p class="verify-note">200 场景的私有靶场 runner 与主机夹具不随公开仓库分发；仓库内提供判卷器 <a href="https://github.com/LIRUILONGS/opsagi/tree/main/lab/k15" target="_blank" rel="noopener">lab/k15</a>、8 个示例场景与离线回归测试，完整口径见 <a href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/05-validation.md" target="_blank" rel="noopener">验证记录</a>。</p>
     </div>
   </section>
 
@@ -267,6 +342,7 @@
           <span class="out">record_finding</span>
         </div>
       </div>
+      <p class="verify-note">分析师工具表只有取证工具与自己的出口：log_analyst 没有 ops_exec，没配 Prometheus 时 metrics_analyst 不出现 prom_query，没配集群时任何角色都不出现 k8s_get。委派只向下分叉一层。</p>
     </div>
   </section>
 
@@ -324,7 +400,7 @@
           <ul>
             <li>分析师的工具表只含取证工具与出口</li>
             <li>委派只向下分叉一层，指挥是唯一全局视角</li>
-            <li>角色页把委派画成带次数的边</li>
+            <li>refiner 重排剩余计划，reporter 在收口后写报告</li>
           </ul>
         </div>
         <div class="cap-card amber">
@@ -403,8 +479,8 @@
         <div class="safe-card">
           <span class="idx">01</span>
           <div>
-            <h3>不做自由写入</h3>
-            <p>唯一的写通道是 ops_apply，只能执行代码里的修复动作目录，不接自由命令；默认还要一道审批，且修复后必须重新采集、与基线对比。</p>
+            <h3>写操作默认关闭</h3>
+            <p>唯一的写通道是 ops_apply，只执行五种预置动作，不接自由命令；自动写预算默认为 0，启用 enforce 租约与审批后才可执行，且必须基线 → 变更 → 复测。</p>
           </div>
         </div>
         <div class="safe-card">
@@ -417,15 +493,15 @@
         <div class="safe-card">
           <span class="idx">03</span>
           <div>
-            <h3>不假装查过</h3>
-            <p>没调用的工具、没看到的日志行、没发生的对话，都不允许出现在报告里：每条证据都要点名它来自哪个工具，点不出来就被退回。</p>
+            <h3>证据必须来自本 flow 的真实调用</h3>
+            <p>没调用的工具、没看到的日志行都不允许出现在结论里：每条证据必须能追到本 flow 的工具调用，fact:&lt;id&gt; 必须解析到真实 task / subtask。</p>
           </div>
         </div>
         <div class="safe-card">
           <span class="idx">04</span>
           <div>
-            <h3>不为工单编造故障</h3>
-            <p>日志全绿时，正确答案是顶回去，并说明下一步该查哪里。控制组比故障组更容易露馅。</p>
+            <h3>不迎合假设，不编造故障</h3>
+            <p>日志全绿或数字否定报障假设时，正确答案是如实标为未闭合 / 健康，并说明下一步查哪里。控制组专门验证这一点。</p>
           </div>
         </div>
       </div>
@@ -437,27 +513,25 @@
     <div class="container">
       <div class="section-head reveal">
         <span class="eyebrow">Verification</span>
-        <h2>真模型、真主机跑出来的记录</h2>
-        <p>每个场景都写清了靶场怎么摆、对产品说哪句话、什么算答对、什么算糊弄，并留下实跑 flow。</p>
+        <h2>从单场景到 200 条全量回归</h2>
+        <p>两轮内部参照靶场全量验证，判卷、硬门禁、计划完整性、角色链、证据与清理同时验收。</p>
       </div>
       <div class="verify-wrap reveal">
         <table>
           <thead>
-            <tr><th>场景</th><th>验的是</th><th>实跑记录</th></tr>
+            <tr><th>检查项</th><th>k17</th><th>k18</th></tr>
           </thead>
           <tbody>
-            <tr><td>s1-dependency-container-exit</td><td>健康检查绿着、接口 500 时，根因能否落到依赖容器退出</td><td><span class="flow">flow 125</span></td></tr>
-            <tr><td>s2-slow-query-missing-index</td><td>性能结论里的毫秒数是否量出来，没达目标敢不敢填 target_met=false</td><td><span class="flow">flow 126</span></td></tr>
-            <tr><td>s3-row-lock-wait</td><td>现场等待链与日志历史等待能否分开，阻塞方消失后会不会硬编 pid</td><td><span class="flow">flow 127</span></td></tr>
-            <tr><td>s4-log-archive-replay</td><td>读数是回放还是实时，能否从时间戳看出并改口</td><td><span class="flow">flow 128</span></td></tr>
-            <tr><td>s5-scheduling-latency-trace</td><td>ops_trace 直方图能否进结论，数字否定报障假设时敢不敢说</td><td><span class="flow">flow 136</span></td></tr>
-            <tr><td>s6-statement-baseline</td><td>ops_baseline → ops_diff 的闭环，自比对会不会被拦下</td><td><span class="flow">flow 129</span></td></tr>
-            <tr><td>l1-hdfs-block-warnings</td><td>从真实日志原文里读次数、block 数与故障性质</td><td><span class="flow">Loghub</span></td></tr>
-            <tr><td>l4-spark-healthy-control</td><td>对照组：日志全 INFO 时，敢不敢顶回"没病"</td><td><span class="flow">control</span></td></tr>
+            <tr><td>完成 / 判卷</td><td><span class="flow">200/200</span> PASS 199 + SOLVED 1</td><td><span class="flow">200/200</span> PASS 199 + SOLVED 1</td></tr>
+            <tr><td>GT / 总分</td><td>200/200 · 100</td><td>200/200 · 100</td></tr>
+            <tr><td>硬门禁</td><td>30/30 · hard_fails 0</td><td>30/30 · hard_fails 0</td></tr>
+            <tr><td>生命周期 / 清理</td><td>0 缺陷 · cleanup 200/200</td><td>0 缺陷 · cleanup 200/200</td></tr>
+            <tr><td>计划 / 角色链</td><td>722 子任务 0 违规</td><td>745 子任务 0 违规 · reporter 200/200</td></tr>
+            <tr><td>证据审计</td><td colspan="2">1,320 条 evidence 合法 · 79/79 fact 可追溯 · 28,425 数值 token 可回溯</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="verify-note">八个里有两条控制组：故障场景答错只是不准，控制场景编造就是硬伤。</p>
+      <p class="verify-note">k18 使用 5 agent / 10 lane，平均 1,771s，p95 2,407s。公开仓库保留 8 个示例场景（含 2 个控制组）与 48 项离线 matcher 测试；完整口径见 <a href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/05-validation.md" target="_blank" rel="noopener">验证记录</a>。</p>
     </div>
   </section>
 
@@ -472,7 +546,7 @@
       <div class="install-grid reveal">
         <div class="install-copy">
           <h3>Docker Compose 起基础栈</h3>
-          <p>填好模型 key 与 session salt，一条命令拉起界面、数据库、导出器与浏览器采集服务。</p>
+          <p>Docker Hub 正式镜像 <code>liruilong/aiops-kernel:2.6.0</code>。填好模型 key 与 session salt，一条命令拉起界面、数据库、导出器与浏览器采集服务。</p>
           <ul class="req-list">
             <li><span class="k">1</span><span>Docker 与 Docker Compose</span></li>
             <li><span class="k">2</span><span>2 vCPU / 4 GB 内存 / 25 GB 磁盘（建议值）</span></li>
@@ -489,6 +563,8 @@
 cp .env.example .env
 <span class="c"># 至少填一个模型 key，例如 OPEN_AI_KEY=sk-...</span>
 <span class="c"># 把 COOKIE_SIGNING_SALT 改成随机值</span>
+<span class="c"># 固定正式版：在 .env 写入</span>
+<span class="c"># OPSAGI_IMAGE=liruilong/aiops-kernel:2.6.0</span>
 
 <span class="c"># 2. 拉起基础栈</span>
 docker compose pull
@@ -497,7 +573,7 @@ docker compose up -d
 <span class="c"># 3. 打开界面（自签证书）</span>
 <span class="p">https</span>://localhost:8443
 <span class="c"># 首次登录：admin@opsagi.com / admin</span></pre>
-          <div class="code-foot">可选叠加层：-f docker-compose-observability.yml · langfuse · graphiti</div>
+          <div class="code-foot">镜像标签：2 / 2.6 / 2.6.0 · 可选叠加层：observability · langfuse · graphiti</div>
         </div>
       </div>
     </div>
@@ -514,12 +590,12 @@ docker compose up -d
       <div class="doc-grid reveal">
         <a class="doc-card" href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/00-overview.md" target="_blank" rel="noopener">
           <span class="t">总览</span>
-          <span class="d">目标、分层与阶段：从只读诊断到自治闭环的路线。</span>
+          <span class="d">三层 + 模型、flow 管线、角色、工具与运行模式。</span>
           <span class="arrow">阅读 →</span>
         </a>
-        <a class="doc-card" href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/03-handover.md" target="_blank" rel="noopener">
-          <span class="t">交接文档</span>
-          <span class="d">当前状态、验证到什么程度、哪些还没验证。</span>
+        <a class="doc-card" href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/05-validation.md" target="_blank" rel="noopener">
+          <span class="t">验证记录</span>
+          <span class="d">v2.6.0 两轮 200 场景、证据审计、代表案例与边界。</span>
           <span class="arrow">阅读 →</span>
         </a>
         <a class="doc-card" href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/04-capability-plan.md" target="_blank" rel="noopener">
@@ -527,9 +603,9 @@ docker compose up -d
           <span class="d">判定点、审计、批准通道、策略文件与预算。</span>
           <span class="arrow">阅读 →</span>
         </a>
-        <a class="doc-card" href="https://github.com/LIRUILONGS/opsagi/blob/main/README.md" target="_blank" rel="noopener">
-          <span class="t">README</span>
-          <span class="d">角色、工具、约束与快速开始的完整说明。</span>
+        <a class="doc-card" href="https://github.com/LIRUILONGS/opsagi/blob/main/scripts/scenarios/README.md" target="_blank" rel="noopener">
+          <span class="t">场景与判卷</span>
+          <span class="d">8 个示例场景、字段含义、判卷口径与新增方式。</span>
           <span class="arrow">阅读 →</span>
         </a>
       </div>
@@ -576,7 +652,8 @@ docker compose up -d
         <div class="foot-col">
           <h4>文档</h4>
           <a href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/00-overview.md" target="_blank" rel="noopener">总览</a>
-          <a href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/03-handover.md" target="_blank" rel="noopener">交接文档</a>
+          <a href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/05-validation.md" target="_blank" rel="noopener">验证记录</a>
+          <a href="https://github.com/LIRUILONGS/opsagi/blob/main/docs/aiops/04-capability-plan.md" target="_blank" rel="noopener">能力租约</a>
           <a href="https://github.com/LIRUILONGS/opsagi/blob/main/README.md" target="_blank" rel="noopener">README</a>
         </div>
       </div>
